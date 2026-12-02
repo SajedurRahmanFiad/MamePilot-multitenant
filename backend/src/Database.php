@@ -16,6 +16,7 @@ final class Database
     private Config $config;
     private ?PDO $pdo = null;
     private ?PDO $serverPdo = null;
+    private ?array $tenantConnection = null;
 
     public function __construct(Config $config)
     {
@@ -27,6 +28,12 @@ final class Database
         return $this->config;
     }
 
+    public function useTenantConnection(array $connection): void
+    {
+        $this->tenantConnection = $connection;
+        $this->pdo = null;
+    }
+
     public function connect(): PDO
     {
         if ($this->pdo instanceof PDO) {
@@ -35,15 +42,15 @@ final class Database
 
         $dsn = sprintf(
             'mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4',
-            $this->config->get('DB_HOST', '127.0.0.1'),
-            $this->config->get('DB_PORT', '3306'),
-            $this->config->get('DB_NAME', 'mamepilot'),
+            $this->tenantConnection['host'] ?? $this->config->get('DB_HOST', '127.0.0.1'),
+            $this->tenantConnection['port'] ?? $this->config->get('DB_PORT', '3306'),
+            $this->tenantConnection['database'] ?? $this->config->get('DB_NAME', 'mamepilot'),
         );
 
         $this->pdo = new PDO(
             $dsn,
-            $this->config->get('DB_USER', 'root') ?? 'root',
-            $this->config->get('DB_PASS', '') ?? '',
+            $this->tenantConnection['username'] ?? $this->config->get('DB_USER', 'root') ?? 'root',
+            $this->tenantConnection['password'] ?? $this->config->get('DB_PASS', '') ?? '',
             [
                 PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
@@ -73,8 +80,8 @@ final class Database
 
         $this->serverPdo = new PDO(
             $dsn,
-            $this->config->get('DB_USER', 'root') ?? 'root',
-            $this->config->get('DB_PASS', '') ?? '',
+            $this->config->get('DB_PROVISION_USER', $this->config->get('DB_USER', 'root')) ?? 'root',
+            $this->config->get('DB_PROVISION_PASS', $this->config->get('DB_PASS', '')) ?? '',
             [
                 PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,

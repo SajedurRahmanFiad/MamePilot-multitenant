@@ -124,6 +124,7 @@ const Undoer = lazyPage(() => import('./pages/Undoer'));
 const GrowYourBusiness = lazyPage(() => import('./pages/GrowYourBusiness'));
 const WhatsAppPage = lazyPage(() => import('./pages/WhatsApp'));
 const MessengerPage = lazyPage(() => import('./pages/Messenger'));
+const SuperAdmin = lazyPage(() => import('./pages/SuperAdmin'));
 
 const RouteFallback: React.FC = () => (
   <div className="min-h-[40vh] flex items-center justify-center px-6 py-12 text-center text-sm font-medium text-gray-500">
@@ -300,6 +301,7 @@ preloaders.add(DeveloperNotes.preload);
       <Route path="/login" element={
         isAuthenticated ? <Navigate to={defaultProtectedRoute} replace /> : <Login />
       } />
+      <Route path="/platform" element={<SuperAdmin />} />
 
       {/* Protected routes - require authenticated user (profile guaranteed) */}
       <Route path="/" element={

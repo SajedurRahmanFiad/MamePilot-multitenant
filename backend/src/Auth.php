@@ -30,6 +30,7 @@ final class Auth
             'sub' => $user['id'] ?? null,
             'phone' => $user['phone'] ?? null,
             'role' => $user['role'] ?? null,
+            'tid' => TenantContext::tenantId(),
             'iat' => time(),
             'exp' => time() + (60 * 60 * 24 * 30),
         ]) ?: '{}');
@@ -77,6 +78,15 @@ final class Auth
         }
 
         if (($decodedPayload['exp'] ?? 0) < time()) {
+            $this->resolvedToken = $token;
+            $this->resolvedUser = null;
+            $this->hasResolvedToken = true;
+            return null;
+        }
+
+        $tenantId = TenantContext::tenantId();
+        $tokenTenantId = (string) ($decodedPayload['tid'] ?? '');
+        if ($tenantId !== null && ($tokenTenantId === '' || !hash_equals($tenantId, $tokenTenantId))) {
             $this->resolvedToken = $token;
             $this->resolvedUser = null;
             $this->hasResolvedToken = true;
@@ -159,7 +169,11 @@ final class Auth
 
     private function jwtSecret(): string
     {
-        return $this->config->get('APP_JWT_SECRET', 'bdhatbela-change-this-secret') ?? 'bdhatbela-change-this-secret';
+        $secret = (string) $this->config->get('APP_JWT_SECRET', 'bdhatbela-change-this-secret');
+        if (TenantContext::tenantId() !== null && (strlen($secret) < 32 || str_contains($secret, 'change-this-secret'))) {
+            throw new \RuntimeException('APP_JWT_SECRET must be configured with at least 32 random characters in central mode.');
+        }
+        return $secret;
     }
 
     private function userIsExplicitlyDisabled(string $userId): bool

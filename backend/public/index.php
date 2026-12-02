@@ -26,6 +26,12 @@ use App\OrderPostCreateEffects;
 use App\WhatsAppApi;
 use App\WooCommerceApi;
 use App\UpdateScheduler;
+use App\PlatformDatabase;
+use App\PlatformAuth;
+use App\PlatformApi;
+use App\TenantResolver;
+use App\TenantContext;
+use App\TenantProvisioningService;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 
@@ -53,12 +59,67 @@ try {
     }
 
     $config = Config::load(dirname(__DIR__, 2));
+    $centralMode = (bool) filter_var($config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN);
+    if ($centralMode) {
+        $platformDatabase = new PlatformDatabase($config);
+        $platformAuth = new PlatformAuth($config, $platformDatabase);
+        $platformActionPrefix = str_starts_with($action, 'platform') || in_array($action, [
+            'createTenant',
+            'listTenants',
+            'tenantProvisioningStatus',
+            'retryTenantProvisioning',
+            'suspendTenant',
+            'activateTenant',
+            'listSubscriptionPlans',
+        ], true);
+        $resolver = new TenantResolver($config, $platformDatabase);
+        $hostname = TenantResolver::requestHostname();
+
+        if ($platformActionPrefix || $resolver->isPlatformHostname($hostname)) {
+            if (!isset($database)) {
+                $database = new Database($config);
+            }
+            $provisioning = new TenantProvisioningService($config, $platformDatabase, $database);
+            $platformApi = new PlatformApi($config, $platformDatabase, $platformAuth, $provisioning);
+            if ($action === 'health') {
+                Http::ok(['ok' => true, 'centralDb' => $platformDatabase->fetchOne('SELECT 1 AS ok')]);
+                exit;
+            }
+            if ($platformActionPrefix) {
+                if (method_exists($platformApi, $action)) {
+                    Http::ok($platformApi->{$action}($payload));
+                    exit;
+                }
+                Http::error(404, 'Unknown platform action.');
+                exit;
+            }
+            Http::error(404, 'Unknown platform action.');
+            exit;
+        } else {
+            $resolved = $resolver->resolveForHostname($hostname);
+            if (!is_array($resolved)) {
+                Http::error(404, 'Unknown tenant domain.');
+                exit;
+            }
+            TenantContext::set($resolved['tenant'], $resolved['domain']);
+            $database = new Database($config);
+            $database->useTenantConnection([
+                'host' => (string) $resolved['infrastructure']['host'],
+                'port' => (int) $resolved['infrastructure']['port'],
+                'database' => (string) $resolved['infrastructure']['database_name'],
+                'username' => (string) $resolved['infrastructure']['database_username'],
+                'password' => (string) ($resolved['infrastructure']['password'] ?? ''),
+            ]);
+        }
+    }
     try {
         (new UpdateScheduler($config))->ensureInstalledIfDue();
     } catch (Throwable $exception) {
         error_log('MamePilot automatic update cron self-heal failed: ' . $exception->getMessage());
     }
-    $database = new Database($config);
+    if (!isset($database)) {
+        $database = new Database($config);
+    }
     $auth = new Auth($config, $database);
     if ($externalApiRequest) {
         $response = (new ExternalDataApi($database, $auth, $config))->handleRequest(
