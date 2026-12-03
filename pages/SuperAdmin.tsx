@@ -1,143 +1,346 @@
-import React, { useEffect, useState } from 'react';
+import React, { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Activity, Building2, Check, ChevronDown, ChevronRight, CircleHelp, CreditCard, Globe2, LayoutDashboard, LoaderCircle, LogOut, Plus, RefreshCw, Search, ShieldCheck, UserRound, X, Settings, Sparkles } from 'lucide-react';
 import { apiActionUrl } from '../src/services/apiClient';
+import { CAPABILITY_KEYS, CAPABILITY_LABELS, CAPABILITY_DESCRIPTIONS, getSubCapabilities, SUB_CAPABILITY_LABELS, normalizeCapabilities, normalizeSubCapabilities } from '../src/utils/capabilities';
+import type { AppCapabilityKey, SubCapabilityKey, SubCapabilityMap } from '../types';
 
 const PLATFORM_TOKEN_KEY = 'mamepilotPlatformToken';
+type Section = 'overview' | 'tenants' | 'domains' | 'plans' | 'operations' | 'shared' | 'profile';
+type Tenant = { id: string; name: string; slug: string; hostname?: string; owner_name?: string; owner_email?: string; owner_phone?: string; business_mode?: string; status: string; provisioning_status: string; subscription_status?: string; created_at?: string };
+type Domain = { id: string; hostname: string; domain_type: string; status: string; verification_status?: string; is_primary: number; tenant_name: string; slug: string };
+type Plan = { id: string; plan_key: string; name: string; monthly_price: string | number; yearly_price?: string | number; annual_price?: string | number; currency?: string; status: string; features_json?: string | null; limits_json?: string | null };
+type Overview = { tenants?: number; active_tenants?: number; failed_tenants?: number; active_domains?: number; running_jobs?: number };
 
-async function platformAction<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
-  const token = localStorage.getItem(PLATFORM_TOKEN_KEY) || '';
+async function platformAction<T>(action: string, payload: Record<string, unknown> = {}, token = sessionStorage.getItem(PLATFORM_TOKEN_KEY) || ''): Promise<T> {
   const response = await fetch(apiActionUrl(action), {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(payload),
+    credentials: 'same-origin',
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Platform request failed');
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `Platform request failed (${response.status})`);
   return data as T;
 }
 
-type Tenant = {
-  id: string;
-  name: string;
-  slug: string;
-  hostname?: string;
-  status: string;
-  provisioning_status: string;
-};
+const nav: { id: Section; label: string; icon: React.ElementType }[] = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'tenants', label: 'Tenants', icon: Building2 },
+  { id: 'domains', label: 'Domains', icon: Globe2 },
+  { id: 'plans', label: 'Plans', icon: CreditCard },
+  { id: 'operations', label: 'Operations', icon: Activity },
+  { id: 'shared', label: 'Shared settings', icon: Settings },
+];
+const title: Record<Section, string> = { overview: 'Platform overview', tenants: 'Tenants', domains: 'Domains', plans: 'Plans', operations: 'Provisioning operations', shared: 'Shared settings', profile: 'Profile' };
+const date = (value?: string) => value ? new Date(`${value.replace(' ', 'T')}Z`).toLocaleDateString() : '—';
+const statusClass = (status: string) => status === 'active' || status === 'completed' ? 'bg-emerald-50 text-emerald-700' : status.includes('fail') || status === 'suspended' ? 'bg-rose-50 text-rose-700' : status === 'inactive' ? 'bg-slate-100 text-slate-600' : 'bg-amber-50 text-amber-800';
+function planCapabilityNames(plan?: Plan) {
+  if (!plan?.features_json) return [] as string[];
+  try {
+    const decoded = JSON.parse(plan.features_json);
+    if (Array.isArray(decoded)) return decoded.map(String);
+    if (!decoded || typeof decoded !== 'object') return [] as string[];
+    const flags = decoded.capabilities && typeof decoded.capabilities === 'object' ? decoded.capabilities : decoded;
+    return Object.entries(flags).filter(([, enabled]) => enabled === true).map(([key]) => key);
+  } catch { return [] as string[]; }
+}
 
 export default function SuperAdmin() {
-  const [token, setToken] = useState(() => localStorage.getItem(PLATFORM_TOKEN_KEY) || '');
-  const [email, setEmail] = useState('');
+  const location = useLocation();
+  const navigate = useNavigate();
+  const pathSection = location.pathname.split('/')[2] as Section | undefined;
+  const validSections: Section[] = ['overview', 'tenants', 'domains', 'plans', 'operations', 'shared', 'profile'];
+  const section: Section = pathSection && validSections.includes(pathSection) ? pathSection : 'overview';
+  const setSection = (next: Section) => navigate(`/platform/${next}`);
+  const [token, setToken] = useState(() => sessionStorage.getItem(PLATFORM_TOKEN_KEY) || '');
+  const [admin, setAdmin] = useState<{ name: string; phone: string; role: string } | null>(null);
+  const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [domains, setDomains] = useState<Domain[]>([]);
+  const [plans, setPlans] = useState<Plan[]>([]);
+  const [overview, setOverview] = useState<Overview>({});
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [search, setSearch] = useState('');
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({
-    name: '',
-    slug: '',
-    ownerName: '',
-    ownerEmail: '',
-    ownerPhone: '',
-    ownerPassword: '',
-  });
+  const [loading, setLoading] = useState(false);
+  const [showCreate, setShowCreate] = useState(false);
+  const [form, setForm] = useState({ name: '', slug: '', ownerName: '', ownerEmail: '', ownerPhone: '', ownerPassword: '', businessMode: 'general_retail', planId: '', trialEnabled: false, trialDays: 14 });
 
-  const load = async () => {
-    if (!token) return;
-    const result = await platformAction<{ tenants: Tenant[] }>('listTenants');
-    setTenants(result.tenants);
-  };
+  const load = useCallback(async (activeToken = token) => {
+    if (!activeToken) return;
+    setLoading(true);
+    setError('');
+    try {
+      const tasks: Promise<unknown>[] = [
+        platformAction<{ tenants: Tenant[] }>('listTenants', { search }, activeToken).then((r) => setTenants(r.tenants || [])),
+        platformAction<{ counts: Overview }>('platformOverview', {}, activeToken).then((r) => setOverview(r.counts || {})),
+      ];
+      if (section === 'domains') tasks.push(platformAction<{ domains: Domain[] }>('listDomains', {}, activeToken).then((r) => setDomains(r.domains || [])));
+      if (section === 'plans' || showCreate) tasks.push(platformAction<{ plans: Plan[] }>('listSubscriptionPlans', {}, activeToken).then((r) => setPlans(r.plans || [])));
+      await Promise.all(tasks);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to load platform data.';
+      if (/authentication required/i.test(message)) {
+        sessionStorage.removeItem(PLATFORM_TOKEN_KEY);
+        setToken('');
+        setAdmin(null);
+      }
+      setError(message);
+    } finally { setLoading(false); }
+  }, [token, search, section, showCreate]);
 
   useEffect(() => {
-    load().catch((err) => setError(err.message));
+    if (!token) return;
+    platformAction<{ admin: { name: string; phone: string; role: string } }>('platformBootstrap', {}, token)
+      .then((r) => setAdmin(r.admin))
+      .catch((err) => { sessionStorage.removeItem(PLATFORM_TOKEN_KEY); setToken(''); setAdmin(null); setError(err.message); });
+  // Bootstrap once per token; subsequent data refreshes use the current section.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
-  return (
-    <div className="min-h-screen bg-slate-950 px-6 py-10 text-slate-100">
-      <div className="mx-auto max-w-6xl">
-        <h1 className="text-2xl font-bold">Mame Pilot Platform Administration</h1>
-        {error && <div className="mt-4 rounded border border-red-500/40 bg-red-500/10 px-4 py-3 text-red-200">{error}</div>}
-        {!token ? (
-          <form className="mt-8 max-w-md rounded-xl border border-slate-800 bg-slate-900 p-6" onSubmit={async (event) => {
-            event.preventDefault();
-            setBusy(true);
-            setError('');
-            try {
-              const result = await platformAction<{ token: string }>('platformLogin', { email, password });
-              localStorage.setItem(PLATFORM_TOKEN_KEY, result.token);
-              setToken(result.token);
-            } catch (err: any) {
-              setError(err.message);
-            } finally {
-              setBusy(false);
-            }
-          }}>
-            <label className="block text-sm">Administrator email</label>
-            <input className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2" value={email} onChange={(e) => setEmail(e.target.value)} />
-            <label className="mt-4 block text-sm">Password</label>
-            <input type="password" className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2" value={password} onChange={(e) => setPassword(e.target.value)} />
-            <button disabled={busy} className="mt-5 rounded bg-cyan-600 px-4 py-2 font-semibold">{busy ? 'Signing in...' : 'Sign in'}</button>
-          </form>
-        ) : (
-          <div className="mt-8 grid gap-6 lg:grid-cols-[360px_1fr]">
-            <form className="rounded-xl border border-slate-800 bg-slate-900 p-5" onSubmit={async (event) => {
-              event.preventDefault();
-              setBusy(true);
-              setError('');
-              try {
-                await platformAction('createTenant', form);
-                setForm({ name: '', slug: '', ownerName: '', ownerEmail: '', ownerPhone: '', ownerPassword: '' });
-                await load();
-              } catch (err: any) {
-                setError(err.message);
-              } finally {
-                setBusy(false);
-              }
-            }}>
-              <h2 className="font-semibold">Create tenant</h2>
-              {([
-                ['name', 'Business name'],
-                ['slug', 'Subdomain slug'],
-                ['ownerName', 'Owner name'],
-                ['ownerEmail', 'Owner email'],
-                ['ownerPhone', 'Owner phone'],
-                ['ownerPassword', 'Initial password'],
-              ] as const).map(([key, label]) => (
-                <label className="mt-3 block text-sm" key={key}>
-                  {label}
-                  <input
-                    type={key === 'ownerPassword' ? 'password' : 'text'}
-                    className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2"
-                    required
-                    minLength={key === 'ownerPassword' ? 12 : undefined}
-                    value={form[key]}
-                    onChange={(e) => setForm((current) => ({ ...current, [key]: e.target.value }))}
-                  />
-                </label>
-              ))}
-              <button disabled={busy} className="mt-5 rounded bg-cyan-600 px-4 py-2 font-semibold">{busy ? 'Provisioning...' : 'Create tenant'}</button>
-            </form>
-            <div className="overflow-hidden rounded-xl border border-slate-800">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-slate-900 text-slate-300">
-                  <tr><th className="px-4 py-3">Tenant</th><th>Domain</th><th>Status</th><th>Provisioning</th></tr>
-                </thead>
-                <tbody>
-                  {tenants.map((tenant) => (
-                    <tr key={tenant.id} className="border-t border-slate-800">
-                      <td className="px-4 py-3"><div className="font-medium">{tenant.name}</div><div className="text-slate-500">{tenant.slug}</div></td>
-                      <td>{tenant.hostname || '-'}</td>
-                      <td>{tenant.status}</td>
-                      <td>{tenant.provisioning_status}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+  useEffect(() => { if (token) load(token); }, [load, token]);
+  useEffect(() => {
+    if (location.pathname === '/platform' || location.pathname === '/platform/' || !pathSection || !validSections.includes(pathSection)) {
+      navigate('/platform/overview', { replace: true });
+    }
+  }, [location.pathname, navigate, pathSection]);
+
+  const metricCards = useMemo(() => [
+    ['Tenants', overview.tenants ?? 0, 'Registered businesses', Building2],
+    ['Active', overview.active_tenants ?? 0, 'Currently available', ShieldCheck],
+    ['Domains', overview.active_domains ?? 0, 'Active tenant domains', Globe2],
+    ['Provisioning', overview.running_jobs ?? 0, 'Operations in progress', Activity],
+    ['Needs attention', overview.failed_tenants ?? 0, 'Failed provisioning', CircleHelp],
+  ] as const, [overview]);
+
+  async function signIn(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError('');
+    try {
+      const result = await platformAction<{ token?: string; admin?: { name: string; phone: string; role: string }; error?: string }>('platformLogin', { phone, password }, '');
+      if (!result.token || !result.admin) throw new Error(result.error || 'Sign in failed. Check your phone and password.');
+      sessionStorage.setItem(PLATFORM_TOKEN_KEY, result.token); setToken(result.token); setAdmin(result.admin); setPassword(''); navigate('/platform/overview', { replace: true });
+    } catch (err) { setError(err instanceof Error ? err.message : 'Sign in failed.'); }
+    finally { setBusy(false); }
+  }
+
+  async function createTenant(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await platformAction<{ tenant?: Tenant; provisioning?: { job?: { status?: string }; steps?: unknown[] } }>('createTenant', form);
+      setNotice(result.provisioning?.job?.status === 'completed' ? `${form.name} was created and provisioned.` : `Tenant request accepted for ${form.name}.`);
+      setForm({ name: '', slug: '', ownerName: '', ownerEmail: '', ownerPhone: '', ownerPassword: '', businessMode: 'general_retail', planId: '', trialEnabled: false, trialDays: 14 });
+      setShowCreate(false); await load();
+    } catch (err) { setError(err instanceof Error ? err.message : 'Tenant creation failed.'); }
+    finally { setBusy(false); }
+  }
+
+  async function setTenantStatus(tenant: Tenant) {
+    const next = tenant.status === 'suspended' ? 'active' : 'suspended';
+    if (!window.confirm(`${next === 'suspended' ? 'Suspend' : 'Reactivate'} ${tenant.name}?`)) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await platformAction(next === 'active' ? 'activateTenant' : 'suspendTenant', { tenantId: tenant.id, reason: 'Changed from platform dashboard' });
+      setNotice(`${tenant.name} is now ${next}.`); await load();
+    } catch (err) { setError(err instanceof Error ? err.message : 'Tenant update failed.'); }
+    finally { setBusy(false); }
+  }
+
+  async function retryProvisioning(tenant: Tenant) {
+    if (!window.confirm(`Retry provisioning for ${tenant.name}?`)) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const result = await platformAction<{ job?: { status?: string } }>('retryTenantProvisioning', { tenantId: tenant.id });
+      setNotice(result.job?.status === 'completed' ? `${tenant.name} was provisioned successfully.` : `Provisioning retry started for ${tenant.name}.`);
+      await load();
+    } catch (err) { setError(err instanceof Error ? err.message : 'Provisioning retry failed.'); }
+    finally { setBusy(false); }
+  }
+
+  function logout() { sessionStorage.removeItem(PLATFORM_TOKEN_KEY); setToken(''); setAdmin(null); setTenants([]); setError(''); }
+
+  if (!token) return (
+    <main className="min-h-screen bg-slate-50 px-4 py-10 flex items-center justify-center">
+      <div className="w-full max-w-[440px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl shadow-slate-200/60">
+        <div className="border-b border-slate-100 px-8 pb-7 pt-8">
+          <div className="mb-6 flex items-center gap-3"><img src="/uploads/Avatar.png" alt="MamePilot" className="h-11 w-11 rounded-xl object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} /><div><div className="text-xl font-bold tracking-tight text-slate-900">MamePilot</div><div className="text-xs font-medium text-slate-500">Central platform</div></div></div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Platform administration</h1>
+          <p className="mt-2 text-sm leading-6 text-slate-500">Sign in with your MamePilot platform administrator account.</p>
+        </div>
+        <form onSubmit={signIn} className="space-y-5 px-8 py-7">
+          {error && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div>}
+          <label className="block text-sm font-medium text-slate-700">Administrator phone<input type="tel" autoComplete="username" required value={phone} onChange={(e) => setPhone(e.target.value)} className="mt-2 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-3 text-base text-slate-900 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100" /></label>
+          <label className="block text-sm font-medium text-slate-700">Password<input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} className="mt-2 block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-3 text-base text-slate-900 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100" /></label>
+          <button disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-3 font-semibold text-white shadow-sm transition hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-200 disabled:cursor-wait disabled:opacity-60">{busy && <LoaderCircle className="h-4 w-4 animate-spin" />}{busy ? 'Signing in…' : 'Sign in securely'}</button>
+          <p className="text-center text-xs text-slate-500">Use the primary platform phone and password.</p>
+        </form>
       </div>
+    </main>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#f4f7fb] text-slate-800">
+      <aside className="fixed inset-y-0 left-0 z-20 hidden w-64 border-r border-slate-200/80 bg-white lg:flex lg:flex-col">
+        <div className="flex h-[72px] items-center gap-3 border-b border-slate-100 px-6"><img src="/uploads/Avatar.png" alt="" className="h-9 w-9 rounded-xl object-cover shadow-sm" onError={(e) => { e.currentTarget.style.display = 'none'; }} /><div><div className="font-bold tracking-tight text-slate-900">MamePilot</div><div className="text-[11px] font-medium text-slate-500">Platform console</div></div></div>
+        <nav className="flex-1 space-y-1.5 px-3 py-5" aria-label="Platform navigation">{nav.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => setSection(id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-100 ${section === id ? 'bg-blue-50 font-semibold text-blue-800 shadow-sm shadow-blue-950/5' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}><Icon className="h-[18px] w-[18px]" />{label}{section === id && <ChevronRight className="ml-auto h-4 w-4" />}</button>)}</nav>
+      </aside>
+      <header className="sticky top-0 z-10 flex h-[72px] items-center justify-between border-b border-slate-200/80 bg-white/95 px-4 shadow-sm shadow-slate-900/[0.02] backdrop-blur sm:px-7 lg:ml-64"><div className="flex items-center gap-3"><img src="/uploads/Avatar.png" alt="" className="h-8 w-8 rounded-lg object-cover lg:hidden" /><div><div className="text-xs font-medium text-slate-500">Platform <span className="px-1 text-slate-300">/</span> {title[section]}</div><h1 className="text-lg font-semibold tracking-tight text-slate-900">{title[section]}</h1></div></div><div className="flex items-center gap-3"><button onClick={() => load()} disabled={loading} aria-label="Refresh page" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-100 disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} /><span className="hidden sm:inline">Refresh</span></button><div className="relative"><button onClick={() => setProfileMenuOpen((open) => !open)} aria-haspopup="menu" aria-expanded={profileMenuOpen} className="flex items-center gap-2 rounded-full p-1.5 pr-2 transition hover:bg-slate-100 focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-100"><img src="/uploads/Empty_avatar.png" alt="" className="h-9 w-9 rounded-full border border-slate-200 object-cover" /><span className="hidden text-left sm:block"><span className="block max-w-36 truncate text-sm font-semibold text-slate-800">{admin?.name || 'Developer'}</span><span className="block text-xs text-slate-500">{admin?.phone}</span></span><ChevronDown className="h-4 w-4 text-slate-500" /></button>{profileMenuOpen && <div role="menu" className="absolute right-0 top-full z-30 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-xl"><div className="border-b border-slate-100 px-3 py-2"><p className="truncate text-sm font-semibold text-slate-900">{admin?.name}</p><p className="truncate text-xs text-slate-500">{admin?.phone}</p></div><button role="menuitem" onClick={() => { setSection('profile'); setProfileMenuOpen(false); }} className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"><UserRound className="h-4 w-4" />Profile</button><button role="menuitem" onClick={logout} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-rose-700 hover:bg-rose-50"><LogOut className="h-4 w-4" />Logout</button></div>}</div></div></header>
+      <nav className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2 lg:hidden">{nav.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => setSection(id)} className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm ${section === id ? 'bg-blue-50 font-semibold text-blue-700' : 'text-slate-600'}`}><Icon className="h-4 w-4" />{label}</button>)}</nav>
+      <main className="mx-auto max-w-[1560px] p-4 sm:p-7 lg:ml-64">
+        {error && <div role="alert" className="mb-5 flex items-start justify-between rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"><span>{error}</span><button onClick={() => setError('')} aria-label="Dismiss error"><X className="h-4 w-4" /></button></div>}
+        {notice && <div role="status" className="mb-5 flex items-start justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"><span>{notice}</span><button onClick={() => setNotice('')} aria-label="Dismiss message"><X className="h-4 w-4" /></button></div>}
+        {section === 'overview' && <><div className="mb-6 flex flex-wrap items-end justify-between gap-4"><div><p className="text-sm text-slate-500">A live view of businesses running on the central platform.</p><p className="mt-1 text-xs text-slate-400">Counts are read directly from the platform database.</p></div><button onClick={() => { setSection('tenants'); setShowCreate(true); }} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"><Plus className="h-4 w-4" />Create tenant</button></div><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">{metricCards.map(([label, value, hint, Icon]) => <section key={label} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-center justify-between"><span className="text-sm font-medium text-slate-500">{label}</span><Icon className="h-5 w-5 text-blue-600" /></div><div className="mt-4 text-3xl font-semibold tracking-tight text-slate-900">{loading ? '—' : value}</div><div className="mt-1 text-xs text-slate-400">{hint}</div></section>)}</div><section className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><div className="flex items-center justify-between border-b border-slate-100 px-5 py-4"><div><h2 className="font-semibold text-slate-900">Recently added tenants</h2><p className="mt-1 text-xs text-slate-500">Most recently registered businesses</p></div><button onClick={() => setSection('tenants')} className="text-sm font-medium text-blue-700 hover:text-blue-900">View all</button></div><TenantTable tenants={tenants.slice(0, 6)} onStatus={setTenantStatus} onRetry={retryProvisioning} busy={busy} /></section></>}
+        {section === 'tenants' && <><div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div className="relative w-full max-w-md"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') load(); }} placeholder="Search business, slug or domain" className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-3 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100" /></div><button onClick={() => setShowCreate(true)} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"><Plus className="h-4 w-4" />Create tenant</button></div><section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><TenantTable tenants={tenants} onStatus={setTenantStatus} onRetry={retryProvisioning} busy={busy} /></section></>}
+        {section === 'domains' && <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><div className="border-b border-slate-100 px-5 py-4"><h2 className="font-semibold">Registered tenant domains</h2><p className="mt-1 text-xs text-slate-500">Domain and verification status from the central registry.</p></div><div className="overflow-x-auto"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>{['Domain', 'Tenant', 'Type', 'Verification', 'Status'].map((x) => <th key={x} className="px-5 py-3 font-semibold">{x}</th>)}</tr></thead><tbody>{domains.map((d) => <tr key={d.id} className="border-t border-slate-100"><td className="px-5 py-4 font-medium text-slate-900">{d.hostname}{!!d.is_primary && <span className="ml-2 rounded bg-blue-50 px-2 py-0.5 text-[11px] text-blue-700">Primary</span>}</td><td>{d.tenant_name}<div className="text-xs text-slate-400">{d.slug}</div></td><td className="capitalize text-slate-600">{d.domain_type}</td><td><StatusPill status={d.verification_status || 'pending'} /></td><td><StatusPill status={d.status} /></td></tr>)}</tbody></table>{domains.length === 0 && <Empty label="No registered domains found." />}</div></section>}
+        {section === 'plans' && <PlanManagementPanel plans={plans} onSaved={() => load()} />}
+        {section === 'operations' && <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><div className="border-b border-slate-100 px-5 py-4"><h2 className="font-semibold">Tenant provisioning</h2><p className="mt-1 text-xs text-slate-500">Provisioning state is sourced from the tenant registry.</p></div><TenantTable tenants={tenants.filter((t) => t.provisioning_status !== 'completed' || t.status === 'provisioning_failed')} onStatus={setTenantStatus} onRetry={retryProvisioning} busy={busy} showProvisioning /></section>}
+        {section === 'shared' && <SharedPlatformSettingsPanel />}
+        {section === 'profile' && admin && <PlatformProfilePanel account={admin} onAccount={(account) => setAdmin(account)} />}
+      </main>
+      {showCreate && <div className="fixed inset-0 z-30 flex items-center justify-center overflow-y-auto bg-slate-950/40 p-4" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCreate(false); }}><form onSubmit={createTenant} className="my-auto w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl sm:p-8"><div className="mb-6 flex items-start justify-between"><div><h2 className="text-xl font-semibold text-slate-900">Create a tenant</h2><p className="mt-1 text-sm text-slate-500">Provision a business on the shared MamePilot platform.</p></div><button type="button" onClick={() => setShowCreate(false)} aria-label="Close dialog" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X className="h-5 w-5" /></button></div><div className="grid gap-4 sm:grid-cols-2">{([['name','Business name'],['slug','Subdomain slug'],['ownerName','Owner name'],['ownerEmail','Owner email'],['ownerPhone','Owner phone'],['ownerPassword','Initial password']] as const).map(([key,label]) => <label key={key} className="text-sm font-medium text-slate-700">{label}<input required type={key === 'ownerEmail' ? 'email' : key === 'ownerPassword' ? 'password' : 'text'} minLength={key === 'ownerPassword' ? 12 : undefined} autoComplete={key === 'ownerPassword' ? 'new-password' : undefined} value={form[key]} onChange={(e) => setForm((old) => ({ ...old, [key]: e.target.value, ...(key === 'name' && !old.slug ? { slug: e.target.value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') } : {}) }))} className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100" /></label>)}<label className="text-sm font-medium text-slate-700 sm:col-span-2">Business mode<select value={form.businessMode} onChange={(e) => setForm((old) => ({ ...old, businessMode: e.target.value }))} className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 outline-none focus:border-blue-500"><option value="general_retail">General retail</option><option value="sofa_cover">Sofa cover</option></select></label><label className="text-sm font-medium text-slate-700 sm:col-span-2">Subscription tier<select required value={form.planId} onChange={(e) => setForm((old) => ({ ...old, planId: e.target.value }))} className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 outline-none focus:border-blue-500"><option value="">Select a tier</option>{plans.filter((plan) => plan.status === 'active').map((plan) => <option key={plan.id} value={plan.id}>{plan.name} ({plan.plan_key}) � {Number(plan.monthly_price || 0).toLocaleString()} monthly</option>)}</select>{form.planId && <span className="mt-1 block text-xs text-slate-500">Included capabilities: {planCapabilityNames(plans.find((plan) => plan.id === form.planId)).map((capability) => capability.replaceAll('_', ' ')).join(', ') || 'Default app capabilities'}</span>}{!plans.some((plan) => plan.status === 'active') && <span className="mt-1 block text-xs text-amber-700">No active tiers are configured. Add an active plan in Subscription plans before creating a tenant.</span>}</label><label className="flex items-center gap-2 text-sm font-medium text-slate-700 sm:col-span-2"><input type="checkbox" checked={form.trialEnabled} onChange={(e) => setForm((old) => ({ ...old, trialEnabled: e.target.checked }))} className="rounded border-slate-300" />Start this tenant with a free trial</label>{form.trialEnabled && <label className="text-sm font-medium text-slate-700 sm:col-span-2">Trial length (days)<input required type="number" min={1} max={365} value={form.trialDays} onChange={(e) => setForm((old) => ({ ...old, trialDays: Number(e.target.value) }))} className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5" /></label>}</div><div className="mt-6 flex justify-end gap-3"><button type="button" onClick={() => setShowCreate(false)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50">Cancel</button><button disabled={busy || !plans.some((plan) => plan.status === 'active')} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60">{busy && <LoaderCircle className="h-4 w-4 animate-spin" />}{busy ? 'Provisioning…' : 'Create tenant'}</button></div></form></div>}
     </div>
   );
+}
+
+function StatusPill({ status }: { status: string }) { return <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${statusClass(status)}`}>{status.replaceAll('_', ' ')}</span>; }
+function Empty({ label }: { label: string }) { return <div className="px-5 py-12 text-center text-sm text-slate-500">{label}</div>; }
+function PlanManagementPanel({ plans, onSaved }: { plans: Plan[]; onSaved: () => Promise<void> }) {
+  const defaultFeatures = () => {
+    const capabilities = normalizeCapabilities({ dashboard: true, inventory: true, sales: true, pos: true });
+    return { ...capabilities, subCapabilities: normalizeSubCapabilities(undefined, capabilities) } as Record<string, any>;
+  };
+  const blank = () => ({ id: '', planKey: '', name: '', monthlyPrice: 0, yearlyPrice: 0, active: true, features: defaultFeatures() });
+  const [form, setForm] = useState(blank);
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [modalOpen, setModalOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!modalOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape' && !busy) setModalOpen(false); };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [modalOpen, busy]);
+  function edit(plan: Plan) {
+    let saved: Record<string, unknown> = {};
+    try { saved = JSON.parse(plan.features_json || '{}'); } catch { saved = {}; }
+    const rawCapabilities = (Array.isArray(saved) ? Object.fromEntries(saved.map((k) => [String(k), true])) : (saved.capabilities && typeof saved.capabilities === 'object' ? saved.capabilities : saved)) as Record<string, boolean>;
+    const capabilities = normalizeCapabilities(rawCapabilities);
+    const subCapabilities = normalizeSubCapabilities((saved.subCapabilities || {}) as SubCapabilityMap, capabilities);
+    setForm({ id: plan.id, planKey: plan.plan_key, name: plan.name, monthlyPrice: Number(plan.monthly_price || 0), yearlyPrice: Number(plan.yearly_price || plan.annual_price || 0), active: plan.status === 'active', features: { ...capabilities, subCapabilities } });
+    setExpanded(new Set());
+    setNotice(''); setError('');
+    setModalOpen(true);
+  }
+  async function save(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError(''); setNotice('');
+    try {
+      await platformAction<{ plan: Plan }>('saveSubscriptionPlan', form as unknown as Record<string, unknown>);
+      await onSaved(); setModalOpen(false); setNotice('Plan saved successfully.');
+    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to save this tier.'); }
+    finally { setBusy(false); }
+  }
+  const toggleCapability = (key: AppCapabilityKey) => setForm((current) => {
+    const capabilities = { ...current.features, [key]: !current.features[key] };
+    const rawSubs = (current.features.subCapabilities || {}) as SubCapabilityMap;
+    return { ...current, features: { ...capabilities, subCapabilities: normalizeSubCapabilities(rawSubs, capabilities as Record<AppCapabilityKey, boolean>) } };
+  });
+  const toggleSubCapability = (key: SubCapabilityKey) => setForm((current) => ({ ...current, features: { ...current.features, subCapabilities: { ...(current.features.subCapabilities || {}), [key]: !current.features.subCapabilities?.[key] } } }));
+  const selectedCapabilities = CAPABILITY_KEYS.filter((key) => Boolean(form.features[key])).length;
+  const currency = plans.find((plan) => plan.id === form.id)?.currency || 'BDT';
+  const inputClass = 'mt-2 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-100 disabled:bg-slate-50';
+  return <div className="space-y-6">
+    <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#102d50] via-[#174b77] to-[#1f6d95] p-6 text-white shadow-lg shadow-blue-950/10 sm:p-8">
+      <div className="absolute -right-12 -top-20 h-64 w-64 rounded-full border border-white/10 bg-white/[0.04]" /><div className="absolute -bottom-28 right-28 h-64 w-64 rounded-full border border-white/10" />
+      <div className="relative flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between"><div><span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-semibold text-blue-100"><Sparkles className="h-3.5 w-3.5" />Subscription catalog</span><h2 className="mt-4 text-2xl font-bold tracking-tight sm:text-3xl">Build plans that fit every business</h2><p className="mt-2 max-w-xl text-sm leading-6 text-blue-100/85">Set clear pricing, shape the capabilities each tier includes, and keep tenant subscriptions consistent.</p></div><button type="button" onClick={() => { setForm(blank()); setExpanded(new Set()); setError(''); setNotice(''); setModalOpen(true); }} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-semibold text-[#123b61] shadow-sm transition hover:-translate-y-0.5 hover:bg-blue-50 focus:outline-none focus:ring-4 focus:ring-white/30"><Plus className="h-4 w-4" />Create plan</button></div>
+      <div className="relative mt-7 grid gap-3 border-t border-white/15 pt-5 sm:grid-cols-3"><div><p className="text-xs font-medium text-blue-100/75">Total plans</p><p className="mt-1 text-2xl font-bold">{plans.length}</p></div><div><p className="text-xs font-medium text-blue-100/75">Available to tenants</p><p className="mt-1 text-2xl font-bold">{plans.filter((plan) => plan.status === 'active').length}</p></div><div><p className="text-xs font-medium text-blue-100/75">Capability catalog</p><p className="mt-1 text-2xl font-bold">{CAPABILITY_KEYS.length}</p></div></div>
+    </section>
+
+    {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</div>}
+    <section className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm shadow-slate-200/50">
+      <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-5 sm:px-6"><div><h3 className="font-bold text-slate-900">Your plans</h3><p className="mt-1 text-sm leading-5 text-slate-500">Select a card to edit its pricing and capabilities.</p></div><span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{plans.length} plans</span></div>
+      <div className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5 xl:grid-cols-3">{plans.map((plan) => { const features = planCapabilityNames(plan); const annual = Number(plan.yearly_price || plan.annual_price || 0); return <button key={plan.id} type="button" onClick={() => edit(plan)} className="group relative flex min-h-[220px] flex-col rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-lg hover:shadow-slate-900/[0.06] focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-100"><div className="flex items-start justify-between gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-blue-50 text-blue-700 transition group-hover:bg-blue-100"><CreditCard className="h-5 w-5" /></span><StatusPill status={plan.status} /></div><div className="mt-4"><p className="truncate text-lg font-bold tracking-tight text-slate-900">{plan.name}</p><p className="mt-1 truncate font-mono text-xs text-slate-500">{plan.plan_key}</p></div><div className="mt-4 flex items-end justify-between gap-2"><p className="text-xl font-bold tracking-tight text-slate-900">{plan.currency || 'BDT'} {Number(plan.monthly_price || 0).toLocaleString()}<span className="ml-1 text-xs font-medium text-slate-500">/ month</span></p><span className="shrink-0 text-xs text-slate-500">{features.length} features</span></div><div className="mt-auto flex items-center justify-between border-t border-slate-100 pt-4 text-xs"><span className="text-slate-500">Yearly {plan.currency || 'BDT'} {annual.toLocaleString()}</span><span className="font-semibold text-blue-700">Edit plan<ChevronRight className="ml-1 inline h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" /></span></div></button>; })}{plans.length === 0 && <div className="rounded-2xl border border-dashed border-slate-300 px-5 py-12 text-center sm:col-span-2 xl:col-span-3"><div className="mx-auto grid h-11 w-11 place-items-center rounded-2xl bg-slate-100 text-slate-500"><CreditCard className="h-5 w-5" /></div><p className="mt-3 text-sm font-semibold text-slate-800">No plans yet</p><p className="mt-1 text-xs leading-5 text-slate-500">Create your first plan to set tenant pricing and capabilities.</p><button type="button" onClick={() => { setForm(blank()); setError(''); setNotice(''); setModalOpen(true); }} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-800"><Plus className="h-4 w-4" />Create plan</button></div>}</div>
+    </section>
+
+    {modalOpen && <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 p-0 backdrop-blur-[2px] sm:items-center sm:p-5" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setModalOpen(false); }} onKeyDown={(event) => { if (event.key === 'Escape' && !busy) setModalOpen(false); }}><section role="dialog" aria-modal="true" aria-labelledby="plan-modal-title" className="flex max-h-[96dvh] w-full max-w-5xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl shadow-slate-950/30 sm:max-h-[92vh] sm:rounded-2xl">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-100 px-5 py-4 sm:px-7"><div><div className="flex items-center gap-2"><span className="grid h-8 w-8 place-items-center rounded-lg bg-blue-50 text-blue-700"><CreditCard className="h-4 w-4" /></span><h3 id="plan-modal-title" className="font-bold text-slate-900">{form.id ? 'Edit plan' : 'Create a plan'}</h3>{form.id && <StatusPill status={form.active ? 'active' : 'inactive'} />}</div><p className="mt-2 text-sm text-slate-500">Set pricing and choose the capabilities included in this plan.</p></div><button type="button" aria-label="Close plan editor" autoFocus disabled={busy} onClick={() => setModalOpen(false)} className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-100 disabled:opacity-50"><X className="h-5 w-5" /></button></div>
+        <form onSubmit={save} className="min-h-0 flex-1 space-y-7 overflow-y-auto p-5 sm:p-7">
+          <div><div className="mb-4 flex items-center gap-2"><span className="grid h-6 w-6 place-items-center rounded-full bg-slate-100 text-xs font-bold text-slate-600">1</span><h4 className="text-sm font-bold text-slate-900">Plan details</h4></div><div className="grid gap-4 sm:grid-cols-2"><label className="text-sm font-semibold text-slate-700">Plan name<input required value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="e.g. Growth" className={inputClass} /></label><label className="text-sm font-semibold text-slate-700">Plan identifier<input required pattern="[a-z0-9][a-z0-9_-]{1,63}" disabled={!!form.id} value={form.planKey} onChange={(e) => setForm((f) => ({ ...f, planKey: e.target.value }))} placeholder="e.g. growth" className={`${inputClass} font-mono`} /><span className="mt-1 block text-xs font-normal text-slate-500">Lowercase letters, numbers, hyphens, or underscores.</span></label><label className="text-sm font-semibold text-slate-700">Monthly price <span className="font-normal text-slate-400">({currency})</span><input type="number" min="0" step="0.01" value={form.monthlyPrice} onChange={(e) => setForm((f) => ({ ...f, monthlyPrice: Number(e.target.value) }))} className={inputClass} /></label><label className="text-sm font-semibold text-slate-700">Yearly price <span className="font-normal text-slate-400">({currency})</span><input type="number" min="0" step="0.01" value={form.yearlyPrice} onChange={(e) => setForm((f) => ({ ...f, yearlyPrice: Number(e.target.value) }))} className={inputClass} /></label></div></div>
+          <div><div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><div className="flex items-center gap-2"><span className="grid h-6 w-6 place-items-center rounded-full bg-slate-100 text-xs font-bold text-slate-600">2</span><h4 className="text-sm font-bold text-slate-900">Included capabilities</h4></div><p className="mt-2 text-xs leading-5 text-slate-500">Choose what tenants on this plan can access. Expand a capability to fine-tune it.</p></div><span className="rounded-full bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">{selectedCapabilities} of {CAPABILITY_KEYS.length} selected</span></div><div className="grid gap-3 sm:grid-cols-2">{CAPABILITY_KEYS.map((capability) => { const active = Boolean(form.features[capability]); const subKeys = getSubCapabilities(capability); const expandedCard = expanded.has(capability); return <article key={capability} className={`rounded-xl border p-4 transition duration-200 ${active ? 'border-blue-200 bg-blue-50/40' : 'border-slate-200 bg-white hover:border-slate-300'}`}><div className="flex items-start justify-between gap-3"><label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3"><input type="checkbox" checked={active} onChange={() => toggleCapability(capability)} className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-700 accent-blue-700 focus:ring-blue-500" /><span className="min-w-0"><span className={`block text-sm font-semibold ${active ? 'text-slate-900' : 'text-slate-600'}`}>{CAPABILITY_LABELS[capability]}</span><span className="mt-1 block text-xs leading-5 text-slate-500">{CAPABILITY_DESCRIPTIONS[capability]}</span></span></label>{active && <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-blue-100 text-blue-700"><Check className="h-3 w-3" /></span>}</div>{active && subKeys.length > 0 && <><button type="button" aria-expanded={expandedCard} onClick={() => setExpanded((old) => { const next = new Set(old); next.has(capability) ? next.delete(capability) : next.add(capability); return next; })} className="mt-3 inline-flex items-center gap-1.5 rounded-md text-xs font-semibold text-blue-700 transition hover:text-blue-900 focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-100">Configure {subKeys.length} options<ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${expandedCard ? 'rotate-180' : ''}`} /></button>{expandedCard && <div className="mt-3 space-y-1 rounded-lg bg-white/80 p-3">{subKeys.map((subKey) => <label key={subKey} className="flex min-h-9 cursor-pointer items-center justify-between gap-3 rounded-md px-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50"><span>{SUB_CAPABILITY_LABELS[subKey]}</span><input type="checkbox" checked={Boolean(form.features.subCapabilities?.[subKey])} onChange={() => toggleSubCapability(subKey)} className="h-4 w-4 rounded border-slate-300 text-blue-700 accent-blue-700 focus:ring-blue-500" /></label>)}</div>}</>}</article>; })}</div></div>
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl bg-slate-50 p-4 text-sm"><input type="checkbox" checked={form.active} onChange={(e) => setForm((f) => ({ ...f, active: e.target.checked }))} className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-blue-700" /><span><span className="block font-semibold text-slate-800">Available for new tenants</span><span className="mt-1 block text-xs leading-5 text-slate-500">Turn this off to keep the plan on existing subscriptions without offering it to new tenants.</span></span></label>
+          {(error || notice) && <div role={error ? 'alert' : 'status'} className={`rounded-xl px-4 py-3 text-sm ${error ? 'border border-rose-200 bg-rose-50 text-rose-700' : 'border border-emerald-200 bg-emerald-50 text-emerald-800'}`}>{error || notice}</div>}
+          <div className="flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between"><button type="button" onClick={() => { setForm(blank()); setExpanded(new Set()); setError(''); setNotice(''); }} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 focus:outline-none focus-visible:ring-4 focus-visible:ring-slate-100">Clear form</button><button disabled={busy} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--primary-color,#0f2f57)] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-4 focus:ring-blue-100 disabled:cursor-wait disabled:opacity-60">{busy && <LoaderCircle className="h-4 w-4 animate-spin" />}{busy ? 'Saving plan…' : form.id ? 'Save changes' : 'Create plan'}</button></div>
+        </form>
+      </section></div>}
+  </div>;
+}
+function SharedPlatformSettingsPanel() {
+  const [key, setKey] = useState<'maintenance' | 'paymentGateway' | 'fraudChecker' | 'email'>('maintenance');
+  const [values, setValues] = useState<Record<string, unknown>>({});
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const tabs = [
+    { id: 'maintenance', label: 'Maintenance' },
+    { id: 'paymentGateway', label: 'Payment Gateway' },
+    { id: 'fraudChecker', label: 'Fraud Checker' },
+    { id: 'email', label: 'Email' },
+  ] as const;
+  const labels = { maintenance: 'Maintenance mode', paymentGateway: 'Payment gateway', fraudChecker: 'Fraud checker', email: 'Email configuration' };
+  const load = useCallback(async () => {
+    try {
+      const response = await platformAction<{ settings: Record<string, Record<string, unknown>> }>('fetchPlatformSharedSettings');
+      setValues(response.settings?.[key] || {});
+      setError('');
+    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to load shared settings.'); }
+  }, [key]);
+  useEffect(() => { void load(); }, [load]);
+  function setField(name: string, value: unknown) { setValues((old) => ({ ...old, [name]: value })); }
+  async function save(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError(''); setMessage('');
+    try {
+      await platformAction('savePlatformSharedSetting', { key, value: values });
+      setMessage(`${labels[key]} saved. All tenants will use this configuration.`);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to save shared settings.'); }
+    finally { setBusy(false); }
+  }
+  const input = (name: string, label: string, type = 'text', placeholder = '') => <label key={name} className="block space-y-2"><span className="text-xs font-semibold text-slate-600">{label}</span><input type={type} value={String(values[name] ?? '')} onChange={(event) => setField(name, type === 'number' ? Number(event.target.value) : event.target.value)} placeholder={placeholder} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition hover:border-slate-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-100" /></label>;
+  return <div className="max-w-6xl space-y-6">
+    <div className="rounded-2xl border border-blue-100 bg-blue-50/60 p-5 sm:p-6"><div className="flex items-start gap-3"><span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-blue-700 shadow-sm"><Settings className="h-4 w-4" /></span><div><h2 className="text-lg font-bold tracking-tight text-slate-900">Shared tenant settings</h2><p className="mt-1 max-w-2xl text-sm leading-6 text-slate-600">These values are managed once and applied to every registered tenant domain.</p></div></div></div>
+    <div className="overflow-x-auto border-b border-slate-200"><div className="flex min-w-max gap-1" role="tablist" aria-label="Shared settings tabs">{tabs.map((tab) => <button key={tab.id} role="tab" aria-selected={key === tab.id} onClick={() => { setKey(tab.id); setMessage(''); }} className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${key === tab.id ? 'border-blue-700 text-blue-800' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{tab.label}</button>)}</div></div>
+    <form onSubmit={save} className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm shadow-slate-200/50 sm:p-8">
+      {key === 'maintenance' && <div className="space-y-5"><div><h3 className="text-xl font-black text-gray-900">Maintenance Mode</h3><p className="mt-1 text-sm text-gray-500">Control the maintenance page across every tenant.</p></div><label className="flex items-center gap-3 rounded-xl border border-gray-200 p-4 text-sm font-bold text-gray-700"><input type="checkbox" checked={Boolean(values.maintenanceEnabled)} onChange={(event) => setField('maintenanceEnabled', event.target.checked)} className="h-4 w-4 rounded" />Enable maintenance mode for all tenants</label><div className="grid gap-5 md:grid-cols-2">{input('imageUrl', 'Maintenance image URL', 'url', 'https://...')}{input('endsAt', 'End time', 'datetime-local')}{input('caption', 'Caption')}{input('subtitle', 'Subtitle')}</div><label className="block space-y-2"><span className="text-xs font-black uppercase tracking-widest text-gray-400">Explanation</span><textarea rows={4} value={String(values.explanation ?? '')} onChange={(event) => setField('explanation', event.target.value)} className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--primary-color,#0f2f57)]" /></label></div>}
+      {key === 'paymentGateway' && <div className="space-y-5"><div><h3 className="text-xl font-black text-gray-900">PipraPay Gateway</h3><p className="mt-1 text-sm text-gray-500">Configure the payment gateway shared by all tenant domains.</p></div><div className="grid gap-5 md:grid-cols-2">{input('piprapayBaseUrl', 'PipraPay Base URL', 'url', 'https://checkout.my-domain.com')}{input('piprapayApiKey', 'PipraPay API Key', 'password')}{input('piprapayMerchantId', 'PipraPay Merchant ID')}{input('piprapayIpnSecret', 'PipraPay IPN Secret', 'password')}{input('piprapayWebhookUrl', 'PipraPay Webhook URL', 'url', 'https://your-domain.com/api/?action=handlePipraPayIpn')}{input('piprapayReturnUrl', 'PipraPay Return URL', 'url', 'https://your-domain.com/#/subscriptions')}</div></div>}
+      {key === 'fraudChecker' && <div className="space-y-5"><div><h3 className="text-xl font-black text-gray-900">Fraud Checker</h3><p className="mt-1 text-sm text-gray-500">Choose the shared fraud checker and configure its credentials.</p></div><div className="grid gap-3 md:grid-cols-2">{(['bdcourier', 'fraudspy'] as const).map((provider) => <label key={provider} className={`flex cursor-pointer items-center gap-3 rounded-xl border p-4 transition ${values.provider === provider ? 'border-[var(--primary-color,#0f2f57)] bg-blue-50/40 ring-1 ring-[var(--primary-color,#0f2f57)]' : 'border-gray-200 hover:border-gray-300'}`}><input type="radio" name="shared-fraud-provider" checked={values.provider === provider} onChange={() => setField('provider', provider)} /><span><b className="block text-sm text-gray-900">{provider === 'bdcourier' ? 'BDCourier' : 'FraudSpy'}</b><span className="text-xs text-gray-500">{provider === 'bdcourier' ? 'api.bdcourier.com' : 'FraudSpy API'}</span></span></label>)}</div><div className="grid gap-5 md:grid-cols-2">{input('apiKey', 'BDCourier API Key', 'password')}{input('fraudspyApiKey', 'FraudSpy API Key', 'password')}</div></div>}
+      {key === 'email' && <div className="space-y-5"><div><h3 className="text-xl font-black text-gray-900">Email Configuration</h3><p className="mt-1 text-sm text-gray-500">Configure the recipient and authenticated SMTP server shared by every tenant.</p></div><div className="grid gap-5 md:grid-cols-2">{input('recipientEmail', 'Notification recipient', 'email')}{input('smtpHost', 'SMTP host')}{input('smtpPort', 'SMTP port', 'number')}{input('smtpUsername', 'SMTP username')}{input('smtpPassword', 'SMTP password', 'password')}{input('senderEmail', 'Sender email', 'email')}{input('senderName', 'Sender name')}<label className="block space-y-2"><span className="text-xs font-black uppercase tracking-widest text-gray-400">SMTP encryption</span><select value={String(values.smtpEncryption ?? 'tls')} onChange={(event) => setField('smtpEncryption', event.target.value)} className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3"><option value="tls">TLS</option><option value="ssl">SSL</option><option value="none">None</option></select></label></div></div>}
+      <div className="mt-7 flex items-center gap-3"><button disabled={busy} className="rounded-xl bg-[var(--primary-color,#0f2f57)] px-5 py-3 text-sm font-black text-white disabled:opacity-50">{busy ? 'Saving…' : `Save ${tabs.find((tab) => tab.id === key)?.label}`}</button>{message && <p role="status" className="text-sm font-semibold text-emerald-700">{message}</p>}</div>{error && <p role="alert" className="mt-4 text-sm text-rose-700">{error}</p>}
+    </form>
+  </div>;
+}
+
+function PlatformProfilePanel({ account, onAccount }: { account: { name: string; phone: string; role: string }; onAccount: (account: { name: string; phone: string; role: string }) => void }) {
+  const [name, setName] = useState(account.name);
+  const [phone, setPhone] = useState(account.phone);
+  const [password, setPassword] = useState('');
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function save(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setError(''); setMessage('');
+    try {
+      const result = await platformAction<{ admin: typeof account }>('updatePlatformDeveloperAccount', { name, phone, password });
+      onAccount(result.admin); setPassword(''); setMessage('Profile updated. These credentials sign in across the platform and all tenants.');
+    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to update the profile.'); }
+    finally { setBusy(false); }
+  }
+  const profileInput = 'mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition hover:border-slate-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-100';
+  return <section className="max-w-2xl overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm shadow-slate-200/50"><div className="flex items-center gap-4 border-b border-slate-100 bg-slate-50/70 p-6 sm:p-8"><img src="/uploads/Empty_avatar.png" alt="" className="h-16 w-16 rounded-full border border-slate-200 bg-white object-cover" /><div><h2 className="text-xl font-bold tracking-tight text-slate-900">Developer profile</h2><p className="mt-1 text-sm leading-5 text-slate-500">Update the shared developer account used for platform and tenant sign-in.</p></div></div><form onSubmit={save} className="space-y-5 p-6 sm:p-8"><label className="block text-sm font-semibold text-slate-700">Display name<input required value={name} onChange={(event) => setName(event.target.value)} className={profileInput} /></label><label className="block text-sm font-semibold text-slate-700">Phone<input required type="tel" autoComplete="tel" value={phone} onChange={(event) => setPhone(event.target.value)} className={profileInput} /></label><label className="block text-sm font-semibold text-slate-700">New password<input type="password" minLength={12} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} className={profileInput} placeholder="Leave blank to keep the current password" /></label><button disabled={busy} className="rounded-xl bg-[var(--primary-color,#0f2f57)] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md focus:outline-none focus:ring-4 focus:ring-blue-100 disabled:opacity-50">{busy ? 'Saving…' : 'Save profile'}</button>{message && <p role="status" className="text-sm text-emerald-700">{message}</p>}{error && <p role="alert" className="text-sm text-rose-700">{error}</p>}</form></section>;
+}
+function TenantTable({ tenants, onStatus, onRetry, busy, showProvisioning = false }: { tenants: Tenant[]; onStatus: (tenant: Tenant) => void; onRetry: (tenant: Tenant) => void; busy: boolean; showProvisioning?: boolean }) {
+  return <div className="overflow-x-auto"><table className="w-full min-w-[820px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>{['Business', 'Owner', 'Domain', 'Tenant status', ...(showProvisioning ? ['Provisioning'] : []), 'Created', ''].map((x, i) => <th key={`${x}-${i}`} className="px-5 py-3 font-semibold">{x}</th>)}</tr></thead><tbody>{tenants.map((tenant) => <tr key={tenant.id} className="border-t border-slate-100 hover:bg-slate-50/70"><td className="px-5 py-4"><div className="font-semibold text-slate-900">{tenant.name}</div><div className="mt-0.5 text-xs text-slate-500">{tenant.slug} · {tenant.business_mode || 'general_retail'}</div></td><td className="text-slate-600">{tenant.owner_name || '—'}<div className="text-xs text-slate-400">{tenant.owner_email || tenant.owner_phone || ''}</div></td><td className="text-slate-600">{tenant.hostname || '—'}</td><td><StatusPill status={tenant.status} /></td>{showProvisioning && <td><StatusPill status={tenant.provisioning_status} /></td>}<td className="text-slate-500">{date(tenant.created_at)}</td><td className="pr-5 text-right">{tenant.provisioning_status === 'failed' && <button disabled={busy} onClick={() => onRetry(tenant)} className="mr-2 rounded-md px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-40">Retry provisioning</button>}{tenant.status === 'suspended' && tenant.provisioning_status !== 'completed' ? <span className="text-xs text-slate-400">Provision first</span> : <button disabled={busy} onClick={() => onStatus(tenant)} className={`rounded-md px-3 py-1.5 text-xs font-semibold disabled:opacity-40 ${tenant.status === 'suspended' ? 'text-blue-700 hover:bg-blue-50' : 'text-rose-700 hover:bg-rose-50'}`}>{tenant.status === 'suspended' ? 'Reactivate' : 'Suspend'}</button>}</td></tr>)}</tbody></table>{tenants.length === 0 && <Empty label="No tenants match this view." />}</div>;
 }

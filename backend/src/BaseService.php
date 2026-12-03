@@ -316,6 +316,46 @@ abstract class BaseService
         return $this->auth->requireAdmin();
     }
 
+    protected function centralSharedSetting(string $key): ?array
+    {
+        if (TenantContext::tenantId() === null || !filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)) return null;
+        return (new CentralPlatformSettings($this->config))->get($key);
+    }
+
+    protected function paymentGatewaySettingsRow(): array
+    {
+        $row = $this->database->fetchOne('SELECT * FROM payment_gateway_settings LIMIT 1') ?? [];
+        $shared = $this->centralSharedSetting('paymentGateway');
+        $map = ['piprapayBaseUrl' => 'piprapay_base_url', 'piprapayApiKey' => 'piprapay_api_key', 'piprapayMerchantId' => 'piprapay_merchant_id', 'piprapayIpnSecret' => 'piprapay_ipn_secret', 'piprapayWebhookUrl' => 'piprapay_webhook_url', 'piprapayReturnUrl' => 'piprapay_return_url'];
+        if ($shared === null) {
+            if (TenantContext::tenantId() === null || !filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)) return $row;
+            return array_merge($row, array_fill_keys(array_values($map), ''));
+        }
+        foreach ($map as $source => $column) $row[$column] = (string) ($shared[$source] ?? '');
+        return $row;
+    }
+
+    protected function fraudCheckerSettingsRow(): ?array
+    {
+        $shared = $this->centralSharedSetting('fraudChecker');
+        if ($shared === null) {
+            if (TenantContext::tenantId() === null || !filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)) return null;
+            return ['fraud_checker_provider' => 'bdcourier', 'fraud_checker_api_key' => '', 'fraudspy_api_key' => ''];
+        }
+        return [
+            'fraud_checker_provider' => ($shared['provider'] ?? 'bdcourier') === 'fraudspy' ? 'fraudspy' : 'bdcourier',
+            'fraud_checker_api_key' => (string) ($shared['apiKey'] ?? ''),
+            'fraudspy_api_key' => (string) ($shared['fraudspyApiKey'] ?? ''),
+        ];
+    }
+
+    protected function courierSettingsRow(): array
+    {
+        $row = $this->database->fetchOne('SELECT * FROM courier_settings LIMIT 1') ?? [];
+        $sharedFraud = $this->fraudCheckerSettingsRow();
+        return $sharedFraud === null ? $row : array_merge($row, $sharedFraud);
+    }
+
     /**
      * @param array<int, string> $values
      * @return array{0: array<int, string>, 1: array<string, string>}

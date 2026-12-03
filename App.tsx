@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './src/contexts/AuthProvider';
+import { AuthProvider } from './src/contexts/AuthProvider';
 import { ToastProvider } from './src/contexts/ToastContext';
 import { SearchProvider } from './src/contexts/SearchContext';
 import { RealtimeProvider } from './src/contexts/RealtimeProvider';
@@ -86,8 +87,8 @@ const SettingsPage = lazyPage(() => import('./pages/Settings'));
 const AdminSubscriptions = lazyPage(() => import('./pages/AdminSubscriptions'));
 const DeveloperNotifications = lazyPage(() => import('./pages/DeveloperNotifications'));
 const DeveloperSettings = lazyPage(() => import('./pages/DeveloperSettings'));
-const DeveloperNotes = lazyPage(() => import('./pages/DeveloperNotes'));
 const DeveloperSubscriptions = lazyPage(() => import('./pages/DeveloperSubscriptions'));
+const DeveloperNotes = lazyPage(() => import('./pages/DeveloperNotes'));
 const DeveloperWebhooks = lazyPage(() => import('./pages/DeveloperWebhooks'));
 const NotificationDetail = lazyPage(() => import('./pages/NotificationDetail'));
 const Customers = lazyPage(() => import('./pages/Customers'));
@@ -125,6 +126,30 @@ const GrowYourBusiness = lazyPage(() => import('./pages/GrowYourBusiness'));
 const WhatsAppPage = lazyPage(() => import('./pages/WhatsApp'));
 const MessengerPage = lazyPage(() => import('./pages/Messenger'));
 const SuperAdmin = lazyPage(() => import('./pages/SuperAdmin'));
+
+function isCentralPlatformHostname(): boolean {
+  const hostname = window.location.hostname.toLowerCase().replace(/\.$/, '');
+  const rootDomain = String(import.meta.env.VITE_PLATFORM_ROOT_DOMAIN || 'localhost')
+    .toLowerCase()
+    .replace(/^\.+|\.+$/g, '');
+  return hostname === rootDomain
+    || hostname === `admin.${rootDomain}`
+    || hostname === 'localhost'
+    || hostname === '127.0.0.1'
+    || hostname === '::1';
+}
+
+const CentralPlatformApp: React.FC = () => (
+  <HashRouter>
+    <Suspense fallback={<RouteFallback />}>
+      <Routes>
+        <Route path="/platform/*" element={<SuperAdmin />} />
+        <Route path="/" element={<Navigate to="/platform" replace />} />
+        <Route path="*" element={<Navigate to="/platform" replace />} />
+      </Routes>
+    </Suspense>
+  </HashRouter>
+);
 
 const RouteFallback: React.FC = () => (
   <div className="min-h-[40vh] flex items-center justify-center px-6 py-12 text-center text-sm font-medium text-gray-500">
@@ -257,7 +282,6 @@ const AppRouter: React.FC<{ user: any; profile: any }> = ({ user, profile }) => 
       preloaders.add(DeveloperNotifications.preload);
       preloaders.add(DeveloperSettings.preload);
 preloaders.add(DeveloperNotes.preload);
-      preloaders.add(DeveloperSubscriptions.preload);
       preloaders.add(DeveloperWebhooks.preload);
       preloaders.add(NotificationDetail.preload);
     }
@@ -301,7 +325,7 @@ preloaders.add(DeveloperNotes.preload);
       <Route path="/login" element={
         isAuthenticated ? <Navigate to={defaultProtectedRoute} replace /> : <Login />
       } />
-      <Route path="/platform" element={<SuperAdmin />} />
+      <Route path="/platform/*" element={<SuperAdmin />} />
 
       {/* Protected routes - require authenticated user (profile guaranteed) */}
       <Route path="/" element={
@@ -322,11 +346,11 @@ preloaders.add(DeveloperNotes.preload);
       <Route path="/developer/settings" element={
         isAuthenticated ? (activeUser?.role === 'Developer' ? <Layout><DeveloperSettings /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
       } />
-      <Route path="/developer/notes" element={
-        isAuthenticated ? (activeUser?.role === 'Developer' ? <Layout><DeveloperNotes /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
-      } />
       <Route path="/developer/subscriptions" element={
         isAuthenticated ? (activeUser?.role === 'Developer' ? <Layout><DeveloperSubscriptions /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
+      } />
+      <Route path="/developer/notes" element={
+        isAuthenticated ? (activeUser?.role === 'Developer' ? <Layout><DeveloperNotes /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
       } />
       <Route path="/developer/webhooks" element={
         isAuthenticated ? (activeUser?.role === 'Developer' ? <Layout><DeveloperWebhooks /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
@@ -639,26 +663,31 @@ const App: React.FC = () => {
   if (window.location.pathname === '/privacy-policy') {
     return <PrivacyPolicyPage />;
   }
+  if (isCentralPlatformHostname()) {
+    return <CentralPlatformApp />;
+  }
 
   return (
-    <BrandingProvider>
-      <NetworkProvider>
-        <ToastProvider>
-          <SearchProvider>
-            <RealtimeProvider>
-              <HashRouter>
-              <SubscriptionReadOnlyProvider>
-                <AppContent />
-              </SubscriptionReadOnlyProvider>
-              <GlobalApiEventWatcher />
-              <NetworkStatusBanner />
-              <ToastContainer />
-            </HashRouter>
-            </RealtimeProvider>
-          </SearchProvider>
-        </ToastProvider>
-      </NetworkProvider>
-    </BrandingProvider>
+    <AuthProvider>
+      <BrandingProvider>
+        <NetworkProvider>
+          <ToastProvider>
+            <SearchProvider>
+              <RealtimeProvider>
+                <HashRouter>
+                <SubscriptionReadOnlyProvider>
+                  <AppContent />
+                </SubscriptionReadOnlyProvider>
+                <GlobalApiEventWatcher />
+                <NetworkStatusBanner />
+                <ToastContainer />
+              </HashRouter>
+              </RealtimeProvider>
+            </SearchProvider>
+          </ToastProvider>
+        </NetworkProvider>
+      </BrandingProvider>
+    </AuthProvider>
   );
 };
 

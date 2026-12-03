@@ -324,17 +324,17 @@ const rawSidebarConfig: SidebarConfigItem[] = [
         visible: () => true,
       },
       {
-        key: 'developer_notes',
-        label: 'Notes',
-        to: '/developer/notes',
-        icon: ICONS.Edit,
-        visible: () => true,
-      },
-      {
         key: 'developer_subscriptions',
         label: 'Subscriptions',
         to: '/developer/subscriptions',
         icon: ICONS.Bell,
+        visible: () => true,
+      },
+      {
+        key: 'developer_notes',
+        label: 'Notes',
+        to: '/developer/notes',
+        icon: ICONS.Edit,
         visible: () => true,
       },
       {

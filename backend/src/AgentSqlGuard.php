@@ -11,13 +11,13 @@ final class AgentSqlGuard
     private const FORBIDDEN_SCHEMAS = ['information_schema', 'mysql', 'performance_schema', 'sys'];
     private const FORBIDDEN_TABLE_PARTS = [
         'llm', 'agent_', 'setting', 'credential', 'secret', 'token', 'webhook',
-        'audit', 'migration', 'deployment', 'license', 'notification_receipt',
+        'audit', 'migration', 'deployment', 'notification_receipt',
         'payment_gateway', 'service_subscription', 'update_', 'backup',
     ];
     private const FORBIDDEN_COLUMN_PARTS = [
         'password', 'secret', 'token', 'api_key', 'access_key', 'private_key',
         'authorization', 'credential', 'webhook', 'raw_payload', 'payload_json',
-        'owner_token', 'license_key', 'password_hash', 'session',
+        'owner_token', 'password_hash', 'session',
     ];
 
     public function __construct(private Database $database)

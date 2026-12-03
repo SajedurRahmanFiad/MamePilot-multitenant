@@ -45,6 +45,20 @@ final class TenantProvisioningService
         if ($password === '' || strlen($password) < 12) {
             throw new RuntimeException('Owner password must contain at least 12 characters.');
         }
+        $planId = trim((string) ($input['planId'] ?? ''));
+        if ($planId === '' || $this->platform->fetchOne(
+            'SELECT id FROM subscription_plans WHERE id = :id AND status = :status LIMIT 1',
+            [':id' => $planId, ':status' => 'active']
+        ) === null) {
+            throw new RuntimeException('Select an active subscription tier before creating the tenant.');
+        }
+        $trialEnabled = filter_var($input['trialEnabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $trialDays = $trialEnabled ? (int) ($input['trialDays'] ?? 14) : 0;
+        if ($trialEnabled && ($trialDays < 1 || $trialDays > 365)) {
+            throw new RuntimeException('Trial length must be between 1 and 365 days.');
+        }
+        $input['trialEnabled'] = $trialEnabled;
+        $input['trialDays'] = $trialDays;
         $this->assertSlugAvailable($slug);
 
         $input['ownerPasswordHash'] = password_hash($password, PASSWORD_DEFAULT);
@@ -143,10 +157,22 @@ final class TenantProvisioningService
             $this->step($jobId, 'reserve_tenant', 'Tenant identity reserved.', function () use ($tenantId): void {});
             $this->step($jobId, 'reserve_domain', 'Subdomain reserved.', function () use ($tenantId): void {});
 
+            $existingInfrastructure = $this->platform->fetchOne(
+                'SELECT * FROM tenant_infrastructure WHERE tenant_id = :tenant_id LIMIT 1',
+                [':tenant_id' => $tenantId]
+            );
             $databaseName = 'mp_' . preg_replace('/[^a-z0-9]/', '', (string) $tenant['slug']) . '_' . substr(str_replace('-', '', $tenantId), 0, 10);
             $databaseName = substr(strtolower($databaseName), 0, 64);
             $databaseUsername = 'mp_' . substr(hash('sha256', $tenantId), 0, 20);
             $databasePassword = $this->randomSecret(32);
+            if (is_array($existingInfrastructure)) {
+                $databaseName = (string) ($existingInfrastructure['database_name'] ?? $databaseName);
+                $databaseUsername = (string) ($existingInfrastructure['database_username'] ?? $databaseUsername);
+                $existingPassword = $this->decryptCredentials((string) ($existingInfrastructure['credentials_encrypted'] ?? ''));
+                if ($existingPassword !== '') {
+                    $databasePassword = $existingPassword;
+                }
+            }
             $host = (string) $this->config->get('DB_HOST', '127.0.0.1');
             $port = (int) $this->config->get('DB_PORT', '3306');
 
@@ -226,20 +252,15 @@ final class TenantProvisioningService
                 $planId = trim((string) ($payload['planId'] ?? ''));
                 $plan = $planId !== ''
                     ? $this->platform->fetchOne('SELECT * FROM subscription_plans WHERE id = :id AND status = :status LIMIT 1', [':id' => $planId, ':status' => 'active'])
-                    : $this->platform->fetchOne('SELECT * FROM subscription_plans WHERE status = :status ORDER BY created_at ASC LIMIT 1', [':status' => 'active']);
-                if (!is_array($plan)) {
-                    $planId = $this->uuid();
-                    $this->platform->execute(
-                        'INSERT INTO subscription_plans (id, plan_key, name, status) VALUES (:id, :key, :name, :status)',
-                        [':id' => $planId, ':key' => 'trial', ':name' => 'Trial', ':status' => 'active']
-                    );
-                    $plan = ['id' => $planId];
-                }
-                $trialDays = max(0, (int) ($payload['trialDays'] ?? 14));
+                    : null;
+                if (!is_array($plan)) throw new RuntimeException('Select an active subscription tier before creating the tenant.');
+                $trialEnabled = filter_var($payload['trialEnabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                $trialDays = $trialEnabled ? (int) ($payload['trialDays'] ?? 14) : 0;
+                if ($trialEnabled && ($trialDays < 1 || $trialDays > 365)) throw new RuntimeException('Trial length must be between 1 and 365 days.');
                 $this->platform->execute(
-                    'INSERT INTO tenant_subscriptions (id, tenant_id, plan_id, status, billing_cycle, trial_ends_at, starts_at)
-                     VALUES (:id, :tenant_id, :plan_id, :status, :cycle, :trial_ends, UTC_TIMESTAMP())
-                     ON DUPLICATE KEY UPDATE plan_id = VALUES(plan_id), status = VALUES(status), updated_at = UTC_TIMESTAMP()',
+                    'INSERT INTO tenant_subscriptions (id, tenant_id, plan_id, status, billing_cycle, trial_ends_at, starts_at, feature_overrides_json)
+                     VALUES (:id, :tenant_id, :plan_id, :status, :cycle, :trial_ends, UTC_TIMESTAMP(), :features)
+                     ON DUPLICATE KEY UPDATE plan_id = VALUES(plan_id), status = VALUES(status), billing_cycle = VALUES(billing_cycle), trial_ends_at = VALUES(trial_ends_at), feature_overrides_json = VALUES(feature_overrides_json), updated_at = UTC_TIMESTAMP()',
                     [
                         ':id' => $this->uuid(),
                         ':tenant_id' => $tenantId,
@@ -247,6 +268,7 @@ final class TenantProvisioningService
                         ':status' => $trialDays > 0 ? 'trial' : 'active',
                         ':cycle' => trim((string) ($payload['billingCycle'] ?? 'monthly')),
                         ':trial_ends' => $trialDays > 0 ? gmdate('Y-m-d H:i:s', time() + $trialDays * 86400) : null,
+                        ':features' => null,
                     ]
                 );
             });
@@ -293,6 +315,13 @@ final class TenantProvisioningService
 
     private function step(string $jobId, string $key, string $message, callable $callback): void
     {
+        $existing = $this->platform->fetchOne(
+            'SELECT status FROM provisioning_steps WHERE job_id = :job_id AND step_key = :step LIMIT 1',
+            [':job_id' => $jobId, ':step' => $key]
+        );
+        if (is_array($existing) && (string) ($existing['status'] ?? '') === 'completed') {
+            return;
+        }
         $this->platform->execute(
             'UPDATE provisioning_jobs SET current_step = :step, updated_at = UTC_TIMESTAMP() WHERE id = :id',
             [':step' => $key, ':id' => $jobId]
@@ -370,6 +399,23 @@ final class TenantProvisioningService
             throw new RuntimeException('Tenant database credentials could not be encrypted.');
         }
         return 'v2:' . base64_encode($nonce . $tag . $ciphertext);
+    }
+
+    private function decryptCredentials(string $encrypted): string
+    {
+        if (!str_starts_with($encrypted, 'v2:') || !extension_loaded('openssl')) {
+            return '';
+        }
+        $key = (string) $this->config->get('PLATFORM_CREDENTIALS_KEY', '');
+        if ($key === '') return '';
+        $raw = base64_decode(substr($encrypted, 3), true);
+        if ($raw === false || strlen($raw) < 29) return '';
+        $nonce = substr($raw, 0, 12);
+        $tag = substr($raw, 12, 16);
+        $ciphertext = substr($raw, 28);
+        $plaintext = openssl_decrypt($ciphertext, 'aes-256-gcm', hash('sha256', $key, true), OPENSSL_RAW_DATA, $nonce, $tag);
+        $decoded = json_decode($plaintext === false ? '' : $plaintext, true);
+        return is_array($decoded) ? (string) ($decoded['password'] ?? '') : '';
     }
 
     private function randomSecret(int $length): string

@@ -225,12 +225,12 @@ const DeveloperNotifications: React.FC = () => {
     });
   };
 
-  const toggleDeployment = (licenseKey: string) => {
+  const toggleDeployment = (slug: string) => {
     setForm((current) => {
-      const exists = current.targetDeployments.includes(licenseKey);
+      const exists = current.targetDeployments.includes(slug);
       const targetDeployments = exists
-        ? current.targetDeployments.filter((key) => key !== licenseKey)
-        : [...current.targetDeployments, licenseKey];
+        ? current.targetDeployments.filter((key) => key !== slug)
+        : [...current.targetDeployments, slug];
       return { ...current, targetDeployments };
     });
   };
@@ -241,8 +241,8 @@ const DeveloperNotifications: React.FC = () => {
     const q = deploymentSearch.trim().toLowerCase();
     return deployments.filter(
       (d) =>
-        d.clientName.toLowerCase().includes(q) ||
-        d.licenseKey.toLowerCase().includes(q) ||
+        d.name.toLowerCase().includes(q) ||
+        d.slug.toLowerCase().includes(q) ||
         (d.domain && d.domain.toLowerCase().includes(q)),
     );
   }, [deployments, deploymentSearch]);
@@ -425,12 +425,12 @@ const DeveloperNotifications: React.FC = () => {
                 ) : (
                   <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
                     {filteredDeployments.map((deployment) => {
-                      const selected = form.targetDeployments.includes(deployment.licenseKey);
+                      const selected = form.targetDeployments.includes(deployment.slug);
                       return (
                         <button
-                          key={deployment.licenseKey}
+                          key={deployment.slug}
                           type="button"
-                          onClick={() => toggleDeployment(deployment.licenseKey)}
+                          onClick={() => toggleDeployment(deployment.slug)}
                           className={`w-full rounded-xl px-4 py-3 text-left transition-all ${
                             selected
                               ? 'border-2 border-[var(--primary-color,#0f2f57)] bg-[var(--primary-soft,#ebf4ff)]'
@@ -439,8 +439,8 @@ const DeveloperNotifications: React.FC = () => {
                         >
                           <div className="flex items-center justify-between gap-3">
                             <div className="min-w-0">
-                              <p className="truncate text-sm font-bold text-gray-900">{deployment.clientName}</p>
-                              <p className="mt-0.5 truncate text-[10px] font-medium tracking-wide text-gray-400">{deployment.licenseKey}</p>
+                              <p className="truncate text-sm font-bold text-gray-900">{deployment.name}</p>
+                              <p className="mt-0.5 truncate text-[10px] font-medium tracking-wide text-gray-400">{deployment.domain || deployment.slug}</p>
                             </div>
                             <span
                               className={`flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border-2 transition-all ${

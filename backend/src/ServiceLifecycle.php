@@ -193,6 +193,9 @@ final class ServiceLifecycle
      */
     public function getState(): array
     {
+        $centralState = $this->centralTenantSubscriptionState();
+        if ($centralState !== null) return $centralState;
+
         $this->finalizeReadyPayments();
         $this->advanceRecurringCycleIfCovered();
 
@@ -327,6 +330,42 @@ final class ServiceLifecycle
             'billingVersion' => $billingVersion,
             'payment' => $processingPayment,
         ];
+    }
+
+    private function centralTenantSubscriptionState(): ?array
+    {
+        if (
+            TenantContext::tenantId() === null
+            || !filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)
+        ) return null;
+
+        $row = (new PlatformDatabase($this->config))->fetchOne(
+            'SELECT status, trial_ends_at, ends_at
+             FROM tenant_subscriptions WHERE tenant_id = :tenant_id LIMIT 1',
+            [':tenant_id' => TenantContext::tenantId()]
+        );
+        if (!is_array($row)) {
+            return ['state' => 'unconfigured', 'writeBlocked' => false, 'dueAt' => null, 'warningDays' => 7, 'billingVersion' => 1, 'payment' => null];
+        }
+
+        $status = strtolower(trim((string) ($row['status'] ?? 'active')));
+        $dueAt = $status === 'trial' ? ($row['trial_ends_at'] ?? null) : ($row['ends_at'] ?? null);
+        $expiredByDate = $dueAt !== null && strtotime((string) $dueAt) !== false && strtotime((string) $dueAt) <= time();
+        if (in_array($status, ['suspended', 'cancelled', 'canceled', 'expired'], true) || $expiredByDate) {
+            $state = 'expired';
+            $writeBlocked = true;
+        } elseif ($status === 'past_due') {
+            $state = 'warning';
+            $writeBlocked = false;
+        } elseif ($status === 'trial') {
+            $state = 'trial';
+            $writeBlocked = false;
+        } else {
+            $state = 'active';
+            $writeBlocked = false;
+        }
+
+        return ['state' => $state, 'writeBlocked' => $writeBlocked, 'dueAt' => $dueAt, 'warningDays' => 7, 'billingVersion' => 1, 'payment' => null];
     }
 
     public function finalizeReadyPayments(): void

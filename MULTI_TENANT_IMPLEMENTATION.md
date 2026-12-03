@@ -29,7 +29,7 @@
 - No cPanel database provisioning adapter.
 - No tenant backup/restore service or UI.
 - Full cache, storage, queue, and scheduled-task isolation is not yet integrated throughout the legacy modules.
-- Central Meta webhook routing and migration/import of the legacy license server and standalone customer databases remain incomplete.
+- Central Meta webhook routing and standalone customer database migration remain incomplete.
 - Production deployment, public DNS/TLS, security review, monitoring, and load testing have not been performed.
 
 See [MULTI_TENANT_SAAS.md](./docs/MULTI_TENANT_SAAS.md) for the operator test guide and production limitations.

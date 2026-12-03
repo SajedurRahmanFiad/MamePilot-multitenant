@@ -12,7 +12,7 @@ interface SubscriptionReadOnlyContextType {
 
 const SubscriptionReadOnlyContext = createContext<SubscriptionReadOnlyContextType | undefined>(undefined);
 
-const EXEMPT_PATHS = ['/subscriptions', '/developer/subscriptions'];
+const EXEMPT_PATHS = ['/subscriptions'];
 const ACTION_LINK_PATTERNS = [/\/new(?:$|[/?#])/, /\/edit(?:$|[/?#])/, /\/duplicate(?:$|[/?#])/];
 
 export const SubscriptionReadOnlyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {

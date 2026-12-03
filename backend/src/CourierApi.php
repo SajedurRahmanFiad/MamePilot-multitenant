@@ -455,7 +455,7 @@ final class CourierApi extends BaseService
             throw new RuntimeException('Developer or Admin permission required.');
         }
 
-        $settings = $this->database->fetchOne('SELECT * FROM courier_settings LIMIT 1') ?? [];
+        $settings = $this->courierSettingsRow();
         $fraudspyApiKey = trim((string) ($settings['fraudspy_api_key'] ?? $settings['fraud_checker_api_key'] ?? ''));
         if ($fraudspyApiKey === '') {
             throw new RuntimeException('FraudSpy API key is not configured in Developer Settings.');
@@ -526,7 +526,7 @@ final class CourierApi extends BaseService
         $hasProviderCol = $this->columnExists('courier_settings', 'fraud_checker_provider');
         $hasFraudspyCol = $this->columnExists('courier_settings', 'fraudspy_api_key');
 
-        $settings = $this->database->fetchOne('SELECT * FROM courier_settings LIMIT 1') ?? [];
+        $settings = $this->courierSettingsRow();
         $provider = $hasProviderCol ? trim((string) ($settings['fraud_checker_provider'] ?? 'bdcourier')) : 'bdcourier';
 
         if ($provider === 'fraudspy') {
@@ -991,7 +991,7 @@ final class CourierApi extends BaseService
 
     public function syncCarryBeeTransferStatuses(array $params = []): array
     {
-        $settings = $this->database->fetchOne('SELECT * FROM courier_settings LIMIT 1');
+        $settings = $this->courierSettingsRow();
         $baseUrl = rtrim(trim((string) ($settings['carrybee_base_url'] ?? '')), '/');
         $clientId = trim((string) ($settings['carrybee_client_id'] ?? ''));
         $clientSecret = trim((string) ($settings['carrybee_client_secret'] ?? ''));
@@ -1527,7 +1527,7 @@ final class CourierApi extends BaseService
 
     public function syncPaperflyOrderStatuses(array $params = []): array
     {
-        $settings = $this->database->fetchOne('SELECT * FROM courier_settings LIMIT 1');
+        $settings = $this->courierSettingsRow();
         $baseUrl = rtrim(trim((string) ($settings['paperfly_base_url'] ?? '')), '/');
         $username = trim((string) ($settings['paperfly_username'] ?? ''));
         $password = trim((string) ($settings['paperfly_password'] ?? ''));
@@ -1628,7 +1628,7 @@ final class CourierApi extends BaseService
 
     public function syncSteadfastDeliveryStatuses(array $params = []): array
     {
-        $settings = $this->database->fetchOne('SELECT * FROM courier_settings LIMIT 1');
+        $settings = $this->courierSettingsRow();
         $baseUrl = rtrim(trim((string) ($settings['steadfast_base_url'] ?? '')), '/');
         $apiKey = trim((string) ($settings['steadfast_api_key'] ?? ''));
         $secretKey = trim((string) ($settings['steadfast_secret_key'] ?? ''));
@@ -1745,7 +1745,7 @@ final class CourierApi extends BaseService
      */
     public function syncExchangeConsignmentStatuses(array $params = []): array
     {
-        $settings = $this->database->fetchOne('SELECT * FROM courier_settings LIMIT 1');
+        $settings = $this->courierSettingsRow();
         $limit = max(1, min(10, (int) ($params['limit'] ?? 5)));
         $offset = max(0, min(1000000, (int) ($params['offset'] ?? 0)));
         $checked = 0;
@@ -2375,7 +2375,7 @@ final class CourierApi extends BaseService
      */
     public function syncPathaoDeliveryStatuses(array $params = []): array
     {
-        $settings = $this->database->fetchOne('SELECT * FROM courier_settings LIMIT 1');
+        $settings = $this->courierSettingsRow();
         $baseUrl = rtrim(trim((string) ($settings['pathao_base_url'] ?? '')), '/');
         $clientId = trim((string) ($settings['pathao_client_id'] ?? ''));
         $clientSecret = trim((string) ($settings['pathao_client_secret'] ?? ''));
@@ -2576,14 +2576,12 @@ final class CourierApi extends BaseService
                     'integrationVerified' => true,
                 ];
                 if ($provider === 'pathao') {
-                    $settings = $this->database->fetchOne('SELECT pathao_merchant_webhook_secret FROM courier_settings LIMIT 1') ?? [];
+                    $settings = $this->courierSettingsRow();
                     $result['merchantWebhookSecret'] = (string) ($settings['pathao_merchant_webhook_secret'] ?? '');
                 } else {
                     // CarryBee demands a configurable response header whose name
                     // and value it may change at any time.
-                    $settings = $this->database->fetchOne(
-                        'SELECT carrybee_webhook_integration_header, carrybee_webhook_integration_value FROM courier_settings LIMIT 1'
-                    ) ?? [];
+                    $settings = $this->courierSettingsRow();
                     $result['webhookIntegrationHeader'] = trim((string) ($settings['carrybee_webhook_integration_header'] ?? ''))
                         ?: 'X-CB-Webhook-Integration-Header';
                     $result['webhookIntegrationValue'] = trim((string) ($settings['carrybee_webhook_integration_value'] ?? ''))
@@ -2597,7 +2595,7 @@ final class CourierApi extends BaseService
             throw new RuntimeException('Courier webhook database upgrade has not been applied.');
         }
 
-        $settings = $this->database->fetchOne('SELECT * FROM courier_settings LIMIT 1') ?? [];
+        $settings = $this->courierSettingsRow();
         $idempotencyKey = $provider === 'steadfast'
             ? trim($this->webhookHeader($headers, 'Idempotency-Key'))
             : '';

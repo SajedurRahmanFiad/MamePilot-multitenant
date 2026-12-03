@@ -90,10 +90,42 @@ final class MasterDataApi extends BaseService
             return ['user' => null, 'error' => 'Phone and password are required.'];
         }
 
-        $row = $this->database->fetchOne(
-            'SELECT * FROM users WHERE phone = :phone AND deleted_at IS NULL LIMIT 1',
-            [':phone' => $phone]
-        );
+        $row = null;
+        $centralMode = TenantContext::tenantId() !== null && filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN);
+        if ($centralMode) {
+            $platform = new PlatformDatabase($this->config);
+            $shared = $platform->fetchOne(
+                'SELECT id, name, phone, email, password_hash, status, role FROM platform_administrators WHERE phone = :phone AND deleted_at IS NULL LIMIT 1',
+                [':phone' => $phone]
+            );
+            if (is_array($shared)) {
+                if ((string) ($shared['status'] ?? '') !== 'active' || (string) ($shared['role'] ?? '') !== 'super_admin' || !password_verify($password, (string) $shared['password_hash'])) {
+                    return ['user' => null, 'error' => 'Invalid password'];
+                }
+                $sharedUserId = 'platform-dev-' . substr(hash('sha256', (string) $shared['id']), 0, 48);
+                $sharedPhone = 'platform-' . substr(hash('sha256', (string) $shared['id']), 0, 48);
+                $existing = $this->database->fetchOne('SELECT id FROM users WHERE id = :id LIMIT 1', [':id' => $sharedUserId]);
+                if ($existing === null) {
+                    $this->database->execute(
+                        'INSERT INTO users (id, name, phone, role, email, password_hash, is_system)
+                         VALUES (:id, :name, :phone, :role, :email, :hash, 1)',
+                        [':id' => $sharedUserId, ':name' => (string) $shared['name'], ':phone' => $sharedPhone, ':role' => 'Developer', ':email' => (string) $shared['email'], ':hash' => (string) $shared['password_hash']]
+                    );
+                } else {
+                    $this->database->execute(
+                        'UPDATE users SET name = :name, phone = :phone, role = :role, email = :email, password_hash = :hash, deleted_at = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id',
+                        [':id' => $sharedUserId, ':name' => (string) $shared['name'], ':phone' => $sharedPhone, ':role' => 'Developer', ':email' => (string) $shared['email'], ':hash' => (string) $shared['password_hash']]
+                    );
+                }
+                $row = $this->database->fetchOne('SELECT * FROM users WHERE id = :id LIMIT 1', [':id' => $sharedUserId]);
+            }
+        }
+        if ($row === null) {
+            $row = $this->database->fetchOne(
+                'SELECT * FROM users WHERE phone = :phone AND deleted_at IS NULL LIMIT 1',
+                [':phone' => $phone]
+            );
+        }
 
         if ($row === null) {
             return ['user' => null, 'error' => 'User not found'];
@@ -113,24 +145,18 @@ final class MasterDataApi extends BaseService
 
     public function fetchMaintenanceStatus(array $params = []): array
     {
+        $sharedMaintenance = $this->centralSharedSetting('maintenance');
+        if ($sharedMaintenance !== null) {
+            $status = array_merge($this->localMaintenanceStatus(null), $sharedMaintenance);
+            $status['maintenanceEnabled'] = !empty($status['maintenanceEnabled'] ?? $status['enabled'] ?? false);
+            if (!empty($status['endsAt']) && strtotime((string) $status['endsAt']) <= time()) $status['maintenanceEnabled'] = false;
+            $status['maintenanceModeEnabled'] = $status['maintenanceEnabled'];
+            return $status;
+        }
+        if ($this->isCentralTenantRequest()) return $this->localMaintenanceStatus(null);
         $row = $this->capabilityRow();
         $status = $this->localMaintenanceStatus($row);
         $maintenanceEnabled = !empty($status['maintenanceEnabled']);
-
-        if ($row !== null && trim((string) ($row['license_api_url'] ?? '')) !== '') {
-            try {
-                $status = $this->fetchRemoteMaintenanceStatus(
-                    (string) $row['license_api_url'],
-                    (string) ($row['license_owner_token'] ?? ''),
-                    (string) ($row['license_key'] ?? '')
-                );
-                $remoteMaintenanceEnabled = !empty($status['maintenanceEnabled']);
-                $maintenanceEnabled = $remoteMaintenanceEnabled;
-                $this->persistLocalMaintenanceStatus((string) $row['id'], $status);
-            } catch (\Throwable $exception) {
-                // Preserve local maintenance state if central API is temporarily unavailable.
-            }
-        }
 
         $status['maintenanceEnabled'] = $maintenanceEnabled;
         return $status;
@@ -138,6 +164,7 @@ final class MasterDataApi extends BaseService
 
     public function setMaintenanceStatus(array $params): array
     {
+        $this->assertNotCentralTenantSettingWrite('Maintenance mode');
         $enabled = !empty($params['maintenanceEnabled'] ?? $params['maintenance_enabled'] ?? false);
         $this->requireDeveloperUser();
 
@@ -153,9 +180,6 @@ final class MasterDataApi extends BaseService
         }
 
         $row = $this->capabilityRow();
-        $apiUrl = trim((string) ($row['license_api_url'] ?? ''));
-        $ownerToken = trim((string) ($row['license_owner_token'] ?? ''));
-        $licenseKey = trim((string) ($row['license_key'] ?? ''));
         $imageInput = trim((string) ($params['imageUrl'] ?? $params['image_url'] ?? self::MAINTENANCE_DEFAULT_IMAGE_URL));
         $imageUrl = $this->normalizeUploadedFileValue(
             $imageInput !== '' ? $imageInput : self::MAINTENANCE_DEFAULT_IMAGE_URL,
@@ -185,24 +209,6 @@ final class MasterDataApi extends BaseService
             'explanation' => $explanation,
             'endsAt' => $this->toIso($endsAt),
         ];
-        if ($apiUrl !== '') {
-            $centralImageUrl = $this->absoluteMaintenanceImageUrl($imageUrl);
-            $response = $this->centralLicenseRequest($apiUrl, $ownerToken, 'set_maintenance_status', [
-                'maintenanceEnabled' => $enabled,
-                'targetDeployments' => $targetDeployments,
-                'deploymentScope' => $deploymentScope,
-                'license_key' => $licenseKey,
-                'imageUrl' => $centralImageUrl,
-                'caption' => $caption,
-                'subtitle' => $subtitle,
-                'explanation' => $explanation,
-                'endsAt' => $endsAt,
-            ]);
-            $status = $this->normalizeMaintenanceStatus($response, $status);
-        } elseif ($deploymentScope !== 'all') {
-            throw new RuntimeException('Central server configuration is required to target specific deployments.');
-        }
-
         $this->persistLocalMaintenanceStatus((string) ($row['id'] ?? 'app-capabilities-default'), $status);
         return $status;
     }
@@ -2477,87 +2483,36 @@ final class MasterDataApi extends BaseService
 
     public function fetchCapabilitySettings(array $params = []): array
     {
-        $user = null;
-        try {
-            $user = $this->currentUser();
-        } catch (\Throwable) {
-            $user = null;
-        }
-        $isDeveloper = trim((string) ($user['role'] ?? '')) === 'Developer';
         $row = $this->capabilityRow();
         $capabilities = $this->normalizeCapabilities($row['capabilities'] ?? null);
         $businessMode = $this->normalizeBusinessMode($row['business_mode'] ?? null);
         $capabilities['subCapabilities'] = $this->normalizeSubCapabilities($capabilities['subCapabilities'] ?? [], $capabilities);
         $maintenanceEnabled = !empty($row['maintenance_enabled'] ?? 0);
-
-        if ($row !== null && trim((string) ($row['license_api_url'] ?? '')) !== '') {
-            try {
-                $remoteMaintenanceStatus = $this->fetchRemoteMaintenanceStatus(
-                    (string) $row['license_api_url'],
-                    (string) ($row['license_owner_token'] ?? ''),
-                    (string) ($row['license_key'] ?? '')
-                );
-                $remoteMaintenanceEnabled = !empty($remoteMaintenanceStatus['maintenanceEnabled']);
-                if ($remoteMaintenanceEnabled !== $maintenanceEnabled) {
-                    $maintenanceEnabled = $remoteMaintenanceEnabled;
-                    $this->touchUpdate('app_capability_settings', (string) $row['id'], [
-                        'maintenance_enabled' => $maintenanceEnabled ? 1 : 0,
-                    ]);
-                }
-            } catch (\Throwable $exception) {
-                // Preserve local maintenance state if central API is temporarily unavailable.
+        $centralPlan = $this->centralTenantPlan();
+        if ($centralPlan !== null) {
+            foreach ($capabilities as $key => $value) {
+                if ($key !== 'subCapabilities' && array_key_exists($key, $centralPlan['features'])) $capabilities[$key] = (bool) $centralPlan['features'][$key];
             }
-        }
-
-        if (
-            $row !== null
-            && $isDeveloper
-            && $this->columnExists('app_capability_settings', 'client_name')
-            && trim((string) ($row['client_name'] ?? '')) === ''
-            && trim((string) ($row['license_api_url'] ?? '')) !== ''
-            && trim((string) ($row['license_key'] ?? '')) !== ''
-        ) {
-            try {
-                $remoteLicense = $this->centralLicenseRequest(
-                    (string) $row['license_api_url'],
-                    (string) ($row['license_owner_token'] ?? ''),
-                    'resolve_license',
-                    ['license_key' => (string) $row['license_key']]
-                );
-                $remoteClientName = trim((string) ($remoteLicense['client_name'] ?? $remoteLicense['clientName'] ?? ''));
-                if ($remoteClientName !== '') {
-                    $this->touchUpdate('app_capability_settings', (string) $row['id'], ['client_name' => $remoteClientName]);
-                    $row['client_name'] = $remoteClientName;
-                }
-            } catch (\Throwable) {
-                // Keep the page usable with the local value if central is unavailable.
+            if (is_array($centralPlan['features']['subCapabilities'] ?? null)) {
+                $capabilities['subCapabilities'] = $this->normalizeSubCapabilities($centralPlan['features']['subCapabilities'], $capabilities);
             }
+            $maintenance = $this->centralSharedSetting('maintenance');
+            if ($maintenance !== null) $maintenanceEnabled = !empty($maintenance['maintenanceEnabled'] ?? $maintenance['enabled'] ?? false);
         }
 
         return [
             'capabilities' => $capabilities,
             'subCapabilities' => $capabilities['subCapabilities'],
-            'tierKey' => $this->nullableString($row['tier_key'] ?? null),
-            'planName' => $this->nullableString($row['plan_name'] ?? null),
-            'licenseStatus' => (string) ($row['license_status'] ?? 'local'),
-            'renewalDate' => $this->toIso($row['renewal_date'] ?? null),
-            'overrideEnabled' => !empty($row['override_enabled']),
+            'tierKey' => $centralPlan['plan_key'] ?? null,
+            'planName' => $centralPlan['plan_name'] ?? null,
+            'pricingMetadata' => $centralPlan !== null
+                ? ['monthly' => $centralPlan['monthly_price'], 'yearly' => $centralPlan['yearly_price']]
+                : [],
             'showInactiveSubscriptionFeatures' => !array_key_exists('show_inactive_subscription_features', $row ?? [])
                 || !empty($row['show_inactive_subscription_features']),
             'maintenanceEnabled' => $maintenanceEnabled,
-            'availableTiers' => $this->normalizeLicenseTiers($row['available_tiers'] ?? null),
-            'pricingMetadata' => $this->jsonDecodeAssoc($row['pricing_metadata'] ?? null),
-            'lastSyncedAt' => $this->toIso($row['last_synced_at'] ?? null),
-            'lastSyncStatus' => $this->nullableString($row['last_sync_status'] ?? null),
-            'lastSyncMessage' => $this->nullableString($row['last_sync_message'] ?? null),
-            'syncGraceUntil' => $this->toIso($row['sync_grace_until'] ?? null),
-            'clientName' => $isDeveloper ? (string) ($row['client_name'] ?? '') : '',
-            'licenseKey' => $isDeveloper ? (string) ($row['license_key'] ?? '') : '',
-            'licenseApiUrl' => $isDeveloper ? (string) ($row['license_api_url'] ?? '') : '',
-            'licenseOwnerToken' => $isDeveloper ? (string) ($row['license_owner_token'] ?? '') : '',
             'copyrightName' => trim((string) ($row['copyright_name'] ?? '')),
             'businessMode' => $businessMode,
-            'webhookUrl' => $isDeveloper ? (string) ($row['webhook_url'] ?? '') : '',
         ];
     }
 
@@ -2566,15 +2521,6 @@ final class MasterDataApi extends BaseService
         return in_array((string) $value, ['general_retail', 'vaccine_center', 'sofa_cover'], true)
             ? (string) $value
             : 'general_retail';
-    }
-
-    /** @return array<string, mixed> */
-    private function fetchRemoteMaintenanceStatus(string $apiUrl, string $ownerToken, string $licenseKey): array
-    {
-        $response = $this->centralLicenseRequest($apiUrl, $ownerToken, 'fetch_maintenance_status', [
-            'license_key' => trim($licenseKey),
-        ]);
-        return $this->normalizeMaintenanceStatus($response, $this->localMaintenanceStatus($this->capabilityRow()));
     }
 
     /** @return array<string, mixed> */
@@ -2747,37 +2693,23 @@ final class MasterDataApi extends BaseService
 
         $row = $this->capabilityRow();
         $id = (string) ($row['id'] ?? 'app-capabilities-default');
-        $payload = [
+$payload = [
             'capabilities' => $this->jsonEncode($capabilities),
-            'client_name' => array_key_exists('clientName', $params) ? $this->nullableString($params['clientName']) : $this->nullableString($row['client_name'] ?? null),
-            'license_key' => array_key_exists('licenseKey', $params) ? $this->nullableString($params['licenseKey']) : $this->nullableString($row['license_key'] ?? null),
-            'license_api_url' => array_key_exists('licenseApiUrl', $params) ? $this->nullableString($params['licenseApiUrl']) : $this->nullableString($row['license_api_url'] ?? null),
-            'license_owner_token' => array_key_exists('licenseOwnerToken', $params) ? $this->nullableString($params['licenseOwnerToken']) : $this->nullableString($row['license_owner_token'] ?? null),
             'copyright_name' => array_key_exists('copyrightName', $params) ? $this->nullableString($params['copyrightName']) : $this->nullableString($row['copyright_name'] ?? null),
-            'tier_key' => array_key_exists('tierKey', $params) ? $this->nullableString($params['tierKey']) : $this->nullableString($row['tier_key'] ?? null),
-            'plan_name' => array_key_exists('planName', $params) ? $this->nullableString($params['planName']) : $this->nullableString($row['plan_name'] ?? null),
-            'license_status' => array_key_exists('licenseStatus', $params) ? trim((string) $params['licenseStatus']) : (string) ($row['license_status'] ?? 'local'),
-            'renewal_date' => array_key_exists('renewalDate', $params) && $params['renewalDate'] ? $this->normalizeDateTimeInput((string) $params['renewalDate']) : ($row['renewal_date'] ?? null),
-            'override_enabled' => array_key_exists('overrideEnabled', $params) ? (!empty($params['overrideEnabled']) ? 1 : 0) : (int) ($row['override_enabled'] ?? 0),
             'show_inactive_subscription_features' => array_key_exists('showInactiveSubscriptionFeatures', $params)
                 ? (!empty($params['showInactiveSubscriptionFeatures']) ? 1 : 0)
                 : (int) ($row['show_inactive_subscription_features'] ?? 1),
             'maintenance_enabled' => array_key_exists('maintenanceEnabled', $params) ? (!empty($params['maintenanceEnabled']) ? 1 : 0) : (int) ($row['maintenance_enabled'] ?? 0),
-            'available_tiers' => array_key_exists('availableTiers', $params) ? $this->jsonEncode($this->normalizeLicenseTiers($params['availableTiers'])) : ($row['available_tiers'] ?? null),
-            'pricing_metadata' => array_key_exists('pricingMetadata', $params) ? $this->jsonEncode(is_array($params['pricingMetadata']) ? $params['pricingMetadata'] : []) : ($row['pricing_metadata'] ?? null),
-            'last_sync_status' => array_key_exists('lastSyncStatus', $params) ? trim((string) $params['lastSyncStatus']) : 'manual',
-            'last_sync_message' => array_key_exists('lastSyncMessage', $params) ? $this->nullableString($params['lastSyncMessage']) : 'Saved manually by developer.',
-            'webhook_url' => array_key_exists('webhookUrl', $params) ? $this->nullableString($params['webhookUrl']) : ($row['webhook_url'] ?? null),
-            'webhook_secret' => array_key_exists('webhookSecret', $params) ? $this->nullableString($params['webhookSecret']) : ($row['webhook_secret'] ?? null),
+            'maintenance_image_url' => array_key_exists('maintenanceImageUrl', $params) ? $this->nullableString($params['maintenanceImageUrl']) : ($row['maintenance_image_url'] ?? null),
+            'maintenance_caption' => array_key_exists('maintenanceCaption', $params) ? $this->nullableString($params['maintenanceCaption']) : ($row['maintenance_caption'] ?? null),
+            'maintenance_subtitle' => array_key_exists('maintenanceSubtitle', $params) ? $this->nullableString($params['maintenanceSubtitle']) : ($row['maintenance_subtitle'] ?? null),
+            'maintenance_explanation' => array_key_exists('maintenanceExplanation', $params) ? $this->nullableString($params['maintenanceExplanation']) : ($row['maintenance_explanation'] ?? null),
+            'maintenance_ends_at' => array_key_exists('maintenanceEndsAt', $params) && $params['maintenanceEndsAt'] ? $this->normalizeDateTimeInput((string) $params['maintenanceEndsAt']) : ($row['maintenance_ends_at'] ?? null),
             'business_mode' => $this->normalizeBusinessMode($params['businessMode'] ?? $row['business_mode'] ?? null),
         ];
-
-        foreach (['client_name', 'license_owner_token', 'copyright_name', 'tier_key', 'override_enabled', 'show_inactive_subscription_features', 'maintenance_enabled', 'available_tiers', 'pricing_metadata', 'webhook_url', 'webhook_secret', 'business_mode'] as $column) {
-            if (!$this->columnExists('app_capability_settings', $column)) {
-                unset($payload[$column]);
-            }
+        foreach (['copyright_name', 'show_inactive_subscription_features', 'maintenance_enabled', 'maintenance_image_url', 'maintenance_caption', 'maintenance_subtitle', 'maintenance_explanation', 'maintenance_ends_at', 'business_mode'] as $column) {
+            if (!$this->columnExists('app_capability_settings', $column)) unset($payload[$column]);
         }
-
         if ($row !== null) {
             $payload['updated_at'] = $this->database->nowUtc();
             [$setClause, $bindings] = $this->database->buildSetClause($payload);
@@ -2841,654 +2773,24 @@ final class MasterDataApi extends BaseService
         }
     }
 
-    public function fetchCentralLicenseTiers(array $params = []): array
-    {
-        $this->requireDeveloperUser();
-        $settingsRow = $this->capabilityRow();
-        $apiUrl = trim((string) ($params['licenseApiUrl'] ?? $settingsRow['license_api_url'] ?? ''));
-        if ($apiUrl === '') {
-            throw new RuntimeException('License API URL is required before loading tiers.');
-        }
-
-        $response = $this->centralLicenseRequest($apiUrl, null, 'list_tiers');
-        $tiers = $this->normalizeLicenseTiers($response['tiers'] ?? []);
-
-        $this->updateCapabilitySettings([
-            '__skipDeveloperCheck' => true,
-            'licenseApiUrl' => $apiUrl,
-            'licenseOwnerToken' => $params['licenseOwnerToken'] ?? $settingsRow['license_owner_token'] ?? null,
-            'availableTiers' => $tiers,
-            'lastSyncStatus' => 'tiers_loaded',
-            'lastSyncMessage' => 'Central license tiers loaded successfully.',
-        ]);
-
-        return ['tiers' => $tiers];
-    }
-
-    private function normalizePricingMetadata($pricingMetadata): array
-    {
-        if (!is_array($pricingMetadata)) {
-            return [];
-        }
-
-        $normalized = [];
-        foreach (['monthly', 'yearly'] as $key) {
-            if (!array_key_exists($key, $pricingMetadata)) {
-                continue;
-            }
-            $value = trim((string) ($pricingMetadata[$key] ?? ''));
-            if ($value === '') {
-                continue;
-            }
-            $number = (float) $value;
-            if ($number < 0) {
-                $number = 0.0;
-            }
-            $normalized[$key] = $number;
-        }
-
-        return $normalized;
-    }
-
-    public function createOrUpdateCentralLicense(array $params): array
-    {
-        $this->requireDeveloperUser();
-        $settingsRow = $this->capabilityRow();
-        $apiUrl = trim((string) ($params['licenseApiUrl'] ?? $settingsRow['license_api_url'] ?? ''));
-        $ownerToken = trim((string) ($params['licenseOwnerToken'] ?? $settingsRow['license_owner_token'] ?? ''));
-        $tierKey = trim((string) ($params['tierKey'] ?? ''));
-        if ($apiUrl === '' || $ownerToken === '' || $tierKey === '') {
-            throw new RuntimeException('License API URL, owner token, and tier are required.');
-        }
-
-        $licenseKey = trim((string) ($params['licenseKey'] ?? $settingsRow['license_key'] ?? ''));
-        $host = (string) ($_SERVER['HTTP_HOST'] ?? '');
-        $clientName = trim((string) ($params['clientName'] ?? $settingsRow['client_name'] ?? ''));
-        if ($clientName === '') {
-            $clientName = $host !== '' ? $host : 'MamePilot Client';
-        }
-        $pricingMetadata = $this->normalizePricingMetadata($params['pricingMetadata'] ?? null);
-        $payload = [
-            'license_key' => $licenseKey ?: null,
-            'client_name' => $clientName,
-            'domain' => trim((string) ($params['domain'] ?? $host)),
-            'tier_key' => $tierKey,
-            'status' => trim((string) ($params['status'] ?? 'active')),
-            'business_mode' => $this->normalizeBusinessMode($params['businessMode'] ?? $settingsRow['business_mode'] ?? 'general_retail'),
-            'renewal_date' => $params['renewalDate'] ?? $settingsRow['renewal_date'] ?? null,
-            'pricing_metadata' => $pricingMetadata,
-        ];
-
-        $response = $this->centralLicenseRequest($apiUrl, $ownerToken, 'create_or_update_license', $payload);
-        return $this->storeResolvedLicensePayload($response, $apiUrl, $ownerToken, 'Central license saved successfully.');
-    }
-
-    public function updateCentralLicenseOverride(array $params): array
-    {
-        $this->requireDeveloperUser();
-        $settingsRow = $this->capabilityRow();
-        $apiUrl = trim((string) ($params['licenseApiUrl'] ?? $settingsRow['license_api_url'] ?? ''));
-        $ownerToken = trim((string) ($params['licenseOwnerToken'] ?? $settingsRow['license_owner_token'] ?? ''));
-        $licenseKey = trim((string) ($params['licenseKey'] ?? $settingsRow['license_key'] ?? ''));
-        if ($apiUrl === '' || $ownerToken === '' || $licenseKey === '') {
-            throw new RuntimeException('License API URL, owner token, and license key are required.');
-        }
-
-        $capabilityMap = $this->normalizeCapabilities($params['capabilities'] ?? []);
-        $capabilities = [];
-        foreach (FeatureAccess::defaultCapabilities() as $key => $_default) {
-            if (!empty($capabilityMap[$key])) {
-                $capabilities[] = $key;
-            }
-        }
-        $rawSubCapabilities = $params['subCapabilities'] ?? $params['sub_capabilities'] ?? null;
-        if ($rawSubCapabilities === null && is_array($params['capabilities'] ?? null)) {
-            $rawSubCapabilities = $params['capabilities']['subCapabilities'] ?? [];
-        }
-        $subCapabilities = $this->normalizeSubCapabilities($rawSubCapabilities ?? [], $capabilityMap);
-        $pricingMetadata = $this->normalizePricingMetadata($params['pricingMetadata'] ?? null);
-        $response = $this->centralLicenseRequest($apiUrl, $ownerToken, 'update_license_override', [
-            'license_key' => $licenseKey,
-            'capabilities' => $capabilities,
-            'sub_capabilities' => $subCapabilities,
-            'pricing_metadata' => $pricingMetadata,
-        ]);
-
-        // Older central APIs silently dropped this field. Keep the local result
-        // truthful until the central package is updated, without losing the
-        // selected values on the next local refetch.
-        if (!array_key_exists('sub_capabilities', $response) && !array_key_exists('subCapabilities', $response)) {
-            $response['sub_capabilities'] = $subCapabilities;
-        }
-
-        return $this->storeResolvedLicensePayload($response, $apiUrl, $ownerToken, 'Central capability override saved successfully.');
-    }
-
-    public function resetCentralLicenseOverride(array $params = []): array
-    {
-        $this->requireDeveloperUser();
-        $settingsRow = $this->capabilityRow();
-        $apiUrl = trim((string) ($params['licenseApiUrl'] ?? $settingsRow['license_api_url'] ?? ''));
-        $ownerToken = trim((string) ($params['licenseOwnerToken'] ?? $settingsRow['license_owner_token'] ?? ''));
-        $licenseKey = trim((string) ($params['licenseKey'] ?? $settingsRow['license_key'] ?? ''));
-        if ($apiUrl === '' || $ownerToken === '' || $licenseKey === '') {
-            throw new RuntimeException('License API URL, owner token, and license key are required.');
-        }
-
-        $response = $this->centralLicenseRequest($apiUrl, $ownerToken, 'reset_license_override', [
-            'license_key' => $licenseKey,
-        ]);
-
-        if (!array_key_exists('sub_capabilities', $response) && !array_key_exists('subCapabilities', $response)) {
-            $response['sub_capabilities'] = [];
-        }
-
-        return $this->storeResolvedLicensePayload($response, $apiUrl, $ownerToken, 'Central capability override reset to tier defaults.');
-    }
-
-    public function syncLicenseCapabilities(array $params = []): array
-    {
-        $cronSecret = trim((string) ($params['cronSecret'] ?? ''));
-        $expectedCronSecret = trim((string) ($this->config->get('LICENSE_CRON_SECRET', '') ?? ''));
-        if ($cronSecret === '' || $expectedCronSecret === '' || !hash_equals($expectedCronSecret, $cronSecret)) {
-            $user = $this->currentUser();
-            if (!$this->hasAdminAccess((string) ($user['role'] ?? ''))) {
-                throw new ApiException('Admin access required.', 403, 'ADMIN_ACCESS_REQUIRED');
-            }
-            if (
-                trim((string) ($user['role'] ?? '')) !== 'Developer'
-                && (array_key_exists('licenseKey', $params) || array_key_exists('licenseApiUrl', $params))
-            ) {
-                throw new ApiException('Developer access required.', 403, 'DEVELOPER_ACCESS_REQUIRED');
-            }
-        }
-
-        $settingsRow = $this->capabilityRow();
-        $licenseKey = trim((string) ($params['licenseKey'] ?? $settingsRow['license_key'] ?? ''));
-        $apiUrl = trim((string) ($params['licenseApiUrl'] ?? $settingsRow['license_api_url'] ?? ''));
-        if ($licenseKey === '' || $apiUrl === '') {
-            throw new RuntimeException('License key and license API URL are required before syncing.');
-        }
-
-        $response = $this->httpJson('POST', $apiUrl, [], [
-            'action' => 'resolve_license',
-            'license_key' => $licenseKey,
-            'domain' => $_SERVER['HTTP_HOST'] ?? '',
-        ]);
-        if ($response['status'] < 200 || $response['status'] >= 300 || !is_array($response['json'])) {
-            $this->updateCapabilitySettings([
-                '__skipDeveloperCheck' => true,
-                'licenseKey' => $licenseKey,
-                'licenseApiUrl' => $apiUrl,
-                'lastSyncStatus' => 'failed',
-            ]);
-            throw new RuntimeException('License sync failed.');
-        }
-
-        return $this->storeResolvedLicensePayload($response['json'], $apiUrl, $settingsRow['license_owner_token'] ?? null, 'License capabilities synced successfully.');
-    }
-
-    private function centralLicenseRequest(string $apiUrl, ?string $ownerToken, string $action, array $payload = []): array
-    {
-        $apiUrl = trim($apiUrl);
-        $headers = ['Accept' => 'application/json'];
-        $ownerToken = trim((string) ($ownerToken ?? ''));
-        if ($ownerToken !== '') {
-            $headers['X-MamePilot-Owner-Token'] = $ownerToken;
-        }
-
-        $response = $this->httpJson('POST', $apiUrl, $headers, ['action' => $action] + $payload);
-        $triedFallback = false;
-        if ((stripos($apiUrl, '/api.php') === false) && (
-            ($response['status'] === 404 || $response['status'] === 405)
-            || ($response['status'] >= 200 && $response['status'] < 300 && !is_array($response['json']))
-        )) {
-            $fallbackUrl = rtrim($apiUrl, '/') . '/api.php';
-            if ($fallbackUrl !== $apiUrl) {
-                $fallbackResponse = $this->httpJson('POST', $fallbackUrl, $headers, ['action' => $action] + $payload);
-                if ($fallbackResponse['status'] >= 200 && $fallbackResponse['status'] < 300 && is_array($fallbackResponse['json'])) {
-                    return $fallbackResponse['json'];
-                }
-                $response = $fallbackResponse;
-                $apiUrl = $fallbackUrl;
-                $triedFallback = true;
-            }
-        }
-
-        if ($response['status'] < 200 || $response['status'] >= 300 || !is_array($response['json'])) {
-            $httpStatus = (int) $response['status'];
-            $remoteError = is_array($response['json'] ?? null)
-                ? (string) (($response['json']['error'] ?? null) ?: '')
-                : '';
-            $bodySnippet = is_string($response['body'] ?? null)
-                ? substr(trim((string) $response['body']), 0, 200)
-                : '';
-
-            if ($httpStatus === 404) {
-                $message = 'Central license API endpoint not found at ' . $apiUrl . '. Upload deploy/central-license-api-template.php as api.php on the license subdomain, then use the full /api.php URL.';
-            } elseif ($remoteError !== '') {
-                $message = 'Central server error (HTTP ' . $httpStatus . '): ' . $remoteError;
-            } elseif ($httpStatus === 0) {
-                $message = 'Could not connect to central server at ' . $apiUrl . '. Verify the URL is reachable from your PHP environment.';
-            } else {
-                $message = 'Central license request failed with HTTP ' . $httpStatus . ' at ' . $apiUrl . '.';
-                if ($bodySnippet !== '') {
-                    $message .= ' Response: ' . $bodySnippet;
-                }
-            }
-            if ($triedFallback) {
-                $message .= ' Tried fallback path /api.php automatically.';
-            }
-            throw new RuntimeException($message);
-        }
-
-        return $response['json'];
-    }
-
     private function fetchCentralNotifications(array $params = []): array
     {
-        $settingsRow = $this->capabilityRow();
-        $apiUrl = trim((string) ($params['licenseApiUrl'] ?? $settingsRow['license_api_url'] ?? ''));
-        $ownerToken = trim((string) ($params['licenseOwnerToken'] ?? $settingsRow['license_owner_token'] ?? ''));
-        if ($apiUrl === '') {
-            return [];
-        }
-
-        $action = array_key_exists('id', $params) && trim((string) ($params['id'] ?? '')) !== ''
-            ? 'fetch_notification_by_id'
-            : (!empty($params['includeAll']) ? 'list_notifications_all' : 'list_notifications');
-
-        $payload = [];
-        if ($action === 'fetch_notification_by_id') {
-            $payload['id'] = trim((string) ($params['id'] ?? ''));
-        } else {
-            $payload['targetRoles'] = $params['targetRoles'] ?? [];
-        }
-        $userId = trim((string) ($params['userId'] ?? $params['user_id'] ?? ''));
-        if ($userId !== '') {
-            $payload['userId'] = $userId;
-        }
-
-        $response = $this->centralLicenseRequest($apiUrl, $ownerToken, $action, $payload);
-        if ($action === 'fetch_notification_by_id') {
-            if (!is_array($response['notification'])) {
-                return [];
-            }
-            return [ $response['notification'] ];
-        }
-
-        if (!is_array($response['notifications'])) {
-            return [];
-        }
-
-        return array_values(array_filter($response['notifications'], static fn($item): bool => is_array($item)));
+        return [];
     }
 
     private function syncCentralDeploymentUsers(): void
     {
-        $settingsRow = $this->capabilityRow();
-        $apiUrl = trim((string) ($settingsRow['license_api_url'] ?? ''));
-        $ownerToken = trim((string) ($settingsRow['license_owner_token'] ?? ''));
-        $licenseKey = trim((string) ($settingsRow['license_key'] ?? ''));
-        if ($apiUrl === '' || $licenseKey === '') return;
-
-        $users = $this->database->fetchAll(
-            'SELECT id, name, role
-             FROM users
-             WHERE deleted_at IS NULL AND COALESCE(is_system, 0) = 0
-             ORDER BY id ASC'
-        );
-        $this->centralLicenseRequest($apiUrl, $ownerToken, 'sync_deployment_users', [
-            'licenseKey' => $licenseKey,
-            'users' => array_map(static fn(array $user): array => [
-                'userId' => (string) ($user['id'] ?? ''),
-                'userName' => (string) ($user['name'] ?? ''),
-                'userRole' => (string) ($user['role'] ?? ''),
-            ], $users),
-        ]);
-    }
-
-    /** Coordinate central notification refreshes across concurrent PHP requests. */
-    private function claimCentralNotificationSyncWindow(string $scope): bool
-    {
-        $interval = max(10, (int) ($this->config->get('CENTRAL_NOTIFICATION_SYNC_SECONDS', '30') ?? '30'));
-        $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
-        $marker = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR)
-            . DIRECTORY_SEPARATOR
-            . 'mamepilot-notification-sync-'
-            . substr(hash('sha256', $databaseName . ':' . $scope), 0, 24)
-            . '.lock';
-        $handle = @fopen($marker, 'c+');
-        if (!is_resource($handle)) return true;
-        if (!@flock($handle, LOCK_EX | LOCK_NB)) {
-            @fclose($handle);
-            return false;
-        }
-        try {
-            @rewind($handle);
-            $lastSync = (int) trim((string) @stream_get_contents($handle));
-            if ($lastSync > 0 && $lastSync >= time() - $interval) return false;
-            @ftruncate($handle, 0);
-            @rewind($handle);
-            @fwrite($handle, (string) time());
-            @fflush($handle);
-            return true;
-        } finally {
-            @flock($handle, LOCK_UN);
-            @fclose($handle);
-        }
     }
 
     private function syncCentralNotifications(array $targetRoles = []): void
     {
-        if (!$this->tableExists('notifications')) {
-            return;
-        }
-
-        $settingsRow = $this->capabilityRow();
-        $apiUrl = trim((string) ($settingsRow['license_api_url'] ?? ''));
-        if ($apiUrl === '') {
-            return;
-        }
-
-        try {
-            $notifications = $this->fetchCentralNotifications(['targetRoles' => $targetRoles]);
-        } catch (Throwable $e) {
-            return;
-        }
-
-        $remoteIds = [];
-        foreach ($notifications as $notification) {
-            if (!is_array($notification)) {
-                continue;
-            }
-            $remoteIds[] = trim((string) ($notification['id'] ?? ''));
-            if ($remoteIds[count($remoteIds) - 1] === '') {
-                array_pop($remoteIds);
-                continue;
-            }
-            $this->upsertCentralNotificationLocally($notification);
-        }
-
-        $roleNeedle = '%"' . trim((string) ($targetRoles[0] ?? '')) . '"%';
-        if ($roleNeedle !== '%""%') {
-            if ($remoteIds !== []) {
-                [$placeholders, $bindings] = $this->inClause($remoteIds, 'notification_id');
-                $this->database->execute(
-                    'UPDATE notifications
-                     SET is_active = 0, updated_at = :updated_at
-                     WHERE system_key LIKE :central_key
-                       AND target_roles LIKE :role_needle
-                       AND id NOT IN (' . implode(', ', $placeholders) . ')',
-                    array_merge([':central_key' => 'central:%', ':role_needle' => $roleNeedle, ':updated_at' => $this->database->nowUtc()], $bindings)
-                );
-            } else {
-                $this->database->execute(
-                    'UPDATE notifications
-                     SET is_active = 0, updated_at = :updated_at
-                     WHERE system_key LIKE :central_key
-                       AND target_roles LIKE :role_needle',
-                    [':central_key' => 'central:%', ':role_needle' => $roleNeedle, ':updated_at' => $this->database->nowUtc()]
-                );
-            }
-        }
     }
-
-    private function upsertCentralNotificationLocally(array $notification): void
-    {
-        $id = trim((string) ($notification['id'] ?? ''));
-        if ($id === '' || !$this->tableExists('notifications')) {
-            return;
-        }
-
-        $subject = trim((string) ($notification['subject'] ?? ''));
-        $contentHtml = trim((string) ($notification['contentHtml'] ?? $notification['content_html'] ?? ''));
-        $targetRoles = $this->normalizeNotificationTargetRoles($notification['targetRoles'] ?? $notification['target_roles'] ?? []);
-        $startsAt = $this->nullableString($notification['startsAt'] ?? $notification['starts_at'] ?? null);
-        $endsAt = $this->nullableString($notification['endsAt'] ?? $notification['ends_at'] ?? null);
-        $actionConfig = is_array($notification['actionConfig'] ?? null) ? $notification['actionConfig'] : $this->jsonDecodeAssoc($notification['actionConfig'] ?? $notification['action_config'] ?? []);
-        $metadata = is_array($notification['metadata'] ?? null) ? $notification['metadata'] : $this->jsonDecodeAssoc($notification['metadata'] ?? []);
-
-        if ($subject === '' || $contentHtml === '' || $targetRoles === []) {
-            return;
-        }
-
-        $now = $this->database->nowUtc();
-        $this->database->execute(
-            'INSERT INTO notifications (
-                id, system_key, subject, content_html, target_roles, starts_at, ends_at,
-                action_config, metadata, created_by, is_active, is_system_generated, created_at, updated_at
-             ) VALUES (
-                :id, :system_key, :subject, :content_html, :target_roles, :starts_at, :ends_at,
-                :action_config, :metadata, NULL, 1, 0, :created_at, :updated_at
-             )
-             ON DUPLICATE KEY UPDATE
-                subject = VALUES(subject),
-                content_html = VALUES(content_html),
-                target_roles = VALUES(target_roles),
-                starts_at = VALUES(starts_at),
-                ends_at = VALUES(ends_at),
-                action_config = VALUES(action_config),
-                metadata = VALUES(metadata),
-                is_active = VALUES(is_active),
-                updated_at = VALUES(updated_at)',
-            [
-                ':id' => $id,
-                ':system_key' => 'central:' . $id,
-                ':subject' => $subject,
-                ':content_html' => $contentHtml,
-                ':target_roles' => $this->jsonEncode($targetRoles),
-                ':starts_at' => $startsAt,
-                ':ends_at' => $endsAt,
-                ':action_config' => $this->jsonEncode($actionConfig),
-                ':metadata' => $this->jsonEncode($metadata),
-                ':created_at' => $this->normalizeDateTimeInput($notification['createdAt'] ?? $notification['created_at'] ?? $now),
-                ':updated_at' => $this->normalizeDateTimeInput($notification['updatedAt'] ?? $notification['updated_at'] ?? $now),
-            ]
-        );
-    }
-
-    private function upsertCentralNotificationReceiptLocally(array $notification, string $userId): void
-    {
-        $notificationId = trim((string) ($notification['id'] ?? ''));
-        if ($notificationId === '' || $userId === '' || !$this->tableExists('notification_receipts')) return;
-        $isRead = !empty($notification['isRead'] ?? $notification['is_read'] ?? false);
-        $readAt = $this->nullableString($notification['readAt'] ?? $notification['read_at'] ?? null);
-        $actionResult = $this->nullableString($notification['actionResult'] ?? $notification['action_result'] ?? null);
-        $actedAt = $this->nullableString($notification['actedAt'] ?? $notification['acted_at'] ?? null);
-        $this->database->execute(
-            'INSERT INTO notification_receipts (
-                notification_id, user_id, is_read, read_at, action_result, acted_at, created_at, updated_at
-             ) VALUES (
-                :notification_id, :user_id, :is_read, :read_at, :action_result, :acted_at, :created_at, :updated_at
-             )
-             ON DUPLICATE KEY UPDATE
-                is_read = VALUES(is_read),
-                read_at = VALUES(read_at),
-                action_result = VALUES(action_result),
-                acted_at = VALUES(acted_at),
-                updated_at = VALUES(updated_at)',
-            [
-                ':notification_id' => $notificationId,
-                ':user_id' => $userId,
-                ':is_read' => $isRead ? 1 : 0,
-                ':read_at' => $readAt !== null ? $this->normalizeDateTimeInput($readAt) : null,
-                ':action_result' => $actionResult,
-                ':acted_at' => $actedAt !== null ? $this->normalizeDateTimeInput($actedAt) : null,
-                ':created_at' => $this->database->nowUtc(),
-                ':updated_at' => $this->database->nowUtc(),
-            ]
-        );
-    }
-
-    private function mapCentralNotification(array $notification): array
-    {
-        $mapped = $this->mapNotification($notification);
-        $id = trim((string) ($mapped['id'] ?? $notification['id'] ?? ''));
-        if ($id !== '' && trim((string) ($mapped['systemKey'] ?? '')) === '') {
-            $mapped['systemKey'] = 'central:' . $id;
-        }
-
-        return $mapped;
-    }
-
-    private function storeResolvedLicensePayload(array $payload, string $apiUrl, $ownerToken, string $message): array
-    {
-        $licenseKey = trim((string) ($payload['license_key'] ?? $payload['licenseKey'] ?? ''));
-        $pricingMetadata = is_array($payload['pricing_metadata'] ?? null)
-            ? $payload['pricing_metadata']
-            : (is_array($payload['pricingMetadata'] ?? null) ? $payload['pricingMetadata'] : []);
-        $existingRow = $this->capabilityRow();
-        $existingPricingMetadata = $this->normalizePricingMetadata($this->jsonDecodeAssoc($existingRow['pricing_metadata'] ?? null));
-        if ($pricingMetadata === [] && $existingPricingMetadata !== []) {
-            $pricingMetadata = $existingPricingMetadata;
-        }
-
-        $existingCapabilities = $this->normalizeCapabilities($existingRow['capabilities'] ?? []);
-        $hasRemoteCapabilities = array_key_exists('capabilities', $payload)
-            || array_key_exists('enabled_capabilities', $payload)
-            || array_key_exists('sub_capabilities', $payload)
-            || array_key_exists('subCapabilities', $payload);
-        $resolvedCapabilities = array_key_exists('capabilities', $payload) || array_key_exists('enabled_capabilities', $payload)
-            ? $this->capabilityMapFromRemote($payload['capabilities'] ?? $payload['enabled_capabilities'])
-            : $existingCapabilities;
-        $remoteSubCapabilities = $payload['sub_capabilities'] ?? $payload['subCapabilities'] ?? ($existingCapabilities['subCapabilities'] ?? []);
-        $resolvedCapabilities['subCapabilities'] = $this->normalizeSubCapabilities($remoteSubCapabilities, $resolvedCapabilities);
-
-        $settingsUpdate = [
-            '__skipDeveloperCheck' => true,
-            'clientName' => $payload['client_name'] ?? $payload['clientName'] ?? $existingRow['client_name'] ?? null,
-            'licenseKey' => $licenseKey,
-            'licenseApiUrl' => $apiUrl,
-            'licenseOwnerToken' => $ownerToken,
-            'businessMode' => $this->normalizeBusinessMode($payload['business_mode'] ?? $payload['businessMode'] ?? $existingRow['business_mode'] ?? null),
-            'tierKey' => $payload['tier_key'] ?? $payload['tierKey'] ?? $existingRow['tier_key'] ?? null,
-            'planName' => $payload['plan_name'] ?? $payload['planName'] ?? $existingRow['plan_name'] ?? null,
-            'pricingMetadata' => $pricingMetadata,
-            'lastSyncStatus' => 'success',
-            'lastSyncMessage' => $message,
-        ];
-        if (array_key_exists('status', $payload)) {
-            $settingsUpdate['licenseStatus'] = $payload['status'];
-        }
-        if (array_key_exists('renewal_date', $payload) || array_key_exists('renewalDate', $payload)) {
-            $settingsUpdate['renewalDate'] = $payload['renewal_date'] ?? $payload['renewalDate'];
-        }
-        if (array_key_exists('override_enabled', $payload) || array_key_exists('overrideEnabled', $payload)) {
-            $settingsUpdate['overrideEnabled'] = !empty($payload['override_enabled'] ?? $payload['overrideEnabled']);
-        }
-        if ($hasRemoteCapabilities) {
-            $settingsUpdate['capabilities'] = $resolvedCapabilities;
-        }
-        if (array_key_exists('available_tiers', $payload) || array_key_exists('availableTiers', $payload)) {
-            $settingsUpdate['availableTiers'] = $payload['available_tiers'] ?? $payload['availableTiers'];
-        }
-
-        $this->updateCapabilitySettings($settingsUpdate);
-
-        $row = $this->capabilityRow();
-        if ($row !== null) {
-            $this->touchUpdate('app_capability_settings', (string) $row['id'], [
-                'last_synced_at' => $this->database->nowUtc(),
-                'last_sync_status' => 'success',
-                'last_sync_message' => $message,
-            ]);
-        }
-
-        $this->syncLocalSubscriptionPlanFromLicense($payload, $pricingMetadata);
-        return $this->fetchCapabilitySettings();
-    }
-
-    private function syncLocalSubscriptionPlanFromLicense(array $payload, array $pricingMetadata): void
-    {
-        if (!$this->tableExists('service_subscription_settings')) {
-            return;
-        }
-
-        $monthlyAmount = max(0.0, (float) ($pricingMetadata['monthly'] ?? $pricingMetadata['monthly_price'] ?? 0));
-        $planName = $this->nullableString($payload['plan_name'] ?? $payload['planName'] ?? null);
-        $status = trim((string) ($payload['status'] ?? 'active')) ?: 'active';
-        $renewalDate = $this->nullableString($payload['renewal_date'] ?? $payload['renewalDate'] ?? null);
-        $currentPeriodEnd = $renewalDate !== null ? $this->normalizeDateTimeInput($renewalDate) : null;
-        $row = $this->database->fetchOne('SELECT id, billing_interval FROM service_subscription_settings LIMIT 1');
-        $settingsId = (string) ($row['id'] ?? 'service-subscriptions-default');
-        $updates = [
-            'plan_name' => $planName,
-            'billing_interval' => $this->nullableString($row['billing_interval'] ?? null) ?? 'monthly',
-            'subscription_status' => $status,
-            'current_period_end' => $currentPeriodEnd,
-            'due_at' => $currentPeriodEnd,
-        ];
-        if ($monthlyAmount > 0) {
-            $updates['total_amount'] = $this->formatMoney($monthlyAmount);
-        }
-
-        if ($row !== null) {
-            $this->touchUpdate('service_subscription_settings', $settingsId, $updates);
-            return;
-        }
-
-        $updates['id'] = $settingsId;
-        $updates['warning_days'] = 7;
-        $updates['billing_version'] = 1;
-        $updates['created_at'] = $this->database->nowUtc();
-        $updates['updated_at'] = $this->database->nowUtc();
-        $columns = implode(', ', array_keys($updates));
-        $placeholders = implode(', ', array_map(static fn(string $column): string => ':' . $column, array_keys($updates)));
-        $bindings = [];
-        foreach ($updates as $column => $value) {
-            $bindings[':' . $column] = $value;
-        }
-        $this->database->execute("INSERT INTO service_subscription_settings ({$columns}) VALUES ({$placeholders})", $bindings);
-    }
-
-    private function capabilityMapFromRemote($rawCapabilities): array
-    {
-        $capabilityMap = FeatureAccess::defaultCapabilities();
-        $isList = is_array($rawCapabilities) && ($rawCapabilities === [] || array_keys($rawCapabilities) === range(0, count($rawCapabilities) - 1));
-        if ($isList) {
-            foreach ($capabilityMap as $key => $_) {
-                $capabilityMap[$key] = in_array($key, $rawCapabilities, true);
-            }
-            return $capabilityMap;
-        }
-
-        return $this->normalizeCapabilities($rawCapabilities);
-    }
-
-    private function normalizeLicenseTiers($tiers): array
-    {
-        $rows = is_array($tiers) ? array_values($tiers) : $this->jsonDecodeList($tiers);
-        $normalized = [];
-        foreach ($rows as $row) {
-            if (!is_array($row)) {
-                continue;
-            }
-            $tierKey = trim((string) ($row['tierKey'] ?? $row['tier_key'] ?? ''));
-            if ($tierKey === '') {
-                continue;
-            }
-            $capabilities = is_array($row['capabilities'] ?? null) ? array_values($row['capabilities']) : [];
-            $normalized[] = [
-                'tierKey' => $tierKey,
-                'tierName' => (string) ($row['tierName'] ?? $row['tier_name'] ?? ucfirst(str_replace('_', ' ', $tierKey))),
-                'monthlyPrice' => (float) ($row['monthlyPrice'] ?? $row['monthly_price'] ?? 0),
-                'yearlyPrice' => (float) ($row['yearlyPrice'] ?? $row['yearly_price'] ?? 0),
-                'capabilities' => array_values(array_filter(array_map('strval', $capabilities))),
-            ];
-        }
-
-        return $normalized;
-    }
-
     public function fetchPaymentGatewaySettings(array $params = []): array
     {
         $this->requireDeveloperUser();
-        $row = $this->tableExists('payment_gateway_settings')
-            ? $this->database->fetchOne('SELECT * FROM payment_gateway_settings LIMIT 1')
-            : null;
+        $row = $this->paymentGatewaySettingsRow();
 
-        return [
+        $settings = [
             'piprapayBaseUrl' => (string) ($row['piprapay_base_url'] ?? ''),
             'piprapayApiKey' => (string) ($row['piprapay_api_key'] ?? ''),
             'piprapayMerchantId' => (string) ($row['piprapay_merchant_id'] ?? ''),
@@ -3496,6 +2798,14 @@ final class MasterDataApi extends BaseService
             'piprapayWebhookUrl' => (string) ($row['piprapay_webhook_url'] ?? ''),
             'piprapayReturnUrl' => (string) ($row['piprapay_return_url'] ?? ''),
         ];
+        $shared = $this->centralSharedSetting('paymentGateway');
+        if ($this->isCentralTenantRequest()) {
+            $visible = array_merge($settings, $shared ?? []);
+            $visible['piprapayApiKey'] = '';
+            $visible['piprapayIpnSecret'] = '';
+            return $visible;
+        }
+        return $shared ?? $settings;
     }
 
     public function fetchLlmSettings(array $params = []): array
@@ -3838,6 +3148,7 @@ final class MasterDataApi extends BaseService
 
     public function updatePaymentGatewaySettings(array $params): array
     {
+        $this->assertNotCentralTenantSettingWrite('Payment gateway');
         $this->requireDeveloperUser();
         if (!$this->tableExists('payment_gateway_settings')) {
             throw new RuntimeException('Payment gateway settings table is missing. Run the latest migration first.');
@@ -3903,7 +3214,7 @@ final class MasterDataApi extends BaseService
             throw new RuntimeException('Payment gateway tables are missing. Run the latest migration first.');
         }
 
-        $gateway = $this->database->fetchOne('SELECT * FROM payment_gateway_settings LIMIT 1');
+        $gateway = $this->paymentGatewaySettingsRow();
         if (!is_array($gateway)) {
             // Create a default entry if none exists
             $defaultId = $this->uuid4();
@@ -3911,7 +3222,7 @@ final class MasterDataApi extends BaseService
                 'INSERT INTO payment_gateway_settings (id) VALUES (:id)',
                 [':id' => $defaultId]
             );
-            $gateway = $this->database->fetchOne('SELECT * FROM payment_gateway_settings LIMIT 1');
+            $gateway = $this->paymentGatewaySettingsRow();
             if (!is_array($gateway)) {
                 throw new RuntimeException('Failed to initialize PipraPay gateway settings.');
             }
@@ -3921,17 +3232,23 @@ final class MasterDataApi extends BaseService
         $baseUrl = $gatewayBaseUrl;
         $apiKey = trim((string) ($gateway['piprapay_api_key'] ?? ''));
         if ($baseUrl === '' || $apiKey === '') {
-            throw new RuntimeException('PipraPay gateway is not configured yet. Please add the base URL and API key in Developer Settings > Payment Gateway.');
+            throw new RuntimeException('PipraPay is not configured yet. Add the base URL and API key in Platform manager > Shared settings > Payment Gateway.');
         }
 
         $interval = trim((string) ($params['interval'] ?? 'monthly')) === 'yearly' ? 'yearly' : 'monthly';
         $capabilitySettings = $this->fetchCapabilitySettings();
         $pricing = is_array($capabilitySettings['pricingMetadata'] ?? null) ? $capabilitySettings['pricingMetadata'] : [];
-        $amount = max(0.0, (float) ($pricing[$interval] ?? 0));
-        if ($amount <= 0) {
+        $centralPlan = $this->centralTenantPlan();
+        if ($this->isCentralTenantRequest() && $centralPlan === null) {
+            throw new RuntimeException('This tenant has no subscription plan assigned. Ask the platform developer to assign one.');
+        }
+        $amount = $centralPlan !== null
+            ? max(0.0, (float) ($centralPlan[$interval === 'yearly' ? 'yearly_price' : 'monthly_price'] ?? 0))
+            : max(0.0, (float) ($pricing[$interval] ?? 0));
+        if ($amount <= 0 && $centralPlan === null) {
             $amount = max(0.0, (float) ($params['amount'] ?? 0));
         }
-        if ($amount <= 0) {
+        if ($amount <= 0 && $centralPlan === null) {
             $overview = $this->buildServiceSubscriptionOverview($user);
             $amount = (float) ($overview['totalAmount'] ?? 0);
         }
@@ -3958,22 +3275,24 @@ final class MasterDataApi extends BaseService
         $scheme = $forwardedProto === 'https' || (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
         $returnBase = $scheme . '://' . $host;
         $metadataArray = [
+            'type' => $centralPlan !== null ? 'tenant_plan_subscription' : 'service_subscription',
             'local_reference' => $reference,
             'billing_interval' => $interval,
             'billing_version' => (string) $billingVersion,
-            'license_key' => (string) (($capabilitySettings['licenseKey'] ?? '') ?: ''),
+            'tenant_slug' => (string) (TenantContext::tenantSlug() ?? ''),
             'tier_key' => (string) (($capabilitySettings['tierKey'] ?? '') ?: ''),
             'plan_name' => (string) (($capabilitySettings['planName'] ?? '') ?: ''),
+            'plan_id' => (string) ($centralPlan['plan_id'] ?? ''),
             'payment_datetime' => gmdate('c'),
             'payment_period' => $interval,
             'domain' => $host,
         ];
         $configuredWebhookUrl = trim((string) ($gateway['piprapay_webhook_url'] ?? ''));
-        if ($configuredWebhookUrl === '') {
+        if ($centralPlan !== null || $configuredWebhookUrl === '') {
             $configuredWebhookUrl = $returnBase . '/api/?action=handlePipraPayIpn';
         }
         $configuredReturnUrl = trim((string) ($gateway['piprapay_return_url'] ?? ''));
-        if ($configuredReturnUrl === '') {
+        if ($centralPlan !== null || $configuredReturnUrl === '') {
             $configuredReturnUrl = $returnBase . '/#/subscriptions';
         } elseif (strpos($configuredReturnUrl, '#') === false) {
             $configuredReturnUrl = preg_replace('#(/subscriptions/?)(\?.*)?$#', '/#\1$2', $configuredReturnUrl);
@@ -4016,11 +3335,11 @@ final class MasterDataApi extends BaseService
         $actorId = (string) ($user['id'] ?? $this->resolveSystemActorId());
         $this->database->execute(
             'INSERT INTO service_subscription_payments (
-                id, billing_version, local_reference, gateway_payment_id, gateway_name, billing_interval,
+                id, billing_version, local_reference, gateway_payment_id, gateway_name, billing_interval, platform_plan_id,
                 amount, base_amount, tip_amount, payment_method_id, payment_method_name, transaction_id,
                 submitted_by, status, submitted_at, reactivate_at, processed_at, raw_payload, created_at, updated_at
              ) VALUES (
-                :id, :billing_version, :local_reference, :gateway_payment_id, :gateway_name, :billing_interval,
+                :id, :billing_version, :local_reference, :gateway_payment_id, :gateway_name, :billing_interval, :platform_plan_id,
                 :amount, :base_amount, :tip_amount, NULL, :payment_method_name, :transaction_id,
                 :submitted_by, :status, :submitted_at, NULL, NULL, :raw_payload, :created_at, :updated_at
              )',
@@ -4031,6 +3350,7 @@ final class MasterDataApi extends BaseService
                 ':gateway_payment_id' => $gatewayPaymentId ?: null,
                 ':gateway_name' => 'piprapay',
                 ':billing_interval' => $interval,
+                ':platform_plan_id' => $centralPlan['plan_id'] ?? null,
                 ':amount' => $this->formatMoney($amount),
                 ':base_amount' => $this->formatMoney($amount),
                 ':tip_amount' => $this->formatMoney(0),
@@ -4156,9 +3476,7 @@ final class MasterDataApi extends BaseService
 
     private function verifyAndApplyPipraPayPayment(string $eventId, string $reference = '', array $rawPayload = []): array
     {
-        $gateway = $this->tableExists('payment_gateway_settings')
-            ? $this->database->fetchOne('SELECT * FROM payment_gateway_settings LIMIT 1')
-            : null;
+        $gateway = $this->paymentGatewaySettingsRow();
         $apiKey = trim((string) ($gateway['piprapay_api_key'] ?? ''));
         $gatewayBaseUrl = trim((string) ($gateway['piprapay_base_url'] ?? ''));
         $gatewayBaseUrl = rtrim($gatewayBaseUrl, '/');
@@ -4264,6 +3582,8 @@ final class MasterDataApi extends BaseService
                 : 'subscription';
             if ($declaredType === 'sms_recharge' || str_starts_with($trustedReference, 'SMS-')) {
                 $kind = 'sms_recharge';
+            } elseif ($declaredType === 'tenant_plan_subscription') {
+                $kind = 'tenant_plan_subscription';
             }
             $payment = $kind === 'recharge' ? $recharge : $subscription;
             if ($kind === 'sms_recharge') $payment = $smsRecharge;
@@ -4325,7 +3645,11 @@ final class MasterDataApi extends BaseService
                     'raw_payload' => $storedPayload,
                 ]);
                 if ($newlyApproved) {
-                    $this->extendSubscriptionFromPayment($payment);
+                    if ($kind === 'tenant_plan_subscription' || !empty($payment['platform_plan_id'])) {
+                        $this->applyCentralTenantPlanPayment($payment);
+                    } else {
+                        $this->extendSubscriptionFromPayment($payment);
+                    }
                 }
             }
 
@@ -4629,6 +3953,24 @@ final class MasterDataApi extends BaseService
         ]);
     }
 
+    private function applyCentralTenantPlanPayment(array $payment): void
+    {
+        $tenantId = TenantContext::tenantId();
+        $planId = trim((string) ($payment['platform_plan_id'] ?? ''));
+        if ($tenantId === null || $planId === '') return;
+
+        $cycle = trim((string) ($payment['billing_interval'] ?? 'monthly')) === 'yearly' ? 'yearly' : 'monthly';
+        $interval = $cycle === 'yearly' ? 'YEAR' : 'MONTH';
+        (new PlatformDatabase($this->config))->execute(
+            "UPDATE tenant_subscriptions
+             SET status = 'active', billing_cycle = :cycle, trial_ends_at = NULL,
+                 ends_at = DATE_ADD(GREATEST(COALESCE(ends_at, UTC_TIMESTAMP()), UTC_TIMESTAMP()), INTERVAL 1 {$interval}),
+                 updated_at = UTC_TIMESTAMP()
+             WHERE tenant_id = :tenant_id AND plan_id = :plan_id",
+            [':cycle' => $cycle, ':tenant_id' => $tenantId, ':plan_id' => $planId]
+        );
+    }
+
     private function markSubscriptionPastDue(): void
     {
         if (!$this->tableExists('service_subscription_settings')) {
@@ -4649,7 +3991,7 @@ final class MasterDataApi extends BaseService
     {
         $row = $this->database->fetchOne('SELECT * FROM courier_settings LIMIT 1');
         $hasFraudCheckerColumn = $this->columnExists('courier_settings', 'fraud_checker_api_key');
-        return [
+        $settings = [
             'automaticallyDeductShippingCosts' => (bool) ($row['automatically_deduct_shipping_costs'] ?? false),
             'automaticallyRecordSalesIncome' => (bool) ($row['automatically_record_sales_income'] ?? false),
             'automaticallyMarkPaidAfterDelivery' => (bool) ($row['automatically_mark_paid_after_delivery'] ?? false),
@@ -4720,10 +4062,23 @@ final class MasterDataApi extends BaseService
                 'defaultPaymentMethod' => (string) ($row['pathao_default_payment_method'] ?? ''),
             ],
         ];
+        $sharedFraud = $this->centralSharedSetting('fraudChecker');
+        $settings['fraudChecker'] = $sharedFraud ?? ($this->isCentralTenantRequest()
+            ? ['provider' => 'bdcourier', 'apiKey' => '', 'fraudspyApiKey' => '']
+            : $settings['fraudChecker']);
+        if ($this->isCentralTenantRequest()) {
+            $settings['fraudChecker']['apiKey'] = '';
+            $settings['fraudChecker']['fraudspyApiKey'] = '';
+        }
+        return $settings;
     }
 
     public function updateCourierSettings(array $params): array
     {
+        if ($this->isCentralTenantRequest() && array_key_exists('fraudChecker', $params)) {
+            if (count($params) === 1) $this->assertNotCentralTenantSettingWrite('Fraud checker');
+            unset($params['fraudChecker']);
+        }
         $this->requireAdmin();
         $current = $this->fetchCourierSettings();
         $steadfast = is_array($params['steadfast'] ?? null) ? $params['steadfast'] : [];
@@ -4865,6 +4220,9 @@ final class MasterDataApi extends BaseService
         $updates['fraudspy_api_key'] = array_key_exists('fraudspyApiKey', $fraudChecker)
             ? (string) $fraudChecker['fraudspyApiKey']
             : ($current['fraudChecker']['fraudspyApiKey'] ?? '');
+        if ($this->isCentralTenantRequest()) {
+            unset($updates['fraud_checker_provider'], $updates['fraud_checker_api_key'], $updates['fraudspy_api_key']);
+        }
 
         return $this->saveSingleton(
             'courier_settings',
@@ -5604,7 +4962,7 @@ PROMPT;
             'userId' => (string) ($row['user_id'] ?? $row['id'] ?? ''),
             'userName' => $this->nullableString($row['user_name'] ?? $row['name'] ?? null),
             'userRole' => $this->nullableString($row['user_role'] ?? $row['role'] ?? null),
-            'deploymentKey' => $this->nullableString($row['deployment_key'] ?? $row['deploymentKey'] ?? $row['license_key'] ?? null),
+            'deploymentKey' => $this->nullableString($row['deployment_key'] ?? $row['deploymentKey'] ?? $row['tenant_slug'] ?? null),
             'deploymentName' => $this->nullableString($row['deployment_name'] ?? $row['deploymentName'] ?? null),
             'isRead' => (int) ($row['is_read'] ?? 0) === 1,
             'readAt' => $this->toIso($row['read_at'] ?? null),
@@ -5717,7 +5075,7 @@ PROMPT;
 
     private function buildCentralNotificationDetailPayload(array $notification): array
     {
-        $mappedNotification = $this->mapCentralNotification($notification);
+        $mappedNotification = $this->mapNotification($notification);
         $isRead = (bool) ($mappedNotification['isRead'] ?? false);
         $actionResult = trim((string) ($mappedNotification['actionResult'] ?? ''));
 
@@ -5731,24 +5089,22 @@ PROMPT;
             // Fall back to basic detail if central fetch fails
         }
 
-        // The central server only knows users after they have sent a receipt.
-        // Merge this deployment's local roster so unread users are visible too.
-        $capabilityRow = $this->capabilityRow();
-        $localLicenseKey = trim((string) ($capabilityRow['license_key'] ?? ''));
+        // Merge this tenant's local roster so unread users are visible too.
+        $localSlug = TenantContext::tenantSlug() ?? '';
         $targetDeployments = $this->normalizeNotificationTargetRoles($notification['targetDeployments'] ?? $notification['target_deployments'] ?? []);
         $deploymentScope = trim((string) ($notification['deploymentScope'] ?? $notification['deployment_scope'] ?? 'all'));
         $localDeploymentAllowed = $deploymentScope === 'all'
-            || ($deploymentScope === 'include' && in_array($localLicenseKey, $targetDeployments, true))
-            || ($deploymentScope === 'exclude' && !in_array($localLicenseKey, $targetDeployments, true));
-        if ($localLicenseKey !== '' && $localDeploymentAllowed) {
+            || ($deploymentScope === 'include' && in_array($localSlug, $targetDeployments, true))
+            || ($deploymentScope === 'exclude' && !in_array($localSlug, $targetDeployments, true));
+        if ($localSlug !== '' && $localDeploymentAllowed) {
             $localDeployment = array_values(array_filter(
                 $deployments,
-                static fn(array $deployment): bool => (string) ($deployment['licenseKey'] ?? $deployment['license_key'] ?? '') === $localLicenseKey
+                static fn(array $deployment): bool => (string) ($deployment['slug'] ?? '') === $localSlug
             ))[0] ?? null;
-            $localDeploymentName = trim((string) ($localDeployment['clientName'] ?? $localDeployment['client_name'] ?? $localLicenseKey));
+            $localDeploymentName = trim((string) ($localDeployment['name'] ?? $localSlug));
             $localRecipients = array_map(
                 fn(array $row): array => array_merge($this->mapNotificationRecipient($row), [
-                    'deploymentKey' => $localLicenseKey,
+                    'deploymentKey' => $localSlug,
                     'deploymentName' => $localDeploymentName,
                 ]),
                 $this->fetchNotificationTargetViewerRows($notification)
@@ -5760,15 +5116,14 @@ PROMPT;
             $recipients = array_values(array_filter(
                 $recipients,
                 static fn(array $recipient): bool => !(
-                    (string) ($recipient['deploymentKey'] ?? '') === $localLicenseKey
+                    (string) ($recipient['deploymentKey'] ?? '') === $localSlug
                     && isset($localUserIds[(string) ($recipient['userId'] ?? '')])
                 )
             ));
             $recipients = array_merge($recipients, $localRecipients);
         }
 
-        // Older central API deployments may return receipts only. Fill in any
-        // targeted deployments that have no receipt so they remain visible.
+        // Fill registered tenants without a receipt so the audience is visible.
         try {
             $allDeployments = $this->fetchCentralDeployments();
             $recipientDeploymentKeys = array_fill_keys(array_values(array_filter(array_map(
@@ -5776,14 +5131,14 @@ PROMPT;
                 $recipients
             ))), true);
             foreach ($allDeployments as $deployment) {
-                $deploymentKey = trim((string) ($deployment['licenseKey'] ?? $deployment['license_key'] ?? ''));
+                $deploymentKey = trim((string) ($deployment['slug'] ?? ''));
                 if ($deploymentKey === '' || isset($recipientDeploymentKeys[$deploymentKey])) continue;
                 $deploymentAllowed = $deploymentScope === 'all'
                     || ($deploymentScope === 'include' && in_array($deploymentKey, $targetDeployments, true))
                     || ($deploymentScope === 'exclude' && !in_array($deploymentKey, $targetDeployments, true));
                 if (!$deploymentAllowed) continue;
 
-                $deploymentName = trim((string) ($deployment['clientName'] ?? $deployment['client_name'] ?? $deploymentKey));
+                $deploymentName = trim((string) ($deployment['name'] ?? $deploymentKey));
                 $recipients[] = [
                     'userId' => $deploymentKey . ':pending',
                     'userName' => 'Not viewed',
@@ -5796,8 +5151,8 @@ PROMPT;
                     'actedAt' => null,
                 ];
                 $deployments[] = [
-                    'licenseKey' => $deploymentKey,
-                    'clientName' => $deploymentName,
+                    'slug' => $deploymentKey,
+                    'name' => $deploymentName,
                     'domain' => $deployment['domain'] ?? null,
                 ];
                 $recipientDeploymentKeys[$deploymentKey] = true;
@@ -5843,54 +5198,11 @@ PROMPT;
 
     private function fetchCentralNotificationRecipients(string $notificationId): array
     {
-        $settingsRow = $this->capabilityRow();
-        $apiUrl = trim((string) ($settingsRow['license_api_url'] ?? ''));
-        $ownerToken = trim((string) ($settingsRow['license_owner_token'] ?? ''));
-        if ($apiUrl === '' || $notificationId === '') {
-            return ['recipients' => [], 'deployments' => []];
-        }
-
-        try {
-            $response = $this->centralLicenseRequest($apiUrl, $ownerToken, 'fetch_notification_recipients', [
-                'id' => $notificationId,
-            ]);
-            return [
-                'recipients' => is_array($response['recipients'] ?? null) ? $response['recipients'] : [],
-                'deployments' => is_array($response['deployments'] ?? null) ? $response['deployments'] : [],
-            ];
-        } catch (\Throwable $e) {
-            return ['recipients' => [], 'deployments' => []];
-        }
+        return ['recipients' => [], 'deployments' => []];
     }
-
-    /**
-     * @return array<int, array<string, mixed>>
-     */
     private function fetchCentralDeployments(): array
     {
-        $settingsRow = $this->capabilityRow();
-        $apiUrl = trim((string) ($settingsRow['license_api_url'] ?? ''));
-        $ownerToken = trim((string) ($settingsRow['license_owner_token'] ?? ''));
-        if ($apiUrl === '') {
-            throw new ApiException(
-                'Central server is not configured. Set License API URL and Owner Token in Developer Settings > Capabilities.',
-                503,
-                'CENTRAL_NOT_CONFIGURED'
-            );
-        }
-
-        try {
-            $response = $this->centralLicenseRequest($apiUrl, $ownerToken, 'list_deployments');
-            return is_array($response['deployments'] ?? null) ? $response['deployments'] : [];
-        } catch (ApiException $e) {
-            throw $e;
-        } catch (\Throwable $e) {
-            throw new ApiException(
-                'Failed to fetch deployments from central server: ' . $e->getMessage(),
-                502,
-                'CENTRAL_FETCH_FAILED'
-            );
-        }
+        return $this->fetchDeployments();
     }
 
     /**
@@ -6148,6 +5460,7 @@ PROMPT;
     private function buildServiceSubscriptionOverview(array $user): array
     {
         $state = $this->serviceLifecycle()->getState();
+        $centralPlan = $this->centralTenantPlan();
         $settingsRow = $this->tableExists('service_subscription_settings')
             ? $this->database->fetchOne('SELECT * FROM service_subscription_settings LIMIT 1')
             : null;
@@ -6178,9 +5491,30 @@ PROMPT;
 
         $billingVersion = max(1, (int) ($settingsRow['billing_version'] ?? $state['billingVersion'] ?? 1));
         $capabilityRow = $this->capabilityRow();
-        $pricingMetadata = $this->jsonDecodeAssoc($capabilityRow['pricing_metadata'] ?? null);
+        $pricingMetadata = $centralPlan !== null
+            ? ['monthly' => $centralPlan['monthly_price'], 'yearly' => $centralPlan['yearly_price']]
+            : [];
         $monthlyAmount = max(0.0, (float) ($pricingMetadata['monthly'] ?? $settingsRow['total_amount'] ?? 0));
         $yearlyAmount = max(0.0, (float) ($pricingMetadata['yearly'] ?? ($monthlyAmount > 0 ? $monthlyAmount * 12 : 0)));
+        $subscriptionStatus = $centralPlan['subscription_status'] ?? $settingsRow['subscription_status'] ?? null;
+        $periodEnd = $centralPlan !== null
+            ? (($centralPlan['subscription_status'] ?? '') === 'trial' ? $centralPlan['trial_ends_at'] : $centralPlan['ends_at'])
+            : $this->toIso($settingsRow['current_period_end'] ?? null);
+        $displayState = (string) ($state['state'] ?? 'unconfigured');
+        $writeBlocked = (bool) ($state['writeBlocked'] ?? false);
+        if ($centralPlan !== null) {
+            $displayState = match (strtolower((string) $subscriptionStatus)) {
+                'trial' => 'trial',
+                'active' => 'active',
+                'past_due' => 'warning',
+                'suspended', 'cancelled', 'canceled', 'expired' => 'expired',
+                default => 'unconfigured',
+            };
+            if ($periodEnd !== null && strtotime((string) $periodEnd) !== false && strtotime((string) $periodEnd) <= time()) {
+                $displayState = 'expired';
+            }
+            $writeBlocked = $displayState === 'expired';
+        }
         $currentPayment = null;
         $terminalPayment = null;
         $processingPayment = null;
@@ -6203,14 +5537,14 @@ PROMPT;
         $currentPayment = $terminalPayment ?? $processingPayment;
 
         return [
-            'state' => (string) ($state['state'] ?? 'unconfigured'),
-            'writeBlocked' => (bool) ($state['writeBlocked'] ?? false),
-            'canManageConfig' => trim((string) ($user['role'] ?? '')) === 'Developer',
-            'planName' => $this->nullableString($settingsRow['plan_name'] ?? null),
-            'billingInterval' => $this->nullableString($settingsRow['billing_interval'] ?? null),
-            'subscriptionStatus' => $this->nullableString($settingsRow['subscription_status'] ?? null),
-            'currentPeriodEnd' => $this->toIso($settingsRow['current_period_end'] ?? null),
-            'dueAt' => $this->toIso($settingsRow['due_at'] ?? $state['dueAt'] ?? null),
+            'state' => $displayState,
+            'writeBlocked' => $writeBlocked,
+            'canManageConfig' => $centralPlan === null && trim((string) ($user['role'] ?? '')) === 'Developer',
+            'planName' => $centralPlan['plan_name'] ?? $this->nullableString($settingsRow['plan_name'] ?? null),
+            'billingInterval' => $centralPlan['billing_cycle'] ?? $this->nullableString($settingsRow['billing_interval'] ?? null),
+            'subscriptionStatus' => $subscriptionStatus !== null ? (string) $subscriptionStatus : null,
+            'currentPeriodEnd' => $periodEnd,
+            'dueAt' => $periodEnd ?? $this->toIso($settingsRow['due_at'] ?? $state['dueAt'] ?? null),
             'resetDayOfMonth' => $this->resolveServiceSubscriptionResetDayOfMonth($settingsRow, $state),
             'warningDays' => max(1, (int) ($settingsRow['warning_days'] ?? $state['warningDays'] ?? 7)),
             'billingVersion' => $billingVersion,
@@ -6327,136 +5661,6 @@ PROMPT;
     /**
      * Webhook endpoint: receives notifications pushed from the central server.
      * No authentication required - signature verification is used instead.
-     */
-    public function receiveCentralNotification(array $params = []): array
-    {
-        // Get raw body for signature verification
-        $rawBody = file_get_contents('php://input') ?: '';
-        $body = json_decode($rawBody, true);
-        if (!is_array($body)) {
-            $body = $params;
-        }
-
-        // Verify webhook signature if configured
-        $signature = trim((string) ($_SERVER['HTTP_X_MAMEPILOT_SIGNATURE'] ?? ''));
-        $settingsRow = $this->capabilityRow();
-        $webhookSecret = trim((string) ($settingsRow['webhook_secret'] ?? ''));
-
-        if ($webhookSecret === '') {
-            throw new RuntimeException('Notification webhook is not registered with a signing secret.');
-        }
-        if ($signature === '') {
-            throw new RuntimeException('Missing notification webhook signature.');
-        }
-        $expectedSignature = hash_hmac('sha256', $rawBody, $webhookSecret);
-        if (!hash_equals($expectedSignature, $signature)) {
-            throw new RuntimeException('Invalid webhook signature.');
-        }
-
-        $event = trim((string) ($body['event'] ?? ''));
-        if ($event !== 'notification.created') {
-            return ['success' => true, 'message' => 'Event ignored.'];
-        }
-
-        $notification = $body['notification'] ?? null;
-        if (!is_array($notification)) {
-            throw new RuntimeException('Missing notification payload.');
-        }
-
-        $this->upsertCentralNotificationLocally($notification);
-
-        // Broadcast to connected SSE clients
-        $this->broadcastNotificationEvent($notification);
-
-        return ['success' => true, 'message' => 'Notification received and saved.'];
-    }
-
-    /**
-     * Register this deployment's webhook URL with the central server.
-     */
-    public function registerWebhookWithCentral(array $params = []): array
-    {
-        $settingsRow = $this->capabilityRow();
-        $apiUrl = trim((string) ($settingsRow['license_api_url'] ?? ''));
-        $ownerToken = trim((string) ($settingsRow['license_owner_token'] ?? ''));
-        $licenseKey = trim((string) ($settingsRow['license_key'] ?? ''));
-
-        if ($apiUrl === '' || $licenseKey === '') {
-            return ['success' => false, 'message' => 'Central server not configured.'];
-        }
-
-        // Build the webhook URL for this deployment
-        $webhookUrl = trim((string) ($params['webhookUrl'] ?? ''));
-        if ($webhookUrl === '') {
-            // Auto-detect from current request
-            $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-            $host = trim((string) ($_SERVER['HTTP_HOST'] ?? ''));
-            $scriptName = trim((string) ($_SERVER['SCRIPT_NAME'] ?? ''));
-            if ($host !== '' && $scriptName !== '') {
-                $webhookUrl = $scheme . '://' . $host . '/' . ltrim($scriptName, '/') . '?action=receiveCentralNotification';
-            }
-        }
-
-        if ($webhookUrl === '') {
-            return ['success' => false, 'message' => 'Could not determine webhook URL.'];
-        }
-
-        // Generate and store webhook secret
-        $webhookSecret = trim((string) ($params['webhookSecret'] ?? ''));
-        if ($webhookSecret === '') {
-            $webhookSecret = bin2hex(random_bytes(32));
-        }
-
-        try {
-            $response = $this->centralLicenseRequest($apiUrl, $ownerToken, 'register_webhook', [
-                'license_key' => $licenseKey,
-                'webhook_url' => $webhookUrl,
-                'webhook_secret' => $webhookSecret,
-            ]);
-
-            // Store the webhook secret locally for signature verification
-            $this->updateCapabilitySettings([
-                '__skipDeveloperCheck' => true,
-                'webhookSecret' => $webhookSecret,
-                'webhookUrl' => $webhookUrl,
-            ]);
-
-            return ['success' => true, 'message' => 'Webhook registered with central server.', 'webhookUrl' => $webhookUrl];
-        } catch (\Throwable $e) {
-            return ['success' => false, 'message' => 'Failed to register webhook: ' . $e->getMessage()];
-        }
-    }
-
-    /**
-     * Unregister this deployment's webhook from the central server.
-     */
-    public function unregisterWebhookFromCentral(array $params = []): array
-    {
-        $settingsRow = $this->capabilityRow();
-        $apiUrl = trim((string) ($settingsRow['license_api_url'] ?? ''));
-        $ownerToken = trim((string) ($settingsRow['license_owner_token'] ?? ''));
-        $licenseKey = trim((string) ($settingsRow['license_key'] ?? ''));
-
-        if ($apiUrl === '' || $licenseKey === '') {
-            return ['success' => false, 'message' => 'Central server not configured.'];
-        }
-
-        $webhookUrl = trim((string) ($settingsRow['webhook_url'] ?? ''));
-
-        try {
-            $response = $this->centralLicenseRequest($apiUrl, $ownerToken, 'unregister_webhook', [
-                'license_key' => $licenseKey,
-                'webhook_url' => $webhookUrl,
-            ]);
-
-            return ['success' => true, 'message' => 'Webhook unregistered from central server.'];
-        } catch (\Throwable $e) {
-            return ['success' => false, 'message' => 'Failed to unregister webhook: ' . $e->getMessage()];
-        }
-    }
-
-    /**
-     * Broadcast notification event to connected SSE clients.
      */
     private function broadcastNotificationEvent(array $notification): void
     {
@@ -6967,7 +6171,17 @@ PROMPT;
     public function fetchDeployments(array $params = []): array
     {
         $this->requireDeveloperUser();
-        return $this->fetchCentralDeployments();
+        if (!$this->isCentralTenantRequest()) return [];
+
+        return (new PlatformDatabase($this->config))->fetchAll(
+            'SELECT t.slug, t.name, d.hostname AS domain, p.plan_key AS planKey
+             FROM tenants t
+             LEFT JOIN tenant_domains d ON d.tenant_id = t.id AND d.is_primary = 1 AND d.status = \'active\'
+             LEFT JOIN tenant_subscriptions s ON s.tenant_id = t.id
+             LEFT JOIN subscription_plans p ON p.id = s.plan_id
+             WHERE t.deleted_at IS NULL AND t.status = \'active\'
+             ORDER BY t.name, t.slug'
+        );
     }
 
     public function createNotification(array $params): array
@@ -7004,10 +6218,6 @@ PROMPT;
             $metadata = [];
         }
 
-        $settingsRow = $this->capabilityRow();
-        $apiUrl = trim((string) ($settingsRow['license_api_url'] ?? ''));
-        $ownerToken = trim((string) ($settingsRow['license_owner_token'] ?? ''));
-
         $targetDeployments = $this->normalizeNotificationTargetRoles($params['targetDeployments'] ?? []);
         $deploymentScope = trim((string) ($params['deploymentScope'] ?? 'all'));
         if (!in_array($deploymentScope, ['all', 'include', 'exclude'], true)) {
@@ -7025,24 +6235,6 @@ PROMPT;
             'actionConfig' => $actionConfig,
             'metadata' => $metadata,
         ];
-
-        if ($apiUrl !== '') {
-            try {
-                $response = $this->centralLicenseRequest($apiUrl, $ownerToken, 'create_notification', $payload);
-                if (!is_array($response['notification'] ?? null)) {
-                    throw new RuntimeException('Central notification response is invalid.');
-                }
-
-                $notification = $response['notification'];
-                $this->upsertCentralNotificationLocally($notification);
-                return array_merge(
-                    ['isRead' => false, 'isActive' => true, 'createdBy' => null, 'createdByName' => null, 'actionResult' => null, 'actedAt' => null],
-                    $notification
-                );
-            } catch (\Throwable $e) {
-                throw new RuntimeException('Failed to create notification on central server: ' . $e->getMessage());
-            }
-        }
 
         $id = $this->uuid4();
         $now = $this->database->nowUtc();
@@ -7144,79 +6336,7 @@ PROMPT;
             }
         }
 
-        $settingsRow = $this->capabilityRow();
-        $apiUrl = trim((string) ($settingsRow['license_api_url'] ?? ''));
-        $ownerToken = trim((string) ($settingsRow['license_owner_token'] ?? ''));
-        if ($missingIds !== [] && $apiUrl !== '') {
-            foreach ($missingIds as $missingId) {
-                try {
-                    $centralNotifications = $this->fetchCentralNotifications([
-                        'id' => $missingId,
-                        'userId' => (string) ($user['id'] ?? ''),
-                    ]);
-                    if (is_array($centralNotifications) && count($centralNotifications) === 1) {
-                        $notification = $centralNotifications[0];
-                        $targetRoles = $this->normalizeNotificationTargetRoles($notification['targetRoles'] ?? $notification['target_roles'] ?? []);
-                        if (in_array((string) ($user['role'] ?? ''), $targetRoles, true)) {
-                            $centralIds[] = $missingId;
-                        }
-                    }
-                } catch (Throwable $e) {
-                    // Ignore central lookup failures for missing IDs.
-                }
-            }
-        }
-
-        $centralIds = array_values(array_unique(array_filter($centralIds)));
-        if ($centralIds !== [] && $apiUrl !== '') {
-            try {
-                $settingsRowForLicense = $this->capabilityRow();
-                $this->centralLicenseRequest($apiUrl, $ownerToken, 'mark_notification_read', [
-                    'notificationIds' => $centralIds,
-                    'userId' => (string) ($user['id'] ?? ''),
-                    'licenseKey' => trim((string) ($settingsRowForLicense['license_key'] ?? '')),
-                    'userName' => trim((string) ($user['name'] ?? '')),
-                    'userRole' => trim((string) ($user['role'] ?? '')),
-                ]);
-            } catch (Throwable) {
-                // Ignore remote mark failures so local notification state can still be updated.
-            }
-        }
-
-        // Always write local receipt for central IDs regardless of central API success
-        if ($centralIds !== [] && $this->tableExists('notification_receipts')) {
-            $now = $this->database->nowUtc();
-            [$placeholders, $bindings] = $this->inClause($centralIds, 'id');
-            $localCentralRows = $this->database->fetchAll(
-                'SELECT id FROM notifications WHERE id IN (' . implode(', ', $placeholders) . ')',
-                $bindings
-            );
-            $localCentralIds = array_map(
-                fn(array $row): string => (string) ($row['id'] ?? ''),
-                $localCentralRows
-            );
-
-            foreach ($localCentralIds as $notificationId) {
-                $this->database->execute(
-                    'INSERT INTO notification_receipts (
-                        notification_id, user_id, is_read, read_at, action_result, acted_at, created_at, updated_at
-                     ) VALUES (
-                        :notification_id, :user_id, 1, :read_at, NULL, NULL, :created_at, :updated_at
-                     )
-                     ON DUPLICATE KEY UPDATE
-                        is_read = 1,
-                        read_at = COALESCE(notification_receipts.read_at, VALUES(read_at)),
-                        updated_at = VALUES(updated_at)',
-                    [
-                        ':notification_id' => $notificationId,
-                        ':user_id' => (string) ($user['id'] ?? ''),
-                        ':read_at' => $now,
-                        ':created_at' => $now,
-                        ':updated_at' => $now,
-                    ]
-                );
-            }
-        }
+        $localAllowedIds = array_values(array_unique(array_merge($localAllowedIds, $centralIds)));
 
         if ($localAllowedIds === [] || !$this->tableExists('notification_receipts')) {
             return ['success' => true];
@@ -7261,10 +6381,6 @@ PROMPT;
             throw new RuntimeException('A valid notification decision is required.');
         }
 
-        $settingsRow = $this->capabilityRow();
-        $apiUrl = trim((string) ($settingsRow['license_api_url'] ?? ''));
-        $ownerToken = trim((string) ($settingsRow['license_owner_token'] ?? ''));
-
         $localNotification = null;
         if ($this->tableExists('notifications')) {
             $localNotification = $this->database->fetchOne(
@@ -7276,27 +6392,7 @@ PROMPT;
             );
         }
 
-        $isCentralNotification = false;
         $notification = $localNotification;
-        $systemKey = trim((string) ($localNotification['system_key'] ?? ''));
-        if ($localNotification === null || strpos($systemKey, 'central:') === 0) {
-            $isCentralNotification = true;
-            if ($apiUrl !== '') {
-                try {
-                    $centralResult = $this->fetchCentralNotifications([
-                        'id' => $notificationId,
-                        'userId' => (string) ($user['id'] ?? ''),
-                    ]);
-                    if (is_array($centralResult) && count($centralResult) === 1) {
-                        $notification = $centralResult[0];
-                    }
-                } catch (Throwable $e) {
-                    if ($localNotification === null) {
-                        throw $e;
-                    }
-                }
-            }
-        }
 
         if ($notification === null) {
             throw new RuntimeException('Notification not found.');
@@ -7313,19 +6409,6 @@ PROMPT;
         $kind = (string) ($actionConfig['kind'] ?? 'none');
         if (!in_array($kind, ['decision', 'link_and_decision'], true)) {
             throw new RuntimeException('This notification does not support decisions.');
-        }
-
-        if ($isCentralNotification && $apiUrl !== '') {
-            $this->centralLicenseRequest($apiUrl, $ownerToken, 'respond_to_notification', [
-                'notificationId' => $notificationId,
-                'userId' => (string) ($user['id'] ?? ''),
-                'decision' => $decision,
-                'resolvedByName' => $this->nullableString($user['name'] ?? null),
-                'licenseKey' => trim((string) ($settingsRow['license_key'] ?? '')),
-                'userName' => trim((string) ($user['name'] ?? '')),
-                'userRole' => trim((string) ($user['role'] ?? '')),
-            ]);
-            return ['success' => true];
         }
 
         if (!$this->tableExists('notification_receipts')) {
@@ -7407,6 +6490,95 @@ PROMPT;
     {
         $user = $this->currentUser();
         return $this->buildServiceSubscriptionOverview($user);
+    }
+
+    public function fetchDeveloperTenantSubscriptions(array $params = []): array
+    {
+        $this->requireDeveloperUser();
+        if (!$this->isCentralTenantRequest()) {
+            throw new RuntimeException('Tenant subscription management is available from a centrally managed tenant.');
+        }
+        $platform = new PlatformDatabase($this->config);
+        $rows = $platform->fetchAll(
+            'SELECT t.slug, t.name AS tenant_name, t.status AS tenant_status, d.hostname,
+                    s.status AS subscription_status, s.billing_cycle, s.trial_ends_at, s.ends_at,
+                    s.feature_overrides_json, p.id AS plan_id, p.plan_key, p.name AS plan_name,
+                    p.monthly_price, p.yearly_price, p.features_json
+             FROM tenants t
+             LEFT JOIN tenant_domains d ON d.tenant_id = t.id AND d.is_primary = 1
+             LEFT JOIN tenant_subscriptions s ON s.tenant_id = t.id
+             LEFT JOIN subscription_plans p ON p.id = s.plan_id
+             WHERE t.deleted_at IS NULL
+             ORDER BY t.name ASC'
+        );
+        $tenants = [];
+        foreach ($rows as $row) {
+            $planFeatures = json_decode((string) ($row['features_json'] ?? ''), true);
+            if (!is_array($planFeatures)) $planFeatures = [];
+            if (isset($planFeatures['capabilities']) && is_array($planFeatures['capabilities'])) {
+                $planFeatures = array_merge($planFeatures['capabilities'], ['subCapabilities' => $planFeatures['subCapabilities'] ?? []]);
+            } elseif (array_is_list($planFeatures)) {
+                $planFeatures = array_fill_keys(array_map('strval', $planFeatures), true);
+            }
+            $overrides = json_decode((string) ($row['feature_overrides_json'] ?? ''), true);
+            if (!is_array($overrides)) $overrides = null;
+            $effectiveFeatures = $overrides !== null ? array_replace_recursive($planFeatures, $overrides) : $planFeatures;
+            $tenants[] = [
+                'slug' => (string) $row['slug'],
+                'name' => (string) $row['tenant_name'],
+                'domain' => (string) ($row['hostname'] ?? ''),
+                'tenantStatus' => (string) $row['tenant_status'],
+                'subscriptionStatus' => (string) ($row['subscription_status'] ?? 'unconfigured'),
+                'billingCycle' => (string) ($row['billing_cycle'] ?? 'monthly'),
+                'trialEndsAt' => $this->toIso($row['trial_ends_at'] ?? null),
+                'endsAt' => $this->toIso($row['ends_at'] ?? null),
+                'planId' => (string) ($row['plan_id'] ?? ''),
+                'planKey' => (string) ($row['plan_key'] ?? ''),
+                'planName' => (string) ($row['plan_name'] ?? ''),
+                'monthlyPrice' => (float) ($row['monthly_price'] ?? 0),
+                'yearlyPrice' => (float) ($row['yearly_price'] ?? 0),
+                'planFeatures' => $planFeatures,
+                'featureOverrides' => $overrides,
+                'effectiveFeatures' => $effectiveFeatures,
+            ];
+        }
+        return ['tenants' => $tenants];
+    }
+
+    public function saveDeveloperTenantSubscriptionOverrides(array $params): array
+    {
+        $this->requireDeveloperUser();
+        if (!$this->isCentralTenantRequest()) {
+            throw new RuntimeException('Tenant subscription management is available from a centrally managed tenant.');
+        }
+        $slug = strtolower(trim((string) ($params['slug'] ?? '')));
+        if (!preg_match('/^[a-z0-9][a-z0-9-]{0,98}$/', $slug)) {
+            throw new RuntimeException('A valid tenant slug is required.');
+        }
+        $platform = new PlatformDatabase($this->config);
+        $tenant = $platform->fetchOne(
+            'SELECT t.id, s.id AS subscription_id
+             FROM tenants t LEFT JOIN tenant_subscriptions s ON s.tenant_id = t.id
+             WHERE t.slug = :slug AND t.deleted_at IS NULL LIMIT 1',
+            [':slug' => $slug]
+        );
+        if (!is_array($tenant)) throw new RuntimeException('Tenant slug is not registered on this platform.');
+        if (trim((string) ($tenant['subscription_id'] ?? '')) === '') throw new RuntimeException('Assign a subscription plan to this tenant before setting capability overrides.');
+
+        $overrideJson = null;
+        if (empty($params['resetOverrides'])) {
+            $raw = $params['featureOverrides'] ?? null;
+            if (!is_array($raw)) throw new RuntimeException('Capability overrides must be provided as a capability map.');
+            $normalized = $this->normalizeCapabilities($raw);
+            $normalized['subCapabilities'] = $this->normalizeSubCapabilities($raw['subCapabilities'] ?? [], $normalized);
+            $overrideJson = $this->jsonEncode($normalized);
+        }
+        $platform->execute(
+            'UPDATE tenant_subscriptions SET feature_overrides_json = :overrides, updated_at = UTC_TIMESTAMP()
+             WHERE tenant_id = :tenant_id',
+            [':overrides' => $overrideJson, ':tenant_id' => (string) $tenant['id']]
+        );
+        return ['ok' => true];
     }
 
     public function saveServiceSubscriptionSettings(array $params): array
@@ -7831,10 +7003,16 @@ PROMPT;
     public function fetchEmailSettings(array $params = []): array
     {
         $this->requireDeveloperUser();
+        if ($this->isCentralTenantRequest()) {
+            $defaults = ['recipientEmail' => '', 'smtpHost' => '', 'smtpPort' => 587, 'smtpUsername' => '', 'smtpPassword' => '', 'smtpEncryption' => 'tls', 'senderEmail' => '', 'senderName' => ''];
+            $settings = array_merge($defaults, $this->centralSharedSetting('email') ?? []);
+            $settings['smtpPassword'] = '';
+            return $settings;
+        }
         $this->ensureEmailSettingsTable();
         $row = $this->database->fetchOne('SELECT * FROM email_settings LIMIT 1');
         if ($row === null) {
-            return [
+            $defaults = [
                 'recipientEmail' => '',
                 'smtpHost' => '',
                 'smtpPort' => 587,
@@ -7844,8 +7022,9 @@ PROMPT;
                 'senderEmail' => '',
                 'senderName' => '',
             ];
+            return $this->centralSharedSetting('email') ?? $defaults;
         }
-        return [
+        $settings = [
             'recipientEmail' => (string) ($row['recipient_email'] ?? ''),
             'smtpHost' => (string) ($row['smtp_host'] ?? ''),
             'smtpPort' => (int) ($row['smtp_port'] ?? 587),
@@ -7855,10 +7034,12 @@ PROMPT;
             'senderEmail' => (string) ($row['sender_email'] ?? ''),
             'senderName' => (string) ($row['sender_name'] ?? ''),
         ];
+        return $this->centralSharedSetting('email') ?? $settings;
     }
 
     public function updateEmailSettings(array $params): array
     {
+        $this->assertNotCentralTenantSettingWrite('Email configuration');
         $this->requireDeveloperUser();
         $this->ensureEmailSettingsTable();
         $now = $this->database->nowUtc();
@@ -7957,20 +7138,6 @@ PROMPT;
             ],
         ];
 
-        $apiUrl = trim((string) ($settingsRow['license_api_url'] ?? ''));
-        $ownerToken = trim((string) ($settingsRow['license_owner_token'] ?? ''));
-        if ($apiUrl !== '') {
-            try {
-                $response = $this->centralLicenseRequest($apiUrl, $ownerToken, 'create_notification', $payload);
-                if (is_array($response['notification'] ?? null)) {
-                    $this->upsertCentralNotificationLocally($response['notification']);
-                    return true;
-                }
-            } catch (\Throwable $exception) {
-                error_log('[Auto Calling] Recharge notification failed: ' . $exception->getMessage());
-            }
-        }
-
         if (!$this->tableExists('notifications')) {
             return false;
         }
@@ -8018,7 +7185,17 @@ PROMPT;
     public function sendEmailNotification(string $subject, string $htmlBody): bool
     {
         $this->ensureEmailSettingsTable();
-        $row = $this->database->fetchOne('SELECT * FROM email_settings LIMIT 1');
+        if ($this->isCentralTenantRequest()) {
+            $shared = $this->centralSharedSetting('email') ?? [];
+            $row = [
+                'smtp_host' => $shared['smtpHost'] ?? '', 'smtp_port' => $shared['smtpPort'] ?? 587,
+                'smtp_username' => $shared['smtpUsername'] ?? '', 'smtp_password' => $shared['smtpPassword'] ?? '',
+                'smtp_encryption' => $shared['smtpEncryption'] ?? 'tls', 'recipient_email' => $shared['recipientEmail'] ?? '',
+                'sender_email' => $shared['senderEmail'] ?? '', 'sender_name' => $shared['senderName'] ?? '',
+            ];
+        } else {
+            $row = $this->database->fetchOne('SELECT * FROM email_settings LIMIT 1');
+        }
         if ($row === null) {
             return false;
         }
@@ -8205,5 +7382,75 @@ PROMPT;
             throw new RuntimeException('Product SKU cannot be longer than 191 characters.');
         }
         return $sku;
+    }
+
+    protected function paymentGatewaySettingsRow(): array
+    {
+        $row = $this->tableExists('payment_gateway_settings')
+            ? $this->database->fetchOne('SELECT * FROM payment_gateway_settings LIMIT 1')
+            : null;
+        $shared = $this->centralSharedSetting('paymentGateway');
+        if ($shared === null) {
+            if (!$this->isCentralTenantRequest()) return $row ?? [];
+            $row ??= [];
+            foreach (['piprapay_base_url','piprapay_api_key','piprapay_merchant_id','piprapay_ipn_secret','piprapay_webhook_url','piprapay_return_url'] as $column) $row[$column] = '';
+            return $row;
+        }
+        $row ??= [];
+        $map = ['piprapayBaseUrl' => 'piprapay_base_url', 'piprapayApiKey' => 'piprapay_api_key', 'piprapayMerchantId' => 'piprapay_merchant_id', 'piprapayIpnSecret' => 'piprapay_ipn_secret', 'piprapayWebhookUrl' => 'piprapay_webhook_url', 'piprapayReturnUrl' => 'piprapay_return_url'];
+        foreach ($map as $source => $column) $row[$column] = (string) ($shared[$source] ?? '');
+        return $row;
+    }
+
+    private function centralTenantPlan(): ?array
+    {
+        if (TenantContext::tenantId() === null || !filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)) return null;
+        $row = (new PlatformDatabase($this->config))->fetchOne(
+            'SELECT p.id AS plan_id, p.plan_key, p.name AS plan_name, p.monthly_price, p.yearly_price,
+                    p.features_json, s.feature_overrides_json, s.status AS subscription_status,
+                    s.billing_cycle, s.trial_ends_at, s.ends_at
+             FROM tenant_subscriptions s JOIN subscription_plans p ON p.id = s.plan_id
+             WHERE s.tenant_id = :tenant_id LIMIT 1',
+            [':tenant_id' => TenantContext::tenantId()]
+        );
+        if ($row === null) return null;
+        $features = json_decode((string) ($row['features_json'] ?? ''), true);
+        if (!is_array($features)) $features = [];
+        if (isset($features['capabilities']) && is_array($features['capabilities'])) {
+            $features = array_merge($features['capabilities'], ['subCapabilities' => $features['subCapabilities'] ?? []]);
+        } elseif (array_is_list($features)) {
+            $features = array_fill_keys(array_map('strval', $features), true);
+        }
+        $overrides = json_decode((string) ($row['feature_overrides_json'] ?? ''), true);
+        if (is_array($overrides)) {
+            if (isset($overrides['capabilities']) && is_array($overrides['capabilities'])) {
+                $overrides = array_merge($overrides['capabilities'], ['subCapabilities' => $overrides['subCapabilities'] ?? []]);
+            }
+            $features = array_replace_recursive($features, $overrides);
+        }
+        return [
+            'plan_id' => (string) $row['plan_id'],
+            'plan_key' => (string) $row['plan_key'],
+            'plan_name' => (string) $row['plan_name'],
+            'monthly_price' => (float) ($row['monthly_price'] ?? 0),
+            'yearly_price' => (float) ($row['yearly_price'] ?? 0),
+            'features' => $features,
+            'subscription_status' => (string) ($row['subscription_status'] ?? 'active'),
+            'billing_cycle' => (string) ($row['billing_cycle'] ?? 'monthly'),
+            'trial_ends_at' => $this->toIso($row['trial_ends_at'] ?? null),
+            'ends_at' => $this->toIso($row['ends_at'] ?? null),
+        ];
+    }
+
+    private function assertNotCentralTenantSettingWrite(string $label): void
+    {
+        if ($this->isCentralTenantRequest()) {
+            throw new RuntimeException($label . ' is managed centrally by the platform administrator.');
+        }
+    }
+
+    private function isCentralTenantRequest(): bool
+    {
+        return TenantContext::tenantId() !== null && filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN);
     }
 }

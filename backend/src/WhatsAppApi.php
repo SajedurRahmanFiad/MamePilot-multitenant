@@ -672,12 +672,12 @@ final class WhatsAppApi extends BaseService
     }
 
     /** @return array<string, mixed> */
-    public function handleWebhook(string $rawBody, ?string $signature): array
+    public function handleWebhook(string $rawBody, ?string $signature, bool $centralSignatureVerified = false): array
     {
         $this->ensureTables();
         $settings = $this->settingsRow();
         $secret = trim((string) ($settings['app_secret'] ?? ''));
-        if ($secret === '' || $signature === null || !hash_equals('sha256=' . hash_hmac('sha256', $rawBody, $secret), trim($signature))) {
+        if (!$centralSignatureVerified && ($secret === '' || $signature === null || !hash_equals('sha256=' . hash_hmac('sha256', $rawBody, $secret), trim($signature)))) {
             throw new RuntimeException('Invalid WhatsApp webhook signature.');
         }
         $payload = json_decode($rawBody, true);

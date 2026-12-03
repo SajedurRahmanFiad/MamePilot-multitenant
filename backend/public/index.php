@@ -70,7 +70,12 @@ try {
             'retryTenantProvisioning',
             'suspendTenant',
             'activateTenant',
+            'listDomains',
             'listSubscriptionPlans',
+            'saveSubscriptionPlan',
+            'fetchPlatformSharedSettings',
+            'savePlatformSharedSetting',
+            'updatePlatformDeveloperAccount',
         ], true);
         $resolver = new TenantResolver($config, $platformDatabase);
         $hostname = TenantResolver::requestHostname();
@@ -166,14 +171,6 @@ try {
 
     if ($action === 'metaAdsOAuthCallback') {
         $metaAds->redirectAfterOAuth($payload);
-        exit;
-    }
-
-    // Central notification delivery must remain reachable during maintenance or
-    // subscription read-only mode. The endpoint authenticates the raw payload
-    // with its per-deployment HMAC secret before writing anything.
-    if ($action === 'receiveCentralNotification') {
-        Http::ok($master->receiveCentralNotification($payload));
         exit;
     }
 

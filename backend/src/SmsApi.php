@@ -190,7 +190,7 @@ final class SmsApi extends BaseService
         $this->requireAdmin();
         $amount = max(0, (float) ($params['amount'] ?? 0));
         if ($amount <= 0) throw new RuntimeException('Recharge amount must be greater than zero.');
-        $gateway = $this->database->fetchOne('SELECT * FROM payment_gateway_settings LIMIT 1') ?: [];
+        $gateway = $this->paymentGatewaySettingsRow();
         $baseUrl = rtrim((string) ($gateway['piprapay_base_url'] ?? ''), '/'); $apiKey = trim((string) ($gateway['piprapay_api_key'] ?? ''));
         if ($baseUrl === '' || $apiKey === '') throw new RuntimeException('PipraPay gateway is not configured.');
         $reference = 'SMS-' . strtoupper(substr($this->stringId(null), 0, 12)); $now = $this->database->nowUtc(); $this->ensureTables();

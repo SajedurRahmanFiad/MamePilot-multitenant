@@ -1691,39 +1691,15 @@ export type SubCapabilityKey =
 
 export type SubCapabilityMap = Partial<Record<SubCapabilityKey, boolean>>;
 
-export interface LicenseTier {
-  tierKey: string;
-  tierName: string;
-  monthlyPrice: number;
-  yearlyPrice: number;
-  capabilities: AppCapabilityKey[];
-}
-
 export interface CapabilitySettings {
   capabilities: AppCapabilityMap & { subCapabilities?: SubCapabilityMap };
   subCapabilities?: SubCapabilityMap;
   businessMode?: BusinessMode;
   tierKey?: string | null;
   planName?: string | null;
-  licenseStatus: string;
-  renewalDate?: string | null;
-  overrideEnabled?: boolean;
+  pricingMetadata?: { monthly?: number; yearly?: number };
   showInactiveSubscriptionFeatures?: boolean;
   maintenanceEnabled?: boolean;
-  availableTiers?: LicenseTier[];
-  pricingMetadata?: {
-    monthly?: number;
-    yearly?: number;
-    [key: string]: number | undefined;
-  };
-  lastSyncedAt?: string | null;
-  lastSyncStatus?: string | null;
-  lastSyncMessage?: string | null;
-  syncGraceUntil?: string | null;
-  clientName?: string;
-  licenseKey?: string;
-  licenseApiUrl?: string;
-  licenseOwnerToken?: string;
   copyrightName?: string;
 }
 
@@ -2575,9 +2551,10 @@ export interface NotificationDeploymentRecipient extends NotificationRecipient {
 }
 
 export interface NotificationDeployment {
-  licenseKey: string;
-  clientName: string;
+  slug: string;
+  name: string;
   domain?: string | null;
+  planKey?: string;
 }
 
 export interface NotificationDetailResponse {
@@ -2640,7 +2617,7 @@ export interface ServiceSubscriptionPayment {
   updatedAt?: string | null;
 }
 
-export type ServiceSubscriptionState = 'unconfigured' | 'active' | 'warning' | 'expired' | 'renewing';
+export type ServiceSubscriptionState = 'unconfigured' | 'trial' | 'active' | 'warning' | 'expired' | 'renewing';
 
 export interface ServiceSubscriptionOverview {
   state: ServiceSubscriptionState;

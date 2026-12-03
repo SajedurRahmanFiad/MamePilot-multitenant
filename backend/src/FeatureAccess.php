@@ -481,11 +481,9 @@ final class FeatureAccess
 
     public function fetchCapabilities(): array
     {
-        if (!$this->tableExists('app_capability_settings')) {
-            return self::DEFAULT_CAPABILITIES;
-        }
-
-        $row = $this->database->fetchOne('SELECT * FROM app_capability_settings LIMIT 1');
+        $row = $this->tableExists('app_capability_settings')
+            ? $this->database->fetchOne('SELECT * FROM app_capability_settings LIMIT 1')
+            : null;
         $decoded = [];
         if ($row !== null && trim((string) ($row['capabilities'] ?? '')) !== '') {
             $candidate = json_decode((string) $row['capabilities'], true);
@@ -512,7 +510,44 @@ final class FeatureAccess
             }
         }
 
+        if (TenantContext::tenantId() !== null && filter_var($this->database->config()->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)) {
+            $tenantFeatures = $this->centralTenantFeatures();
+            foreach (self::DEFAULT_CAPABILITIES as $key => $_default) {
+                if (array_key_exists($key, $tenantFeatures)) $capabilities[$key] = (bool) $tenantFeatures[$key];
+            }
+            if (is_array($tenantFeatures['subCapabilities'] ?? null)) {
+                $capabilities['subCapabilities'] = array_merge($capabilities['subCapabilities'] ?? [], $tenantFeatures['subCapabilities']);
+            }
+        }
+
         return $capabilities;
+    }
+
+    private function centralTenantFeatures(): array
+    {
+        $platform = new PlatformDatabase($this->database->config());
+        $row = $platform->fetchOne(
+            'SELECT p.features_json, s.feature_overrides_json
+             FROM tenant_subscriptions s JOIN subscription_plans p ON p.id = s.plan_id
+             WHERE s.tenant_id = :tenant_id LIMIT 1',
+            [':tenant_id' => TenantContext::tenantId()]
+        );
+        if (!is_array($row)) return [];
+        $features = json_decode((string) ($row['features_json'] ?? ''), true);
+        if (!is_array($features)) $features = [];
+        if (isset($features['capabilities']) && is_array($features['capabilities'])) {
+            $features = array_merge($features['capabilities'], ['subCapabilities' => $features['subCapabilities'] ?? []]);
+        } elseif (array_is_list($features)) {
+            $features = array_fill_keys(array_map('strval', $features), true);
+        }
+        $overrides = json_decode((string) ($row['feature_overrides_json'] ?? ''), true);
+        if (is_array($overrides)) {
+            if (isset($overrides['capabilities']) && is_array($overrides['capabilities'])) {
+                $overrides = array_merge($overrides['capabilities'], ['subCapabilities' => $overrides['subCapabilities'] ?? []]);
+            }
+            $features = array_replace_recursive($features, $overrides);
+        }
+        return $features;
     }
 
     private function tableExists(string $table): bool

@@ -56,10 +56,14 @@ final class PlatformAuth
         $parts = explode('.', $token);
         if (count($parts) !== 3) throw new RuntimeException('Authentication required.');
         [$header, $payload, $signature] = $parts;
+        $decodedHeader = json_decode($this->base64UrlDecode($header), true);
+        if (!is_array($decodedHeader) || ($decodedHeader['alg'] ?? '') !== 'HS256' || ($decodedHeader['typ'] ?? '') !== 'JWT') {
+            throw new RuntimeException('Authentication required.');
+        }
         $expected = $this->base64UrlEncode(hash_hmac('sha256', $header . '.' . $payload, $this->secret(), true));
         if (!hash_equals($expected, $signature)) throw new RuntimeException('Authentication required.');
         $decoded = json_decode($this->base64UrlDecode($payload), true);
-        if (!is_array($decoded) || (int) ($decoded['exp'] ?? 0) < time() || ($decoded['kind'] ?? '') !== 'platform') {
+        if (!is_array($decoded) || (int) ($decoded['exp'] ?? 0) <= time() || (int) ($decoded['iat'] ?? 0) > time() + 60 || ($decoded['kind'] ?? '') !== 'platform') {
             throw new RuntimeException('Authentication required.');
         }
         return $decoded;

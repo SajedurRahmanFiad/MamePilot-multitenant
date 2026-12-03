@@ -337,11 +337,11 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
     if (pathname.startsWith('/developer/notifications')) {
       return { title: 'Developer Notifications', subtitle: 'Manage system notices and targeted rollout messages.' };
     }
-    if (pathname.startsWith('/developer/subscriptions')) {
-      return { title: 'Developer Subscriptions', subtitle: 'Review license tiers, usage, and capability overrides.' };
-    }
     if (pathname.startsWith('/developer/settings')) {
       return { title: 'Developer Settings', subtitle: 'Control integrations, maintenance, and system behavior.' };
+    }
+    if (pathname.startsWith('/developer/subscriptions')) {
+      return { title: 'Developer Subscriptions', subtitle: 'Review platform tenants and manage tenant-specific capability overrides.' };
     }
     if (pathname.startsWith('/developer/webhooks')) {
       return { title: 'Webhook Events', subtitle: 'Review courier webhook deliveries and raw payloads.' };
@@ -377,7 +377,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
       return { title: 'Leads', subtitle: 'Track prospective customers and follow-up tasks.' };
     }
     if (pathname.startsWith('/subscriptions')) {
-      return { title: 'Subscriptions', subtitle: 'Manage central subscriptions, licensing, and renewals.' };
+      return { title: 'Subscriptions', subtitle: 'Review your assigned plan, capabilities, pricing, and billing.' };
     }
     if (pathname.startsWith('/notifications')) {
       return { title: 'Notifications', subtitle: 'Review and manage system notifications.' };

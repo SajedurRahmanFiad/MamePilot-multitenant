@@ -459,12 +459,12 @@ final class MessengerApi extends BaseService
         return $expected !== '' && hash_equals($expected, $token) ? $challenge : null;
     }
 
-    public function handleWebhook(string $rawBody, ?string $signature): array
+    public function handleWebhook(string $rawBody, ?string $signature, bool $centralSignatureVerified = false): array
     {
         $this->ensureTables();
         $settings = $this->settingsRow();
         $secret = trim((string) ($settings['app_secret'] ?? ''));
-        if ($secret === '' || $signature === null || !hash_equals('sha256=' . hash_hmac('sha256', $rawBody, $secret), trim($signature))) {
+        if (!$centralSignatureVerified && ($secret === '' || $signature === null || !hash_equals('sha256=' . hash_hmac('sha256', $rawBody, $secret), trim($signature)))) {
             $this->recordWebhookDiagnostics(null, null, 'Signature mismatch - event rejected');
             throw new RuntimeException('Invalid Messenger webhook signature.');
         }

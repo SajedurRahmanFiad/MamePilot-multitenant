@@ -171,8 +171,8 @@ const AdminSubscriptions: React.FC = () => {
   }, [queryClient, toast]);
 
   const capabilities = useMemo(() => normalizeCapabilities(capabilitySettings?.capabilities), [capabilitySettings]);
-  const monthlyAmount = Number(capabilitySettings?.pricingMetadata?.monthly || overview?.pricingMetadata?.monthly || overview?.totalAmount || 0);
-  const yearlyAmount = Number(capabilitySettings?.pricingMetadata?.yearly || overview?.pricingMetadata?.yearly || overview?.yearlyAmount || monthlyAmount * 12 || 0);
+  const monthlyAmount = Number(overview?.pricingMetadata?.monthly ?? capabilitySettings?.pricingMetadata?.monthly ?? overview?.totalAmount ?? 0);
+  const yearlyAmount = Number(overview?.pricingMetadata?.yearly ?? capabilitySettings?.pricingMetadata?.yearly ?? overview?.yearlyAmount ?? monthlyAmount * 12);
   const selectedAmount = interval === 'yearly' ? yearlyAmount : monthlyAmount;
   const status = overview?.subscriptionStatus || overview?.state || 'unconfigured';
   const renewalDate = overview?.currentPeriodEnd || overview?.dueAt || capabilitySettings?.renewalDate;
@@ -300,7 +300,9 @@ const AdminSubscriptions: React.FC = () => {
           <div>
             <h1 className="text-3xl font-black tracking-tight">{overview?.planName || capabilitySettings?.planName || 'Local Plan'}</h1>
             <p className="mt-2 text-sm font-medium text-white/75">
-              Renewal: {renewalDate ? formatDate(renewalDate) : 'Not configured'}
+              {renewalDate
+                ? `${status === 'trial' ? 'Trial ends' : 'Renews'}: ${formatDate(renewalDate)}`
+                : `${formatCurrency(monthlyAmount)} monthly · ${formatCurrency(yearlyAmount)} yearly`}
             </p>
             {processingPayment && (
               <p className="mt-2 flex items-center gap-2 text-sm font-medium text-amber-300">

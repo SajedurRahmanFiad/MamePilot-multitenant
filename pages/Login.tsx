@@ -97,6 +97,7 @@ const Login: React.FC = () => {
               value={phone}
               onChange={e => setPhone(e.target.value)}
               type="tel"
+              autoComplete="username"
               placeholder="017XXXXXXXX"
               required
               disabled={isSubmitting}

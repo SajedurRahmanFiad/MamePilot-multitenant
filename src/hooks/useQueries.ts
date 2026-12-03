@@ -65,7 +65,6 @@ import {
   fetchCapabilitySettings,
   fetchMaintenanceStatus,
   type MaintenanceStatus,
-  fetchCentralLicenseTiers,
   fetchLocalUsageSummary,
   fetchPaymentGatewaySettings,
   fetchAgentSettings,
@@ -204,7 +203,6 @@ import type {
   LocalUsageSummary,
   PaymentGatewaySettings,
   AgentSettings,
-  LicenseTier,
   VoiceSurveySettings,
   VoiceSurveyIntegrationSettings,
   OrderSurveySnapshot,
@@ -1194,18 +1192,6 @@ export function useMaintenanceStatus(enabled: boolean = true): UseQueryResult<Ma
   });
 }
 
-export function useCentralLicenseTiers(
-  payload?: { licenseApiUrl?: string; licenseOwnerToken?: string },
-  enabled: boolean = true
-): UseQueryResult<{ tiers: LicenseTier[] }, Error> {
-  return useQuery({
-    queryKey: ['central-license-tiers', payload?.licenseApiUrl],
-    queryFn: () => fetchCentralLicenseTiers(payload),
-    staleTime: 10 * 60 * 1000,
-    enabled,
-  });
-}
-
 export function usePaymentGatewaySettings(enabled: boolean = true): UseQueryResult<PaymentGatewaySettings, Error> {
   return useQuery({
     queryKey: ['settings', 'payment-gateway'],
@@ -1407,7 +1393,7 @@ export function useNotificationById(id: string | undefined, enabled: boolean = t
   });
 }
 
-export function useDeployments(enabled: boolean = true): UseQueryResult<Array<{ licenseKey: string; clientName: string; domain?: string | null; tierKey?: string }>, Error> {
+export function useDeployments(enabled: boolean = true): UseQueryResult<Array<{ slug: string; name: string; domain?: string | null; planKey?: string }>, Error> {
   const currentUser = db.currentUser ?? null;
 
   return useQuery({

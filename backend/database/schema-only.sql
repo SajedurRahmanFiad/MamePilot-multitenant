@@ -42,6 +42,22 @@ BEGIN
 END $$
 DELIMITER ;
 
+DROP PROCEDURE IF EXISTS sp_drop_col;
+DELIMITER $$
+CREATE PROCEDURE sp_drop_col(IN p_table VARCHAR(64), IN p_column VARCHAR(64))
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = p_table AND COLUMN_NAME = p_column
+  ) THEN
+    SET @sql = CONCAT('ALTER TABLE `', p_table, '` DROP COLUMN `', p_column, '`');
+    PREPARE stmt FROM @sql;
+    EXECUTE stmt;
+    DEALLOCATE PREPARE stmt;
+  END IF;
+END $$
+DELIMITER ;
+
 DROP PROCEDURE IF EXISTS sp_create_idx;
 DELIMITER $$
 CREATE PROCEDURE sp_create_idx(IN p_table VARCHAR(64), IN p_index VARCHAR(64), IN p_columns TEXT)
@@ -542,15 +558,6 @@ CREATE TABLE IF NOT EXISTS role_permissions (
 CREATE TABLE IF NOT EXISTS app_capability_settings (
   id VARCHAR(64) NOT NULL,
   capabilities LONGTEXT NULL,
-  client_name VARCHAR(255) NULL,
-  license_key VARCHAR(255) NULL,
-  license_api_url VARCHAR(500) NULL,
-  license_owner_token VARCHAR(500) NULL,
-  tier_key VARCHAR(64) NULL,
-  plan_name VARCHAR(255) NULL,
-  license_status VARCHAR(64) NOT NULL DEFAULT 'local',
-  renewal_date DATETIME NULL,
-  override_enabled TINYINT(1) NOT NULL DEFAULT 0,
   show_inactive_subscription_features TINYINT(1) NOT NULL DEFAULT 1,
   maintenance_enabled TINYINT(1) NOT NULL DEFAULT 0,
   maintenance_image_url VARCHAR(1000) NULL,
@@ -558,30 +565,12 @@ CREATE TABLE IF NOT EXISTS app_capability_settings (
   maintenance_subtitle TEXT NULL,
   maintenance_explanation TEXT NULL,
   maintenance_ends_at DATETIME NULL,
-  available_tiers LONGTEXT NULL,
-  pricing_metadata LONGTEXT NULL,
-  last_synced_at DATETIME NULL,
-  last_sync_status VARCHAR(64) NULL,
-  last_sync_message TEXT NULL,
-  sync_grace_until DATETIME NULL,
+  business_mode VARCHAR(32) NOT NULL DEFAULT 'general_retail',
+  copyright_name VARCHAR(255) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CALL sp_add_col('app_capability_settings', 'client_name', 'VARCHAR(255) NULL');
-CALL sp_add_col('app_capability_settings', 'license_owner_token', 'VARCHAR(500) NULL');
-CALL sp_add_col('app_capability_settings', 'tier_key', 'VARCHAR(64) NULL');
-CALL sp_add_col('app_capability_settings', 'override_enabled', 'TINYINT(1) NOT NULL DEFAULT 0');
-CALL sp_add_col('app_capability_settings', 'show_inactive_subscription_features', 'TINYINT(1) NOT NULL DEFAULT 1');
-CALL sp_add_col('app_capability_settings', 'maintenance_enabled', 'TINYINT(1) NOT NULL DEFAULT 0');
-CALL sp_add_col('app_capability_settings', 'maintenance_image_url', 'VARCHAR(1000) NULL');
-CALL sp_add_col('app_capability_settings', 'maintenance_caption', 'VARCHAR(500) NULL');
-CALL sp_add_col('app_capability_settings', 'maintenance_subtitle', 'TEXT NULL');
-CALL sp_add_col('app_capability_settings', 'maintenance_explanation', 'TEXT NULL');
-CALL sp_add_col('app_capability_settings', 'maintenance_ends_at', 'DATETIME NULL');
-CALL sp_add_col('app_capability_settings', 'available_tiers', 'LONGTEXT NULL');
-CALL sp_add_col('app_capability_settings', 'pricing_metadata', 'LONGTEXT NULL');
 
 CREATE TABLE IF NOT EXISTS payment_gateway_settings (
   id VARCHAR(64) NOT NULL,
@@ -879,6 +868,7 @@ CREATE TABLE IF NOT EXISTS service_subscription_payments (
   gateway_payment_id VARCHAR(255) NULL,
   gateway_name VARCHAR(64) NULL,
   billing_interval VARCHAR(32) NULL,
+  platform_plan_id VARCHAR(64) NULL,
   invoice_url VARCHAR(500) NULL,
   raw_payload LONGTEXT NULL,
   amount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
@@ -907,6 +897,7 @@ CALL sp_add_col('service_subscription_payments', 'local_reference', 'VARCHAR(255
 CALL sp_add_col('service_subscription_payments', 'gateway_payment_id', 'VARCHAR(255) NULL');
 CALL sp_add_col('service_subscription_payments', 'gateway_name', 'VARCHAR(64) NULL');
 CALL sp_add_col('service_subscription_payments', 'billing_interval', 'VARCHAR(32) NULL');
+CALL sp_add_col('service_subscription_payments', 'platform_plan_id', 'VARCHAR(64) NULL');
 CALL sp_add_col('service_subscription_payments', 'invoice_url', 'VARCHAR(500) NULL');
 CALL sp_add_col('service_subscription_payments', 'raw_payload', 'LONGTEXT NULL');
 CALL sp_add_col('service_subscription_payments', 'transaction_id', 'VARCHAR(255) NULL');
@@ -1757,71 +1748,6 @@ CREATE TABLE IF NOT EXISTS batch_stock_adjustments (
 CALL sp_drop_fk('batches', 'fk_batches_category');
 
 CALL sp_add_fk('batches', 'fk_batches_category', '(`category_id`)', 'categories', '(`id`)', 'ON DELETE SET NULL');
-
--- Migration: 2026-06-21_capabilities_subscriptions.sql
-CREATE TABLE IF NOT EXISTS app_capability_settings (
-  id VARCHAR(64) NOT NULL,
-  capabilities LONGTEXT NULL,
-  license_key VARCHAR(255) NULL,
-  license_api_url VARCHAR(500) NULL,
-  license_owner_token VARCHAR(500) NULL,
-  tier_key VARCHAR(64) NULL,
-  plan_name VARCHAR(255) NULL,
-  license_status VARCHAR(64) NOT NULL DEFAULT 'local',
-  renewal_date DATETIME NULL,
-  override_enabled TINYINT(1) NOT NULL DEFAULT 0,
-  available_tiers LONGTEXT NULL,
-  pricing_metadata LONGTEXT NULL,
-  last_synced_at DATETIME NULL,
-  last_sync_status VARCHAR(64) NULL,
-  last_sync_message TEXT NULL,
-  sync_grace_until DATETIME NULL,
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CALL sp_add_col('app_capability_settings', 'license_owner_token', 'VARCHAR(500) NULL');
-CALL sp_add_col('app_capability_settings', 'tier_key', 'VARCHAR(64) NULL');
-CALL sp_add_col('app_capability_settings', 'override_enabled', 'TINYINT(1) NOT NULL DEFAULT 0');
-CALL sp_add_col('app_capability_settings', 'available_tiers', 'LONGTEXT NULL');
-CALL sp_add_col('app_capability_settings', 'pricing_metadata', 'LONGTEXT NULL');
-
-CREATE TABLE IF NOT EXISTS payment_gateway_settings (
-  id VARCHAR(64) NOT NULL,
-  piprapay_base_url VARCHAR(500) NULL,
-  piprapay_api_key VARCHAR(500) NULL,
-  piprapay_merchant_id VARCHAR(255) NULL,
-  piprapay_ipn_secret VARCHAR(500) NULL,
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CALL sp_add_col('service_subscription_settings', 'plan_name', 'VARCHAR(255) NULL');
-CALL sp_add_col('service_subscription_settings', 'billing_interval', 'VARCHAR(32) NULL');
-CALL sp_add_col('service_subscription_settings', 'subscription_status', 'VARCHAR(64) NOT NULL DEFAULT ''unconfigured''');
-CALL sp_add_col('service_subscription_settings', 'current_period_end', 'DATETIME NULL');
-
-CALL sp_add_col('service_subscription_payments', 'local_reference', 'VARCHAR(255) NULL');
-CALL sp_add_col('service_subscription_payments', 'gateway_payment_id', 'VARCHAR(255) NULL');
-CALL sp_add_col('service_subscription_payments', 'gateway_name', 'VARCHAR(64) NULL');
-CALL sp_add_col('service_subscription_payments', 'billing_interval', 'VARCHAR(32) NULL');
-CALL sp_add_col('service_subscription_payments', 'invoice_url', 'VARCHAR(500) NULL');
-CALL sp_add_col('service_subscription_payments', 'raw_payload', 'LONGTEXT NULL');
-
-CREATE TABLE IF NOT EXISTS payment_webhook_logs (
-  id VARCHAR(64) NOT NULL,
-  gateway VARCHAR(64) NOT NULL,
-  event_id VARCHAR(255) NULL,
-  local_reference VARCHAR(255) NULL,
-  status VARCHAR(64) NULL,
-  verified TINYINT(1) NOT NULL DEFAULT 0,
-  raw_payload LONGTEXT NULL,
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (id),
-  UNIQUE KEY uq_payment_webhook_logs_gateway_event (gateway, event_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Migration: 2026-06-22_central_notifications.sql
 SET NAMES utf8mb4;
@@ -2894,9 +2820,6 @@ CREATE TABLE IF NOT EXISTS order_status_undo_events (
 -- Skipped data-mutating statement from 2026-07-25_order_status_canonicalization.sql.
 
 -- Skipped data-mutating statement from 2026-07-25_order_status_canonicalization.sql.
-
--- Migration: 2026-07-26_capability_client_name.sql
-CALL sp_add_col('app_capability_settings', 'client_name', 'VARCHAR(255) NULL');
 
 -- Migration: 2026-07-26_customer_fraud_snapshots.sql
 CALL sp_add_col('customers', 'fraud_check_result', 'LONGTEXT NULL');
@@ -4224,6 +4147,82 @@ CALL sp_add_col('invoice_settings', 'enable_order_collages', 'TINYINT(1) NOT NUL
 
 -- Skipped data-mutating statement from 2026-11-30_order_draft_status_healing.sql.
 
+-- Migration: 2026-12-03_capability_subscriptions.sql
+CREATE TABLE IF NOT EXISTS app_capability_settings (
+  id VARCHAR(64) NOT NULL,
+  capabilities LONGTEXT NULL,
+  show_inactive_subscription_features TINYINT(1) NOT NULL DEFAULT 1,
+  maintenance_enabled TINYINT(1) NOT NULL DEFAULT 0,
+  maintenance_image_url VARCHAR(1000) NULL,
+  maintenance_caption VARCHAR(500) NULL,
+  maintenance_subtitle TEXT NULL,
+  maintenance_explanation TEXT NULL,
+  maintenance_ends_at DATETIME NULL,
+  business_mode VARCHAR(32) NOT NULL DEFAULT 'general_retail',
+  copyright_name VARCHAR(255) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS payment_gateway_settings (
+  id VARCHAR(64) NOT NULL,
+  piprapay_base_url VARCHAR(500) NULL,
+  piprapay_api_key VARCHAR(500) NULL,
+  piprapay_merchant_id VARCHAR(255) NULL,
+  piprapay_ipn_secret VARCHAR(500) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CALL sp_add_col('service_subscription_settings', 'plan_name', 'VARCHAR(255) NULL');
+CALL sp_add_col('service_subscription_settings', 'billing_interval', 'VARCHAR(32) NULL');
+CALL sp_add_col('service_subscription_settings', 'subscription_status', 'VARCHAR(64) NOT NULL DEFAULT ''unconfigured''');
+CALL sp_add_col('service_subscription_settings', 'current_period_end', 'DATETIME NULL');
+
+CALL sp_add_col('service_subscription_payments', 'local_reference', 'VARCHAR(255) NULL');
+CALL sp_add_col('service_subscription_payments', 'gateway_payment_id', 'VARCHAR(255) NULL');
+CALL sp_add_col('service_subscription_payments', 'gateway_name', 'VARCHAR(64) NULL');
+CALL sp_add_col('service_subscription_payments', 'billing_interval', 'VARCHAR(32) NULL');
+CALL sp_add_col('service_subscription_payments', 'invoice_url', 'VARCHAR(500) NULL');
+CALL sp_add_col('service_subscription_payments', 'raw_payload', 'LONGTEXT NULL');
+
+CREATE TABLE IF NOT EXISTS payment_webhook_logs (
+  id VARCHAR(64) NOT NULL,
+  gateway VARCHAR(64) NOT NULL,
+  event_id VARCHAR(255) NULL,
+  local_reference VARCHAR(255) NULL,
+  status VARCHAR(64) NULL,
+  verified TINYINT(1) NOT NULL DEFAULT 0,
+  raw_payload LONGTEXT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_payment_webhook_logs_gateway_event (gateway, event_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Migration: 2026-12-03_remove_legacy_licensing.sql
+CALL sp_drop_col('app_capability_settings', 'client_name');
+CALL sp_drop_col('app_capability_settings', 'license_key');
+CALL sp_drop_col('app_capability_settings', 'license_api_url');
+CALL sp_drop_col('app_capability_settings', 'license_owner_token');
+CALL sp_drop_col('app_capability_settings', 'tier_key');
+CALL sp_drop_col('app_capability_settings', 'plan_name');
+CALL sp_drop_col('app_capability_settings', 'license_status');
+CALL sp_drop_col('app_capability_settings', 'renewal_date');
+CALL sp_drop_col('app_capability_settings', 'override_enabled');
+CALL sp_drop_col('app_capability_settings', 'available_tiers');
+CALL sp_drop_col('app_capability_settings', 'pricing_metadata');
+CALL sp_drop_col('app_capability_settings', 'last_synced_at');
+CALL sp_drop_col('app_capability_settings', 'last_sync_status');
+CALL sp_drop_col('app_capability_settings', 'last_sync_message');
+CALL sp_drop_col('app_capability_settings', 'sync_grace_until');
+CALL sp_drop_col('app_capability_settings', 'webhook_url');
+CALL sp_drop_col('app_capability_settings', 'webhook_secret');
+
+-- Migration: 2026-12-04_tenant_plan_checkout.sql
+CALL sp_add_col('service_subscription_payments', 'platform_plan_id', 'VARCHAR(64) NULL');
+
 DROP VIEW IF EXISTS orders_with_customer_creator;
 
 CREATE VIEW orders_with_customer_creator AS
@@ -4804,6 +4803,7 @@ WHERE o.deleted_at IS NULL;
 
 DROP PROCEDURE IF EXISTS sp_add_col;
 DROP PROCEDURE IF EXISTS sp_modify_col;
+DROP PROCEDURE IF EXISTS sp_drop_col;
 DROP PROCEDURE IF EXISTS sp_create_idx;
 DROP PROCEDURE IF EXISTS sp_create_unique_idx;
 DROP PROCEDURE IF EXISTS sp_drop_idx;

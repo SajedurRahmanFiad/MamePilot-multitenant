@@ -483,7 +483,7 @@ final class AutoCallApi extends BaseService
             throw new \RuntimeException('Recharge amount must be greater than zero.');
         }
 
-        $gateway = $this->database->fetchOne('SELECT * FROM payment_gateway_settings LIMIT 1');
+        $gateway = $this->paymentGatewaySettingsRow();
         if (!is_array($gateway)) {
             throw new \RuntimeException('Payment gateway is not configured.');
         }

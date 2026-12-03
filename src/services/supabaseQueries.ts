@@ -58,9 +58,6 @@ import type {
   FraudCheckResult,
   LocalUsageSummary,
   PaymentGatewaySettings,
-  LicenseTier,
-  AppCapabilityMap,
-  SubCapabilityMap,
   AgentSettings,
   AgentConversation,
   MetaAdsSettings,
@@ -398,6 +395,16 @@ export type OrderCogsBackfillStatus = { enabled: boolean; available: boolean; mi
 export async function fetchOrderCogsBackfillStatus(): Promise<OrderCogsBackfillStatus> { return call<OrderCogsBackfillStatus>('fetchOrderCogsBackfillStatus'); }
 export async function backfillOrderCogsExpenses(limit: number = 200): Promise<OrderCogsBackfillStatus & { generatedTransactions: number; zeroCostOrders: number; }> { return call<any>('backfillOrderCogsExpenses', { limit }, { timeoutMs: 60000 }); }
 export async function fetchCapabilitySettings(): Promise<CapabilitySettings> { return call<CapabilitySettings>('fetchCapabilitySettings'); }
+export async function fetchDeveloperTenantSubscriptions(): Promise<{ tenants: Array<Record<string, any>> }> {
+  return call<{ tenants: Array<Record<string, any>> }>('fetchDeveloperTenantSubscriptions');
+}
+export async function saveDeveloperTenantSubscriptionOverrides(payload: {
+  slug: string;
+  featureOverrides?: Record<string, unknown>;
+  resetOverrides?: boolean;
+}): Promise<{ ok: boolean }> {
+  return call<{ ok: boolean }>('saveDeveloperTenantSubscriptionOverrides', payload);
+}
 export async function updateCapabilitySettings(updates: Partial<CapabilitySettings>): Promise<CapabilitySettings> { return call<CapabilitySettings>('updateCapabilitySettings', updates); }
 export type MaintenanceStatus = {
   /** Whether maintenance applies to this deployment. */
@@ -425,13 +432,6 @@ export type MaintenanceUpdatePayload = {
 };
 export async function fetchMaintenanceStatus(): Promise<MaintenanceStatus> { return call<MaintenanceStatus>('fetchMaintenanceStatus'); }
 export async function setMaintenanceStatus(payload: MaintenanceUpdatePayload): Promise<MaintenanceStatus> { return call<MaintenanceStatus>('setMaintenanceStatus', payload); }
-export async function syncLicenseCapabilities(payload?: { licenseKey?: string; licenseApiUrl?: string }): Promise<CapabilitySettings> { return call<CapabilitySettings>('syncLicenseCapabilities', payload || {}, { timeoutMs: 30000 }); }
-export async function fetchCentralLicenseTiers(payload?: { licenseApiUrl?: string; licenseOwnerToken?: string }): Promise<{ tiers: LicenseTier[] }> { return call<{ tiers: LicenseTier[] }>('fetchCentralLicenseTiers', payload || {}, { timeoutMs: 30000 }); }
-export async function createOrUpdateCentralLicense(payload: { licenseApiUrl?: string; licenseOwnerToken?: string; licenseKey?: string; tierKey: string; clientName?: string; domain?: string; status?: string; renewalDate?: string | null; businessMode?: 'general_retail' | 'vaccine_center' | 'sofa_cover'; pricingMetadata?: { monthly?: number; yearly?: number; [key: string]: number | undefined } }): Promise<CapabilitySettings> { return call<CapabilitySettings>('createOrUpdateCentralLicense', payload, { timeoutMs: 30000 }); }
-export async function updateCentralLicenseOverride(payload: { licenseApiUrl?: string; licenseOwnerToken?: string; licenseKey?: string; capabilities: AppCapabilityMap; subCapabilities: SubCapabilityMap; pricingMetadata?: { monthly?: number; yearly?: number; [key: string]: number | undefined } }): Promise<CapabilitySettings> { return call<CapabilitySettings>('updateCentralLicenseOverride', payload, { timeoutMs: 30000 }); }
-export async function resetCentralLicenseOverride(payload?: { licenseApiUrl?: string; licenseOwnerToken?: string; licenseKey?: string }): Promise<CapabilitySettings> { return call<CapabilitySettings>('resetCentralLicenseOverride', payload || {}, { timeoutMs: 30000 }); }
-export async function registerWebhookWithCentral(payload?: { webhookUrl?: string }): Promise<{ success: boolean; message: string; webhookUrl?: string }> { return call<{ success: boolean; message: string; webhookUrl?: string }>('registerWebhookWithCentral', payload || {}, { timeoutMs: 30000 }); }
-export async function unregisterWebhookFromCentral(): Promise<{ success: boolean; message: string }> { return call<{ success: boolean; message: string }>('unregisterWebhookFromCentral', {}, { timeoutMs: 30000 }); }
 export async function fetchPaymentGatewaySettings(): Promise<PaymentGatewaySettings> { return call<PaymentGatewaySettings>('fetchPaymentGatewaySettings'); }
 export async function updatePaymentGatewaySettings(updates: PaymentGatewaySettings): Promise<PaymentGatewaySettings> { return call<PaymentGatewaySettings>('updatePaymentGatewaySettings', updates); }
 export async function fetchAgentSettings(): Promise<AgentSettings> { return call<AgentSettings>('fetchAgentSettings'); }
@@ -705,9 +705,9 @@ export async function fetchNotificationById(id: string): Promise<NotificationDet
   return call<NotificationDetailResponse | null>('fetchNotificationById', { id });
 }
 
-export async function fetchDeployments(): Promise<Array<{ licenseKey: string; clientName: string; domain?: string | null; tierKey?: string }>>
+export async function fetchDeployments(): Promise<Array<{ slug: string; name: string; domain?: string | null; planKey?: string }>>
 {
-  return call<Array<{ licenseKey: string; clientName: string; domain?: string | null; tierKey?: string }>>('fetchDeployments');
+  return call<Array<{ slug: string; name: string; domain?: string | null; planKey?: string }>>('fetchDeployments');
 }
 
 export async function createNotification(payload: {

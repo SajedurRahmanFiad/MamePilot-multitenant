@@ -6,14 +6,14 @@ import { apiAction, apiRest } from '../src/services/apiClient';
 import { useAuth } from '../src/contexts/AuthProvider';
 import { useToastNotifications } from '../src/contexts/ToastContext';
 import { useCapabilitySettings, useCourierSettings, useDeployments, useMaintenanceStatus, usePaymentGatewaySettings, useAgentSettings, useBusinessGrowthSettings, useEmailSettings, useVoiceSurveyIntegrationSettings, useSmsSettings } from '../src/hooks/useQueries';
-import { useSetMaintenanceStatus, useSyncLicenseCapabilities, useUpdateCourierSettings, useUpdatePaymentGatewaySettings, useUpdateAgentSettings, useUpdateBusinessGrowthSettings, useUpdateEmailSettings, useUpdateVoiceSurveyIntegrationSettings, useConnectFraudspySteadfast, useUpdateCapabilitySettings, useUpdateSmsSettings } from '../src/hooks/useMutations';
+import { useSetMaintenanceStatus, useUpdateCourierSettings, useUpdatePaymentGatewaySettings, useUpdateAgentSettings, useUpdateBusinessGrowthSettings, useUpdateEmailSettings, useUpdateVoiceSurveyIntegrationSettings, useConnectFraudspySteadfast, useUpdateCapabilitySettings, useUpdateSmsSettings } from '../src/hooks/useMutations';
 import { hasAdminAccess, type DeploymentScope, type PaymentGatewaySettings, type AgentSettings, type BusinessGrowthSettings, type VoiceSurveyIntegrationSettings, type SmsSettings } from '../types';
 import { theme } from '../theme';
 import { compressImage, formatDateTime } from '../utils';
 import { DEFAULT_MAINTENANCE_CONTENT } from '../src/config/maintenance';
 import LlmSettingsPanel from '../components/LlmSettingsPanel';
 
-type TabId = 'license' | 'copyright' | 'payment-gateway' | 'fraud-checker' | 'maintenance' | 'llms' | 'agent' | 'business_growth' | 'email' | 'awajdigital' | 'sms-service' | 'api' | 'update';
+type TabId = 'copyright' | 'payment-gateway' | 'fraud-checker' | 'maintenance' | 'llms' | 'agent' | 'business_growth' | 'email' | 'awajdigital' | 'sms-service' | 'api' | 'update';
 type DeveloperUpdateSettings = { enabled: boolean; method: 'git' | 'package'; currentVersion: string };
 type ManualUpdateResult = { updated: boolean; method: string; localVersion: string | null; remoteVersion: string | null; schema: string | null; updatedAt: string };
 type ApiKeyScope =
@@ -142,7 +142,6 @@ const DeveloperSettings: React.FC = () => {
   const { data: emailSettingsData, isPending: loadingEmailSettings } = useEmailSettings(user?.role === 'Developer');
   const { data: voiceSurveyIntegrationData, isPending: loadingVoiceSurveyIntegration } = useVoiceSurveyIntegrationSettings(user?.role === 'Developer');
   const { data: smsSettingsData, isPending: loadingSmsSettings } = useSmsSettings(user?.role === 'Developer');
-  const syncCapabilities = useSyncLicenseCapabilities();
   const updateCourierSettings = useUpdateCourierSettings();
   const updateGateway = useUpdatePaymentGatewaySettings();
   const setMaintenanceStatus = useSetMaintenanceStatus();
@@ -182,9 +181,8 @@ const DeveloperSettings: React.FC = () => {
   const [manualUpdateResult, setManualUpdateResult] = useState<ManualUpdateResult | null>(null);
 
   const urlTab = searchParams.get('tab');
-  const tabIds: TabId[] = ['license', 'copyright', 'maintenance', 'payment-gateway', 'fraud-checker', 'llms', 'agent', 'business_growth', 'email', 'awajdigital', 'sms-service', 'api', 'update'];
-  const [activeTab, setActiveTab] = useState<TabId>(tabIds.includes(urlTab as TabId) ? (urlTab as TabId) : 'license');
-  const [licenseForm, setLicenseForm] = useState({ licenseKey: '', licenseApiUrl: '', licenseOwnerToken: '' });
+  const tabIds: TabId[] = ['copyright', 'llms', 'agent', 'business_growth', 'awajdigital', 'sms-service', 'api', 'update'];
+  const [activeTab, setActiveTab] = useState<TabId>(tabIds.includes(urlTab as TabId) ? (urlTab as TabId) : 'copyright');
   const [gatewayForm, setGatewayForm] = useState<PaymentGatewaySettings>(emptyGateway);
   const [fraudSettings, setFraudSettings] = useState<{ provider: 'bdcourier' | 'fraudspy'; apiKey: string; fraudspyApiKey: string }>({
     provider: 'bdcourier',
@@ -207,20 +205,11 @@ const DeveloperSettings: React.FC = () => {
     const query = maintenanceDeploymentSearch.trim().toLowerCase();
     if (!query) return deployments;
     return deployments.filter((deployment) =>
-      deployment.clientName.toLowerCase().includes(query)
-      || deployment.licenseKey.toLowerCase().includes(query)
+      deployment.name.toLowerCase().includes(query)
+      || deployment.slug.toLowerCase().includes(query)
       || (deployment.domain || '').toLowerCase().includes(query)
     );
   }, [deployments, maintenanceDeploymentSearch]);
-
-  useEffect(() => {
-    if (!capabilitySettings) return;
-    setLicenseForm({
-      licenseKey: capabilitySettings.licenseKey || '',
-      licenseApiUrl: capabilitySettings.licenseApiUrl || '',
-      licenseOwnerToken: capabilitySettings.licenseOwnerToken || '',
-    });
-  }, [capabilitySettings]);
 
   useEffect(() => {
     if (gatewaySettings) {
@@ -323,11 +312,7 @@ const DeveloperSettings: React.FC = () => {
 
   useEffect(() => {
     const nextParams = new URLSearchParams(searchParams);
-    if (activeTab === 'license') {
-      nextParams.delete('tab');
-    } else {
-      nextParams.set('tab', activeTab);
-    }
+    nextParams.set('tab', activeTab);
     setSearchParams(nextParams, { replace: true });
   }, [activeTab]);
 
@@ -345,16 +330,6 @@ const DeveloperSettings: React.FC = () => {
       </div>
     );
   }
-
-  const syncNow = async () => {
-    const toastId = toast.loading('Refreshing subscription access...');
-    try {
-      await syncCapabilities.mutateAsync(licenseForm);
-      toast.update(toastId, 'Subscription access is up to date.', 'success');
-    } catch (error) {
-      toast.update(toastId, error instanceof Error ? error.message : 'Could not refresh subscription access. Please try again.', 'error');
-    }
-  };
 
   const saveGateway = async () => {
     const toastId = toast.loading('Saving payment settings...');
@@ -386,12 +361,12 @@ const DeveloperSettings: React.FC = () => {
     }
   };
 
-  const toggleMaintenanceDeployment = (licenseKey: string) => {
+  const toggleMaintenanceDeployment = (slug: string) => {
     maintenanceFormDirty.current = true;
     setMaintenanceTargetDeployments((current) =>
-      current.includes(licenseKey)
-        ? current.filter((key) => key !== licenseKey)
-        : [...current, licenseKey]
+      current.includes(slug)
+        ? current.filter((key) => key !== slug)
+        : [...current, slug]
     );
   };
 
@@ -632,15 +607,10 @@ const DeveloperSettings: React.FC = () => {
   };
 
   const tabs: Array<{ id: TabId; label: string }> = [
-    { id: 'license', label: 'License Sync' },
     { id: 'copyright', label: 'Copyright' },
-    { id: 'maintenance', label: 'Maintenance Mode' },
-    { id: 'payment-gateway', label: 'Payment Gateway' },
-    { id: 'fraud-checker', label: 'Fraud Checker' },
     { id: 'llms', label: 'LLMs' },
     { id: 'agent', label: 'Mame AI' },
     { id: 'business_growth', label: 'Business Growth' },
-    { id: 'email', label: 'Email Config' },
     { id: 'awajdigital', label: 'AwajDigital' },
     { id: 'sms-service', label: 'SMS Service' },
     { id: 'api', label: 'API' },
@@ -650,13 +620,12 @@ const DeveloperSettings: React.FC = () => {
   return (
     <div className="max-w-6xl mx-auto space-y-6">
       <LoadingOverlay
-        isLoading={loadingCapabilities || loadingCourierSettings || loadingGateway || loadingMaintenance || loadingAgent || loadingBusinessGrowth || loadingEmailSettings || loadingVoiceSurveyIntegration || loadingSmsSettings || (activeTab === 'update' && loadingUpdateSettings) || updateGateway.isPending || updateCourierSettings.isPending || syncCapabilities.isPending || updateAgent.isPending || updateBusinessGrowth.isPending || updateEmail.isPending || updateVoiceSurveyIntegration.isPending || updateSms.isPending}
+        isLoading={loadingCapabilities || loadingCourierSettings || loadingGateway || loadingMaintenance || loadingAgent || loadingBusinessGrowth || loadingEmailSettings || loadingVoiceSurveyIntegration || loadingSmsSettings || (activeTab === 'update' && loadingUpdateSettings) || updateGateway.isPending || updateCourierSettings.isPending || updateAgent.isPending || updateBusinessGrowth.isPending || updateEmail.isPending || updateVoiceSurveyIntegration.isPending || updateSms.isPending}
         message="Loading developer settings..."
       />
 
       <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <div />
-        {activeTab === 'license' && <Button onClick={syncNow} variant="primary">Sync Now</Button>}
         {activeTab === 'copyright' && <Button onClick={saveCopyrightSettings} variant="primary">Save Copyright</Button>}
         {activeTab === 'payment-gateway' && <Button onClick={saveGateway} variant="primary">Save Gateway</Button>}
         {activeTab === 'fraud-checker' && <Button onClick={saveFraudSettings} variant="primary">Save Fraud Checker</Button>}
@@ -685,36 +654,6 @@ const DeveloperSettings: React.FC = () => {
         </div>
 
         <div className="space-y-6">
-          {activeTab === 'license' && (
-            <section className="rounded-2xl border border-gray-100 bg-white p-8 shadow-sm space-y-6">
-              <div>
-                <h3 className="text-xl font-black text-gray-900">Remote License Sync</h3>
-                <p className="mt-1 text-sm text-gray-500">This local installation can sync enabled capabilities from your central license API.</p>
-              </div>
-              <div className="grid gap-5 md:grid-cols-2">
-                <label className="space-y-2">
-                  <span className="text-xs font-black uppercase tracking-widest text-gray-400">License Key</span>
-                  <input className="w-full rounded-xl border border-gray-200 px-4 py-3" value={licenseForm.licenseKey} onChange={(e) => setLicenseForm({ ...licenseForm, licenseKey: e.target.value })} />
-                </label>
-                <label className="space-y-2">
-                  <span className="text-xs font-black uppercase tracking-widest text-gray-400">License API URL</span>
-                  <input className="w-full rounded-xl border border-gray-200 px-4 py-3" value={licenseForm.licenseApiUrl} onChange={(e) => setLicenseForm({ ...licenseForm, licenseApiUrl: e.target.value })} placeholder="https://license.your-domain.com/api.php" />
-                </label>
-                <label className="space-y-2">
-                  <span className="text-xs font-black uppercase tracking-widest text-gray-400">Owner Token</span>
-                  <input type="text" className="w-full rounded-xl border border-gray-200 px-4 py-3" value={licenseForm.licenseOwnerToken} onChange={(e) => setLicenseForm({ ...licenseForm, licenseOwnerToken: e.target.value })} placeholder="Central owner token for tier changes" />
-                </label>
-              </div>
-              <div className="rounded-2xl border border-gray-100 bg-gray-50 p-5 text-sm text-gray-600">
-                <p><span className="font-black text-gray-900">Business Mode:</span> {capabilitySettings?.businessMode === 'vaccine_center' ? 'Vaccine center' : capabilitySettings?.businessMode === 'sofa_cover' ? 'Sofa Cover' : 'General Retail'}</p>
-                <p><span className="font-black text-gray-900">Plan:</span> {capabilitySettings?.planName || 'Local/manual'}</p>
-                <p><span className="font-black text-gray-900">Status:</span> {capabilitySettings?.licenseStatus || 'local'}</p>
-                <p><span className="font-black text-gray-900">Last sync:</span> {capabilitySettings?.lastSyncedAt ? formatDateTime(capabilitySettings.lastSyncedAt) : 'Never'}</p>
-                {capabilitySettings?.lastSyncMessage && <p className="mt-1">{capabilitySettings.lastSyncMessage}</p>}
-              </div>
-            </section>
-          )}
-
           {activeTab === 'copyright' && (
             <section className="rounded-2xl border border-gray-100 bg-white p-8 shadow-sm space-y-6">
               <div>
@@ -871,12 +810,12 @@ const DeveloperSettings: React.FC = () => {
                     ) : (
                       <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
                         {filteredMaintenanceDeployments.map((deployment) => {
-                          const selected = maintenanceTargetDeployments.includes(deployment.licenseKey);
+                          const selected = maintenanceTargetDeployments.includes(deployment.slug);
                           return (
                             <button
-                              key={deployment.licenseKey}
+                              key={deployment.slug}
                               type="button"
-                              onClick={() => toggleMaintenanceDeployment(deployment.licenseKey)}
+                              onClick={() => toggleMaintenanceDeployment(deployment.slug)}
                               className={`w-full rounded-xl px-4 py-3 text-left transition-all ${
                                 selected
                                   ? 'border-2 border-[var(--primary-color,#0f2f57)] bg-[var(--primary-soft,#ebf4ff)]'
@@ -885,8 +824,8 @@ const DeveloperSettings: React.FC = () => {
                             >
                               <div className="flex items-center justify-between gap-3">
                                 <div className="min-w-0">
-                                  <p className="truncate text-sm font-bold text-gray-900">{deployment.clientName}</p>
-                                  <p className="mt-0.5 truncate text-[10px] font-medium tracking-wide text-gray-400">{deployment.domain || deployment.licenseKey}</p>
+                                  <p className="truncate text-sm font-bold text-gray-900">{deployment.name}</p>
+                                  <p className="mt-0.5 truncate text-[10px] font-medium tracking-wide text-gray-400">{deployment.domain || deployment.slug}</p>
                                 </div>
                                 <span className={`flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border-2 ${selected ? 'border-[var(--primary-color,#0f2f57)] bg-[var(--primary-color,#0f2f57)]' : 'border-gray-300 bg-white'}`}>
                                   {selected && (

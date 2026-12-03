@@ -1,0 +1,18 @@
+ALTER TABLE app_capability_settings
+  DROP COLUMN IF EXISTS client_name,
+  DROP COLUMN IF EXISTS license_key,
+  DROP COLUMN IF EXISTS license_api_url,
+  DROP COLUMN IF EXISTS license_owner_token,
+  DROP COLUMN IF EXISTS tier_key,
+  DROP COLUMN IF EXISTS plan_name,
+  DROP COLUMN IF EXISTS license_status,
+  DROP COLUMN IF EXISTS renewal_date,
+  DROP COLUMN IF EXISTS override_enabled,
+  DROP COLUMN IF EXISTS available_tiers,
+  DROP COLUMN IF EXISTS pricing_metadata,
+  DROP COLUMN IF EXISTS last_synced_at,
+  DROP COLUMN IF EXISTS last_sync_status,
+  DROP COLUMN IF EXISTS last_sync_message,
+  DROP COLUMN IF EXISTS sync_grace_until,
+  DROP COLUMN IF EXISTS webhook_url,
+  DROP COLUMN IF EXISTS webhook_secret;

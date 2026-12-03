@@ -31,6 +31,12 @@ final class TenantContext
         return is_string($id) && $id !== '' ? $id : null;
     }
 
+    public static function tenantSlug(): ?string
+    {
+        $slug = self::$tenant['slug'] ?? null;
+        return is_string($slug) && $slug !== '' ? $slug : null;
+    }
+
     public static function clear(): void
     {
         self::$tenant = null;

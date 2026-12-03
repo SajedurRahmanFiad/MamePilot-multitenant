@@ -72,7 +72,7 @@ const NotificationDetail: React.FC = () => {
     {
       type: 'Deployment',
       operators: ['=', '≠'] as const,
-      values: (data?.deployments ?? []).map((d) => ({ value: d.licenseKey, label: d.clientName })),
+      values: (data?.deployments ?? []).map((d) => ({ value: d.slug, label: d.name })),
     },
     {
       type: 'User Role',

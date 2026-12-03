@@ -36,7 +36,16 @@ final class TenantResolver
 
         $tenantStatus = (string) ($domain['tenant_status'] ?? '');
         $domainStatus = (string) ($domain['domain_status'] ?? '');
-        if (in_array($tenantStatus, ['suspended', 'deleted', 'deprovisioning'], true)) {
+        if (in_array($tenantStatus, [
+            'suspended',
+            'maintenance',
+            'archived',
+            'deletion_scheduled',
+            'deleting',
+            'deleted',
+            'deprovisioning',
+            'provisioning_failed',
+        ], true)) {
             throw new RuntimeException('This tenant is currently unavailable.');
         }
         if ($domainStatus !== 'active') {

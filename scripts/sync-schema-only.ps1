@@ -161,6 +161,12 @@ function Convert-AlterTable([string]$Statement, [string]$SourceName) {
       continue
     }
 
+    $dropColumn = [regex]::Match($clause, '(?is)^\s*DROP\s+COLUMN\s+(?:IF\s+EXISTS\s+)?`?([A-Za-z0-9_]+)`?$')
+    if ($dropColumn.Success) {
+      $output.Add("CALL sp_drop_col('$table', '$($dropColumn.Groups[1].Value)');")
+      continue
+    }
+
     $dropIndex = [regex]::Match($clause, '(?is)^\s*DROP\s+(?:KEY|INDEX)\s+(?:IF\s+EXISTS\s+)?`?([A-Za-z0-9_]+)`?$')
     if ($dropIndex.Success) {
       $output.Add("CALL sp_drop_idx('$table', '$($dropIndex.Groups[1].Value)');")
@@ -255,6 +261,22 @@ BEGIN
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = p_table AND COLUMN_NAME = p_column
   ) THEN
     SET @sql = CONCAT('ALTER TABLE `', p_table, '` MODIFY COLUMN `', p_column, '` ', p_definition);
+    PREPARE stmt FROM @sql;
+    EXECUTE stmt;
+    DEALLOCATE PREPARE stmt;
+  END IF;
+END $$
+DELIMITER ;
+
+DROP PROCEDURE IF EXISTS sp_drop_col;
+DELIMITER $$
+CREATE PROCEDURE sp_drop_col(IN p_table VARCHAR(64), IN p_column VARCHAR(64))
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = p_table AND COLUMN_NAME = p_column
+  ) THEN
+    SET @sql = CONCAT('ALTER TABLE `', p_table, '` DROP COLUMN `', p_column, '`');
     PREPARE stmt FROM @sql;
     EXECUTE stmt;
     DEALLOCATE PREPARE stmt;
@@ -368,7 +390,7 @@ if ($viewSections.Count -gt 0) {
   $sections.Add(($viewSections -join "`r`n`r`n"))
 }
 
-$sections.Add("DROP PROCEDURE IF EXISTS sp_add_col;`r`nDROP PROCEDURE IF EXISTS sp_modify_col;`r`nDROP PROCEDURE IF EXISTS sp_create_idx;`r`nDROP PROCEDURE IF EXISTS sp_create_unique_idx;`r`nDROP PROCEDURE IF EXISTS sp_drop_idx;")
+$sections.Add("DROP PROCEDURE IF EXISTS sp_add_col;`r`nDROP PROCEDURE IF EXISTS sp_modify_col;`r`nDROP PROCEDURE IF EXISTS sp_drop_col;`r`nDROP PROCEDURE IF EXISTS sp_create_idx;`r`nDROP PROCEDURE IF EXISTS sp_create_unique_idx;`r`nDROP PROCEDURE IF EXISTS sp_drop_idx;")
 $content = ($sections -join "`r`n`r`n").TrimEnd() + "`r`n"
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($outputPath, $content, $utf8NoBom)

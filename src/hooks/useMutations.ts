@@ -57,13 +57,7 @@ import {
   updateSystemDefaults,
   updateCapabilitySettings,
   setMaintenanceStatus,
-  syncLicenseCapabilities,
-  createOrUpdateCentralLicense,
-  updateCentralLicenseOverride,
-  resetCentralLicenseOverride,
   updatePaymentGatewaySettings,
-  registerWebhookWithCentral,
-  unregisterWebhookFromCentral,
   updateAgentSettings,
   updateBusinessGrowthSettings,
   updateLlmSettings,
@@ -163,8 +157,6 @@ import type {
   FraudCheckResult,
   CapabilitySettings,
   PaymentGatewaySettings,
-  AppCapabilityMap,
-  SubCapabilityMap,
   AgentSettings,
   MetaAdsSettings,
   ProcessOrderReturnExchangePayload,
@@ -2645,93 +2637,6 @@ export function useSetMaintenanceStatus(): UseMutationResult<MaintenanceStatus, 
       queryClient.invalidateQueries({ queryKey: ['maintenance-status'] });
       queryClient.invalidateQueries({ queryKey: ['settings', 'capabilities'] });
     },
-  });
-}
-
-export function useSyncLicenseCapabilities(): UseMutationResult<CapabilitySettings, Error, { licenseKey?: string; licenseApiUrl?: string } | undefined, unknown> {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: syncLicenseCapabilities,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['settings', 'capabilities'] });
-      queryClient.invalidateQueries({ queryKey: ['settings', 'defaults'] });
-      queryClient.invalidateQueries({ queryKey: ['service-subscription'], exact: false });
-    },
-  });
-}
-
-export function useCreateOrUpdateCentralLicense(): UseMutationResult<
-  CapabilitySettings,
-  Error,
-  { licenseApiUrl?: string; licenseOwnerToken?: string; licenseKey?: string; tierKey: string; clientName?: string; domain?: string; status?: string; renewalDate?: string | null; businessMode?: 'general_retail' | 'vaccine_center' | 'sofa_cover'; pricingMetadata?: { monthly?: number; yearly?: number; [key: string]: number | undefined } },
-  unknown
-> {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: createOrUpdateCentralLicense,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['settings', 'capabilities'] });
-      queryClient.invalidateQueries({ queryKey: ['settings', 'defaults'] });
-      queryClient.invalidateQueries({ queryKey: ['service-subscription'], exact: false });
-      queryClient.invalidateQueries({ queryKey: ['central-license-tiers'], exact: false });
-    },
-  });
-}
-
-export function useUpdateCentralLicenseOverride(): UseMutationResult<
-  CapabilitySettings,
-  Error,
-  { licenseApiUrl?: string; licenseOwnerToken?: string; licenseKey?: string; capabilities: AppCapabilityMap; subCapabilities: SubCapabilityMap; pricingMetadata?: { monthly?: number; yearly?: number; [key: string]: number | undefined } },
-  unknown
-> {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: updateCentralLicenseOverride,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['settings', 'capabilities'] });
-      queryClient.invalidateQueries({ queryKey: ['settings', 'defaults'] });
-      queryClient.invalidateQueries({ queryKey: ['service-subscription'], exact: false });
-    },
-  });
-}
-
-export function useResetCentralLicenseOverride(): UseMutationResult<
-  CapabilitySettings,
-  Error,
-  { licenseApiUrl?: string; licenseOwnerToken?: string; licenseKey?: string } | undefined,
-  unknown
-> {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: resetCentralLicenseOverride,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['settings', 'capabilities'] });
-      queryClient.invalidateQueries({ queryKey: ['settings', 'defaults'] });
-      queryClient.invalidateQueries({ queryKey: ['service-subscription'], exact: false });
-    },
-  });
-}
-
-
-export function useRegisterWebhookWithCentral(): UseMutationResult<
-  { success: boolean; message: string; webhookUrl?: string },
-  Error,
-  { webhookUrl?: string } | undefined,
-  unknown
-> {
-  return useMutation({
-    mutationFn: registerWebhookWithCentral,
-  });
-}
-
-export function useUnregisterWebhookFromCentral(): UseMutationResult<
-  { success: boolean; message: string },
-  Error,
-  void,
-  unknown
-> {
-  return useMutation({
-    mutationFn: () => unregisterWebhookFromCentral(),
   });
 }
 
