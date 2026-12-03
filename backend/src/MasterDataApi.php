@@ -10,6 +10,8 @@ final class MasterDataApi extends BaseService
 {
     private bool $capabilitySettingsRuntimeSchemaChecked = false;
     private ?bool $batchesTableExists = null;
+    /** @var array<int, array{id: string, name: string, phone: string, email: ?string}>|null */
+    private ?array $sharedDeveloperAccounts = null;
 
     private const MAINTENANCE_DEFAULT_IMAGE_URL = '/uploads/Rat_avatar.png';
     private const MAINTENANCE_DEFAULT_CAPTION = 'A mouse is stuck in your server';
@@ -70,16 +72,45 @@ final class MasterDataApi extends BaseService
 
     public function me(array $params = []): array
     {
-        return $this->mapUser($this->currentUser());
+        return $this->mapTenantUser($this->currentUser());
     }
 
     public function bootstrapSession(array $params = []): array
     {
         return [
-            'user' => $this->mapUser($this->currentUser()),
+            'user' => $this->mapTenantUser($this->currentUser()),
             'permissions' => $this->buildPermissionsSettingsPayload(),
             'capabilities' => $this->fetchCapabilitySettings(),
         ];
+    }
+
+    /** Return the canonical platform profile for the tenant's local developer shadow user. */
+    private function mapTenantUser(array $row): array
+    {
+        $user = $this->mapUser($row);
+        $userId = (string) ($row['id'] ?? '');
+        if (!str_starts_with($userId, 'platform-dev-')) return $user;
+
+        try {
+            if ($this->sharedDeveloperAccounts === null) {
+                $this->sharedDeveloperAccounts = (new PlatformDatabase($this->config))->fetchAll(
+                    'SELECT id, name, phone, email FROM platform_administrators WHERE deleted_at IS NULL AND role = :role',
+                    [':role' => 'super_admin']
+                );
+            }
+            foreach ($this->sharedDeveloperAccounts as $account) {
+                $expectedId = 'platform-dev-' . substr(hash('sha256', (string) $account['id']), 0, 48);
+                if (!hash_equals($expectedId, $userId)) continue;
+                $user['name'] = (string) ($account['name'] ?? $user['name']);
+                $user['phone'] = (string) ($account['phone'] ?? $user['phone']);
+                $user['email'] = $account['email'] ?? null;
+                break;
+            }
+        } catch (Throwable) {
+            // Keep the local shadow profile if central profile lookup is temporarily unavailable.
+        }
+
+        return $user;
     }
 
     public function loginUser(array $params): array
@@ -137,7 +168,7 @@ final class MasterDataApi extends BaseService
         }
 
         return [
-            'user' => $this->mapUser($row),
+            'user' => $this->mapTenantUser($row),
             'token' => $this->auth->issueToken($row),
             'error' => null,
         ];
@@ -236,7 +267,7 @@ final class MasterDataApi extends BaseService
             // Column unit_amount does not exist yet
         }
 
-        return array_map(fn(array $row): array => $this->mapUser($row), $rows);
+        return array_map(fn(array $row): array => $this->mapTenantUser($row), $rows);
     }
 
     public function fetchUsersPage(array $params): array
@@ -335,7 +366,7 @@ final class MasterDataApi extends BaseService
         );
 
         return [
-            'data' => array_map(fn(array $row): array => $this->mapUser($row), $rows),
+            'data' => array_map(fn(array $row): array => $this->mapTenantUser($row), $rows),
             'count' => (int) ($countRow['count'] ?? 0),
             'roles' => array_values(array_filter(array_map(
                 static fn(array $row): string => trim((string) ($row['role'] ?? '')),
@@ -391,7 +422,7 @@ final class MasterDataApi extends BaseService
             [':phone' => $phone]
         );
 
-        return $row ? $this->mapUser($row) : null;
+        return $row ? $this->mapTenantUser($row) : null;
     }
 
     public function fetchUserById(array $params): ?array
@@ -406,7 +437,7 @@ final class MasterDataApi extends BaseService
             [':id' => $id]
         );
 
-        return $row ? $this->mapUser($row) : null;
+        return $row ? $this->mapTenantUser($row) : null;
     }
 
     public function createUser(array $params): array
@@ -2775,7 +2806,110 @@ $payload = [
 
     private function fetchCentralNotifications(array $params = []): array
     {
-        return [];
+        if (!$this->isCentralTenantRequest()) return [];
+        $tenantSlug = trim((string) (TenantContext::tenantSlug() ?? ''));
+        if ($tenantSlug === '') return [];
+
+        $user = $this->currentUser();
+        $userId = trim((string) ($params['userId'] ?? $user['id'] ?? ''));
+        $roles = is_array($params['targetRoles'] ?? null) ? $params['targetRoles'] : [(string) ($user['role'] ?? '')];
+        $roles = array_values(array_unique(array_filter(array_map(static fn($role): string => trim((string) $role), $roles))));
+        if ($userId === '' || $roles === []) return [];
+
+        $bindings = [
+            ':tenant_slug' => $tenantSlug,
+            ':receipt_user_id' => $this->centralNotificationReceiptUserId($userId),
+        ];
+        $roleClauses = [];
+        foreach ($roles as $index => $role) {
+            $key = ':target_role_' . $index;
+            $roleClauses[] = 'n.target_roles LIKE ' . $key;
+            $bindings[$key] = '%' . '"' . addcslashes($role, '\\%_') . '"' . '%';
+        }
+        $where = ['(' . implode(' OR ', $roleClauses) . ')'];
+        $id = trim((string) ($params['id'] ?? ''));
+        if ($id !== '') {
+            $where[] = 'n.id = :notification_id';
+            $bindings[':notification_id'] = $id;
+        }
+        if (empty($params['includeAll'])) {
+            $where[] = 'n.is_active = 1';
+            $where[] = '(n.starts_at IS NULL OR n.starts_at <= UTC_TIMESTAMP())';
+            $where[] = '(n.ends_at IS NULL OR n.ends_at >= UTC_TIMESTAMP())';
+        }
+
+        $platform = new PlatformDatabase($this->config);
+        $rows = $platform->fetchAll(
+            'SELECT n.*, a.name AS created_by_name,
+                    IFNULL(r.is_read, 0) AS is_read, r.read_at, r.action_result, r.acted_at
+             FROM legacy_notifications n
+             LEFT JOIN platform_administrators a ON a.id = n.created_by
+             LEFT JOIN legacy_notification_receipts r
+               ON r.notification_id = n.id
+              AND r.tenant_slug = :tenant_slug
+              AND r.user_id = :receipt_user_id
+             WHERE ' . implode(' AND ', $where) . '
+             ORDER BY COALESCE(n.updated_at, n.starts_at, n.created_at) DESC, n.id DESC
+             LIMIT 500',
+            $bindings
+        );
+
+        $items = [];
+        foreach ($rows as $row) {
+            $targetRoles = $this->normalizeNotificationTargetRoles($row['target_roles'] ?? []);
+            if (array_intersect($roles, $targetRoles) === []) continue;
+            $targetDeployments = $this->normalizeNotificationTargetRoles($row['target_deployments'] ?? []);
+            $scope = trim((string) ($row['deployment_scope'] ?? 'all'));
+            if (($scope === 'include' && !in_array($tenantSlug, $targetDeployments, true))
+                || ($scope === 'exclude' && in_array($tenantSlug, $targetDeployments, true))) continue;
+            $items[] = $row;
+        }
+        return $items;
+    }
+
+    private function mapCentralNotification(array $row): array
+    {
+        $mapped = $this->mapNotification($row);
+        $mapped['isRead'] = (int) ($row['is_read'] ?? 0) === 1;
+        $mapped['readAt'] = $this->toIso($row['read_at'] ?? null);
+        $mapped['actionResult'] = $this->nullableString($row['action_result'] ?? null);
+        $mapped['actedAt'] = $this->toIso($row['acted_at'] ?? null);
+        return $mapped;
+    }
+
+    private function centralNotificationReceiptUserId(string $userId): string
+    {
+        return hash('sha256', (string) (TenantContext::tenantSlug() ?? '') . "\0" . $userId);
+    }
+
+    private function saveCentralNotificationReceipt(string $notificationId, array $user, ?string $actionResult = null): void
+    {
+        $tenantSlug = trim((string) (TenantContext::tenantSlug() ?? ''));
+        $userId = trim((string) ($user['id'] ?? ''));
+        if ($tenantSlug === '' || $userId === '' || $notificationId === '') return;
+        $now = gmdate('Y-m-d H:i:s');
+        (new PlatformDatabase($this->config))->execute(
+            'INSERT INTO legacy_notification_receipts (
+                notification_id, user_id, tenant_slug, user_name, user_role, is_read, read_at, action_result, acted_at
+             ) VALUES (
+                :notification_id, :user_id, :tenant_slug, :user_name, :user_role, 1, :read_at, :action_result, :acted_at
+             ) ON DUPLICATE KEY UPDATE
+                tenant_slug = VALUES(tenant_slug), user_name = VALUES(user_name), user_role = VALUES(user_role),
+                is_read = 1, read_at = COALESCE(legacy_notification_receipts.read_at, VALUES(read_at)),
+                action_result = COALESCE(VALUES(action_result), legacy_notification_receipts.action_result),
+                acted_at = COALESCE(VALUES(acted_at), legacy_notification_receipts.acted_at),
+                updated_at = UTC_TIMESTAMP()',
+            [
+                ':notification_id' => $notificationId,
+                ':user_id' => $this->centralNotificationReceiptUserId($userId),
+                ':tenant_slug' => $tenantSlug,
+                ':user_name' => trim((string) ($user['name'] ?? '')) ?: 'Tenant user',
+                ':user_role' => trim((string) ($user['role'] ?? '')),
+                ':read_at' => $now,
+                ':action_result' => $actionResult,
+                ':acted_at' => $actionResult !== null ? $now : null,
+            ]
+        );
     }
 
     private function syncCentralDeploymentUsers(): void
@@ -5198,7 +5332,37 @@ PROMPT;
 
     private function fetchCentralNotificationRecipients(string $notificationId): array
     {
-        return ['recipients' => [], 'deployments' => []];
+        if (!$this->isCentralTenantRequest() || trim($notificationId) === '') return ['recipients' => [], 'deployments' => []];
+        $platform = new PlatformDatabase($this->config);
+        $recipients = $platform->fetchAll(
+            'SELECT user_id, tenant_slug, user_name, user_role, is_read, read_at, action_result, acted_at
+             FROM legacy_notification_receipts WHERE notification_id = :id ORDER BY tenant_slug, user_name LIMIT 2000',
+            [':id' => $notificationId]
+        );
+        $deployments = $platform->fetchAll(
+            'SELECT t.slug, t.name, d.hostname AS domain
+             FROM tenants t
+             LEFT JOIN tenant_domains d ON d.tenant_id = t.id AND d.is_primary = 1 AND d.status = \'active\'
+             WHERE t.deleted_at IS NULL AND t.status = \'active\'
+             ORDER BY t.name, t.slug'
+        );
+        return [
+            'recipients' => array_map(fn(array $row): array => [
+                'userId' => (string) ($row['user_id'] ?? ''),
+                'userName' => (string) ($row['user_name'] ?? ''),
+                'userRole' => (string) ($row['user_role'] ?? ''),
+                'deploymentKey' => (string) ($row['tenant_slug'] ?? ''),
+                'isRead' => (int) ($row['is_read'] ?? 0) === 1,
+                'readAt' => $this->toIso($row['read_at'] ?? null),
+                'actionResult' => $this->nullableString($row['action_result'] ?? null),
+                'actedAt' => $this->toIso($row['acted_at'] ?? null),
+            ], $recipients),
+            'deployments' => array_map(static fn(array $row): array => [
+                'slug' => (string) ($row['slug'] ?? ''),
+                'name' => (string) ($row['name'] ?? ''),
+                'domain' => $row['domain'] ?? null,
+            ], $deployments),
+        ];
     }
     private function fetchCentralDeployments(): array
     {
@@ -5861,14 +6025,6 @@ PROMPT;
         }
 
         try {
-            try {
-                $this->syncCentralDeploymentUsers();
-            } catch (Throwable) {
-                // Older central servers can continue serving notifications without roster sync.
-            }
-            if (!$this->claimCentralNotificationSyncWindow('user-' . (string) ($user['id'] ?? ''))) {
-                throw new RuntimeException('Central notification cache is still fresh.');
-            }
             $centralNotifications = $this->fetchCentralNotifications([
                 'targetRoles' => [trim((string) ($user['role'] ?? ''))],
                 'userId' => (string) ($user['id'] ?? ''),
@@ -5881,9 +6037,6 @@ PROMPT;
                 if ($notificationId === '') {
                     continue;
                 }
-                // Cache central notification locally so it persists even if central fetch fails later.
-                $this->upsertCentralNotificationLocally($notification);
-
                 $isRead = (bool) ($notification['isRead'] ?? false);
                 if (array_key_exists($notificationId, $indexedItems)) {
                     if ($isRead) {
@@ -5900,8 +6053,8 @@ PROMPT;
 
                 $indexedItems[$notificationId] = $this->mapCentralNotification($notification);
             }
-        } catch (Throwable) {
-            // Ignore central fetch failures and continue with local notifications.
+        } catch (Throwable $error) {
+            error_log('[Notifications] Central notification fetch failed: ' . $error->getMessage());
         }
 
         $items = array_values($indexedItems);
@@ -5953,44 +6106,20 @@ PROMPT;
             $queryBindings[':user_id'] = (string) ($user['id'] ?? '');
         }
 
+        $centralNotifications = [];
         try {
-            try {
-                $this->syncCentralDeploymentUsers();
-            } catch (Throwable) {
-                // Older central servers can continue serving notifications without roster sync.
-            }
-            // The unread-summary and paginated feed are requested together by
-            // the notification center. Share one per-user throttle so opening
-            // it cannot issue two central-server reads in the same window.
-            if (!$this->claimCentralNotificationSyncWindow('user-' . (string) ($user['id'] ?? ''))) {
-                throw new RuntimeException('Central notification cache is still fresh.');
-            }
             $centralNotifications = $this->fetchCentralNotifications([
                 'targetRoles' => [trim((string) ($user['role'] ?? ''))],
                 'userId' => (string) ($user['id'] ?? ''),
             ]);
-            foreach ($centralNotifications as $notification) {
-                if (!is_array($notification)) {
-                    continue;
-                }
-                // Cache central notification locally so it persists even if central fetch fails later.
-                $this->upsertCentralNotificationLocally($notification);
-                if ($hasReceiptsTable) {
-                    $this->upsertCentralNotificationReceiptLocally($notification, (string) ($user['id'] ?? ''));
-                }
-            }
-        } catch (Throwable) {
-            // Cached central notifications remain available locally.
+        } catch (Throwable $error) {
+            error_log('[Notifications] Central notification feed failed: ' . $error->getMessage());
         }
 
         $notificationWhere = 'WHERE n.target_roles LIKE :role_needle
             AND (n.starts_at IS NULL OR n.starts_at <= :starts_now)
             AND (n.ends_at IS NULL OR n.ends_at >= :ends_now)
             AND n.is_active = 1';
-        $countRow = $this->database->fetchOne(
-            "SELECT COUNT(*) AS count FROM notifications n {$notificationWhere}",
-            $baseBindings
-        );
         $localRows = $this->database->fetchAll(
             $hasReceiptsTable
             ? "SELECT
@@ -6005,7 +6134,7 @@ PROMPT;
                  LEFT JOIN notification_receipts nr ON nr.notification_id = n.id AND nr.user_id = :user_id
                  {$notificationWhere}
                  ORDER BY COALESCE(n.updated_at, n.starts_at, n.created_at) DESC, n.id DESC
-                 LIMIT {$pageSize} OFFSET {$offset}"
+                 LIMIT 1000"
             : "SELECT
                     n.*,
                     creator.name AS created_by_name,
@@ -6017,11 +6146,22 @@ PROMPT;
                  LEFT JOIN users creator ON creator.id = n.created_by
                  {$notificationWhere}
                  ORDER BY COALESCE(n.updated_at, n.starts_at, n.created_at) DESC, n.id DESC
-                 LIMIT {$pageSize} OFFSET {$offset}",
+                 LIMIT 1000",
             $queryBindings
         );
-        $items = array_map(fn(array $row): array => $this->mapNotification($row), $localRows);
-        $total = (int) ($countRow['count'] ?? 0);
+        $indexed = [];
+        foreach ($localRows as $row) {
+            $item = $this->mapNotification($row);
+            $indexed[(string) $item['id']] = $item;
+        }
+        foreach ($centralNotifications as $row) {
+            $item = $this->mapCentralNotification($row);
+            $indexed[(string) $item['id']] = $item;
+        }
+        $items = array_values($indexed);
+        usort($items, static fn(array $left, array $right): int => strcmp((string) ($right['updatedAt'] ?? $right['createdAt'] ?? ''), (string) ($left['updatedAt'] ?? $left['createdAt'] ?? '')));
+        $total = count($items);
+        $items = array_slice($items, $offset, $pageSize);
         $totalPages = max(1, (int) ceil($total / $pageSize));
 
         return [
@@ -6040,14 +6180,6 @@ PROMPT;
             return [];
         }
 
-        try {
-            if ($this->claimCentralNotificationSyncWindow('developer-all')) {
-                $this->syncCentralNotifications([]);
-            }
-        } catch (Throwable) {
-            // Ignore central sync failures and continue with local notifications.
-        }
-
         $items = [];
         try {
             $rows = $this->database->fetchAll(
@@ -6061,6 +6193,19 @@ PROMPT;
         } catch (\Throwable $e) {
             // Ignore local fetch failures and continue with remote results only.
         }
+
+        try {
+            foreach ($this->fetchCentralNotifications([
+                'userId' => (string) ($this->currentUser()['id'] ?? ''),
+                'includeAll' => true,
+            ]) as $row) $items[] = $this->mapCentralNotification($row);
+        } catch (Throwable $error) {
+            error_log('[Notifications] Central notification history failed: ' . $error->getMessage());
+        }
+
+        $unique = [];
+        foreach ($items as $item) $unique[(string) ($item['id'] ?? '')] = $item;
+        $items = array_values($unique);
 
         usort($items, static fn(array $a, array $b): int => strcmp((string) ($b['updatedAt'] ?? ''), (string) ($a['updatedAt'] ?? '')));
         return array_slice($items, 0, 500);
@@ -6083,32 +6228,28 @@ PROMPT;
         $pageSize = max(1, min(100, (int) ($params['pageSize'] ?? 12)));
         $offset = ($page - 1) * $pageSize;
 
-        try {
-            $historyUserId = (string) ($this->currentUser()['id'] ?? '');
-            if (!$this->claimCentralNotificationSyncWindow('history-' . $historyUserId)) {
-                throw new RuntimeException('Central notification cache is still fresh.');
-            }
-            $centralNotifications = $this->fetchCentralNotifications([
-                'userId' => $historyUserId,
-                'includeAll' => true,
-            ]);
-            foreach ($centralNotifications as $notification) {
-                if (is_array($notification)) $this->upsertCentralNotificationLocally($notification);
-            }
-        } catch (Throwable $e) {
-            // Cached central notifications remain available locally.
-        }
-
-        $countRow = $this->database->fetchOne('SELECT COUNT(*) AS count FROM notifications');
         $rows = $this->database->fetchAll(
             "SELECT n.*, creator.name AS created_by_name
              FROM notifications n
              LEFT JOIN users creator ON creator.id = n.created_by
              ORDER BY COALESCE(n.updated_at, n.created_at) DESC, n.id DESC
-             LIMIT {$pageSize} OFFSET {$offset}"
+             LIMIT 1000"
         );
         $items = array_map(fn(array $row): array => $this->mapNotification($row), $rows);
-        $total = (int) ($countRow['count'] ?? 0);
+        try {
+            foreach ($this->fetchCentralNotifications([
+                'userId' => (string) ($this->currentUser()['id'] ?? ''),
+                'includeAll' => true,
+            ]) as $row) $items[] = $this->mapCentralNotification($row);
+        } catch (Throwable $error) {
+            error_log('[Notifications] Central notification history failed: ' . $error->getMessage());
+        }
+        $unique = [];
+        foreach ($items as $item) $unique[(string) ($item['id'] ?? '')] = $item;
+        $items = array_values($unique);
+        usort($items, static fn(array $left, array $right): int => strcmp((string) ($right['updatedAt'] ?? $right['createdAt'] ?? ''), (string) ($left['updatedAt'] ?? $left['createdAt'] ?? '')));
+        $total = count($items);
+        $items = array_slice($items, $offset, $pageSize);
         $totalPages = $total > 0 ? (int) ceil($total / $pageSize) : 0;
 
         return [
@@ -6336,7 +6477,21 @@ PROMPT;
             }
         }
 
-        $localAllowedIds = array_values(array_unique(array_merge($localAllowedIds, $centralIds)));
+        foreach ($missingIds as $missingId) {
+            try {
+                $central = $this->fetchCentralNotifications([
+                    'id' => $missingId,
+                    'userId' => (string) ($user['id'] ?? ''),
+                    'targetRoles' => [trim((string) ($user['role'] ?? ''))],
+                ]);
+                if ($central !== []) $centralIds[] = $missingId;
+            } catch (Throwable) {
+                // A tenant-local notification can still be marked read if central services are unavailable.
+            }
+        }
+        $centralIds = array_values(array_unique($centralIds));
+        foreach ($centralIds as $centralId) $this->saveCentralNotificationReceipt($centralId, $user);
+        $localAllowedIds = array_values(array_unique($localAllowedIds));
 
         if ($localAllowedIds === [] || !$this->tableExists('notification_receipts')) {
             return ['success' => true];
@@ -6382,6 +6537,7 @@ PROMPT;
         }
 
         $localNotification = null;
+        $isCentralNotification = false;
         if ($this->tableExists('notifications')) {
             $localNotification = $this->database->fetchOne(
                 'SELECT * FROM notifications WHERE id = :id AND target_roles LIKE :role_needle LIMIT 1 FOR UPDATE',
@@ -6393,6 +6549,17 @@ PROMPT;
         }
 
         $notification = $localNotification;
+        if ($notification === null) {
+            $centralRows = $this->fetchCentralNotifications([
+                'id' => $notificationId,
+                'userId' => (string) ($user['id'] ?? ''),
+                'targetRoles' => [trim((string) ($user['role'] ?? ''))],
+            ]);
+            if ($centralRows !== []) {
+                $notification = $this->mapCentralNotification($centralRows[0]);
+                $isCentralNotification = true;
+            }
+        }
 
         if ($notification === null) {
             throw new RuntimeException('Notification not found.');
@@ -6409,6 +6576,26 @@ PROMPT;
         $kind = (string) ($actionConfig['kind'] ?? 'none');
         if (!in_array($kind, ['decision', 'link_and_decision'], true)) {
             throw new RuntimeException('This notification does not support decisions.');
+        }
+
+        if ($isCentralNotification) {
+            $this->saveCentralNotificationReceipt($notificationId, $user, $decision);
+            if ((string) ($actionConfig['decisionScope'] ?? 'all_users') === 'single_user') {
+                $platform = new PlatformDatabase($this->config);
+                $metadata = $notification['metadata'] ?? [];
+                if (!is_array($metadata)) $metadata = [];
+                $metadata = array_merge($metadata, [
+                    'decisionScope' => 'single_user',
+                    'resolvedDecision' => $decision,
+                    'resolvedAt' => $this->toIso(gmdate('Y-m-d H:i:s')),
+                    'resolvedByName' => trim((string) ($user['name'] ?? '')),
+                ]);
+                $platform->execute(
+                    'UPDATE legacy_notifications SET is_active = 0, metadata = :metadata, updated_at = UTC_TIMESTAMP() WHERE id = :id',
+                    [':id' => $notificationId, ':metadata' => $this->jsonEncode($metadata)]
+                );
+            }
+            return ['success' => true];
         }
 
         if (!$this->tableExists('notification_receipts')) {

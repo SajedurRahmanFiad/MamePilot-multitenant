@@ -76,6 +76,10 @@ try {
             'fetchPlatformSharedSettings',
             'savePlatformSharedSetting',
             'updatePlatformDeveloperAccount',
+            'listCentralNotifications',
+            'createCentralNotification',
+            'setCentralNotificationStatus',
+            'centralNotificationRecipients',
         ], true);
         $resolver = new TenantResolver($config, $platformDatabase);
         $hostname = TenantResolver::requestHostname();

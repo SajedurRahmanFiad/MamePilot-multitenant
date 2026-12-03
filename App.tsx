@@ -85,12 +85,10 @@ const UserForm = lazyPage(() => import('./pages/UserForm'));
 const UserDetails = lazyPage(() => import('./pages/UserDetails'));
 const SettingsPage = lazyPage(() => import('./pages/Settings'));
 const AdminSubscriptions = lazyPage(() => import('./pages/AdminSubscriptions'));
-const DeveloperNotifications = lazyPage(() => import('./pages/DeveloperNotifications'));
 const DeveloperSettings = lazyPage(() => import('./pages/DeveloperSettings'));
 const DeveloperSubscriptions = lazyPage(() => import('./pages/DeveloperSubscriptions'));
 const DeveloperNotes = lazyPage(() => import('./pages/DeveloperNotes'));
 const DeveloperWebhooks = lazyPage(() => import('./pages/DeveloperWebhooks'));
-const NotificationDetail = lazyPage(() => import('./pages/NotificationDetail'));
 const Customers = lazyPage(() => import('./pages/Customers'));
 const Leads = lazyPage(() => import('./pages/Leads'));
 const LeadDetails = lazyPage(() => import('./pages/LeadDetails'));
@@ -279,11 +277,9 @@ const AppRouter: React.FC<{ user: any; profile: any }> = ({ user, profile }) => 
     if (can('recycleBin.view') && hasSubCapability('recycle_bin')) preloaders.add(RecycleBin.preload);
     if (isAdmin) preloaders.add(SettingsPage.preload);
     if (activeUser?.role === 'Developer') {
-      preloaders.add(DeveloperNotifications.preload);
       preloaders.add(DeveloperSettings.preload);
 preloaders.add(DeveloperNotes.preload);
       preloaders.add(DeveloperWebhooks.preload);
-      preloaders.add(NotificationDetail.preload);
     }
     if (can('undoer.view')) preloaders.add(Undoer.preload);
 
@@ -336,13 +332,8 @@ preloaders.add(DeveloperNotes.preload);
         isAuthenticated ? (canViewDashboard ? <Layout><Dashboard /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
       } />
 
-      <Route path="/developer/notifications" element={
-        isAuthenticated ? (activeUser?.role === 'Developer' ? <Layout><DeveloperNotifications /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
-      } />
-
-      <Route path="/developer/notifications/:id" element={
-        isAuthenticated ? (activeUser?.role === 'Developer' ? <Layout><NotificationDetail /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
-      } />
+      <Route path="/developer/notifications" element={<Navigate to="/platform/notifications" replace />} />
+      <Route path="/developer/notifications/:id" element={<Navigate to="/platform/notifications" replace />} />
       <Route path="/developer/settings" element={
         isAuthenticated ? (activeUser?.role === 'Developer' ? <Layout><DeveloperSettings /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
       } />

@@ -385,9 +385,10 @@ final class PlatformApi
         if (!in_array($kind, ['none', 'decision', 'link_and_decision'], true)) throw new RuntimeException('Notice action type is invalid.');
         $actionConfig['kind'] = $kind;
         if ($kind === 'link_and_decision') {
-            $url = trim((string) ($actionConfig['url'] ?? ''));
+            $url = trim((string) ($actionConfig['linkUrl'] ?? $actionConfig['url'] ?? ''));
             if (!filter_var($url, FILTER_VALIDATE_URL) || !in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['https', 'http'], true)) throw new RuntimeException('Notice action link must be a valid HTTP or HTTPS URL.');
-            $actionConfig['url'] = $url;
+            $actionConfig['linkUrl'] = $url;
+            unset($actionConfig['url']);
         }
         if ($kind !== 'none') {
             $actionConfig['decisionScope'] = in_array(($actionConfig['decisionScope'] ?? ''), ['single_user', 'all_users'], true) ? $actionConfig['decisionScope'] : 'all_users';
@@ -409,6 +410,48 @@ final class PlatformApi
         );
         $this->audit('create_legacy_notification', '', ['notification_id' => $id]);
         return ['ok' => true, 'id' => $id];
+    }
+
+    public function listCentralNotifications(array $payload = []): array
+    {
+        $this->authorize('platform.settings.manage');
+        $rows = $this->platform->fetchAll(
+            'SELECT n.*, a.name AS created_by_name,
+                    (SELECT COUNT(*) FROM legacy_notification_receipts r WHERE r.notification_id = n.id) AS recipient_count,
+                    (SELECT COUNT(*) FROM legacy_notification_receipts r WHERE r.notification_id = n.id AND r.is_read = 1) AS read_count,
+                    (SELECT COUNT(*) FROM legacy_notification_receipts r WHERE r.notification_id = n.id AND r.action_result IS NOT NULL) AS acted_count
+             FROM legacy_notifications n
+             LEFT JOIN platform_administrators a ON a.id = n.created_by
+             ORDER BY n.created_at DESC
+             LIMIT 200'
+        );
+        $items = array_map(static function (array $row): array {
+            $decode = static function ($value, array $fallback = []): array {
+                if (is_array($value)) return $value;
+                $parsed = json_decode((string) ($value ?? ''), true);
+                return is_array($parsed) ? $parsed : $fallback;
+            };
+            return [
+                'id' => (string) $row['id'],
+                'subject' => (string) $row['subject'],
+                'contentHtml' => (string) $row['content_html'],
+                'targetRoles' => $decode($row['target_roles'] ?? null),
+                'targetDeployments' => $decode($row['target_deployments'] ?? null),
+                'deploymentScope' => (string) ($row['deployment_scope'] ?? 'all'),
+                'startsAt' => $row['starts_at'] ?? null,
+                'endsAt' => $row['ends_at'] ?? null,
+                'createdAt' => $row['created_at'] ?? null,
+                'updatedAt' => $row['updated_at'] ?? null,
+                'createdByName' => (string) ($row['created_by_name'] ?? 'Platform administrator'),
+                'actionConfig' => $decode($row['action_config'] ?? null),
+                'isActive' => (int) ($row['is_active'] ?? 0) === 1,
+                'isSystemGenerated' => (int) ($row['is_system_generated'] ?? 0) === 1,
+                'recipientCount' => (int) ($row['recipient_count'] ?? 0),
+                'readCount' => (int) ($row['read_count'] ?? 0),
+                'actedCount' => (int) ($row['acted_count'] ?? 0),
+            ];
+        }, $rows);
+        return ['notifications' => $items];
     }
 
     public function setCentralNotificationStatus(array $payload): array

@@ -96,7 +96,7 @@ const NotificationCenterButton: React.FC = () => {
   } = useMyNotificationsPaginated(1, PAGE_SIZE, {
     enabled: isOpen,
     staleTime: 30 * 1000,
-    refetchInterval: isOpen ? 20 * 1000 : false,
+    refetchInterval: isOpen ? 5 * 1000 : false,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,

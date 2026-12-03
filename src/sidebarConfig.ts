@@ -310,13 +310,6 @@ const rawSidebarConfig: SidebarConfigItem[] = [
     visible: ({ isAdminAccessUser, isDeveloper }) => isAdminAccessUser && isDeveloper,
     children: [
       {
-        key: 'developer_notifications',
-        label: 'Notifications',
-        to: '/developer/notifications',
-        icon: ICONS.Bell,
-        visible: () => true,
-      },
-      {
         key: 'developer_settings',
         label: 'Settings',
         to: '/developer/settings',
