@@ -106,6 +106,13 @@ const rawSidebarConfig: SidebarConfigItem[] = [
         visible: ({ can, hasCapability }) => can('fraudChecker.check') && hasCapability('fraud_checker'),
       },
       {
+        key: 'inbox',
+        label: 'Inbox',
+        to: '/inbox',
+        icon: ICONS.Messenger,
+        visible: ({ hasCapability }) => hasCapability('messenger') || hasCapability('whatsapp'),
+      },
+      {
         key: 'whatsapp',
         label: 'WhatsApp',
         to: '/whatsapp',

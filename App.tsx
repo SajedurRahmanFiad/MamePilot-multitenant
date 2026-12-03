@@ -123,6 +123,7 @@ const Undoer = lazyPage(() => import('./pages/Undoer'));
 const GrowYourBusiness = lazyPage(() => import('./pages/GrowYourBusiness'));
 const WhatsAppPage = lazyPage(() => import('./pages/WhatsApp'));
 const MessengerPage = lazyPage(() => import('./pages/Messenger'));
+const InboxPage = lazyPage(() => import('./pages/Inbox'));
 const SuperAdmin = lazyPage(() => import('./pages/SuperAdmin'));
 
 function isCentralPlatformHostname(): boolean {
@@ -411,6 +412,9 @@ preloaders.add(DeveloperNotes.preload);
       } />
       <Route path="/messenger" element={
         isAuthenticated ? (hasCapability('messenger') ? <Layout><MessengerPage /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
+      } />
+      <Route path="/inbox" element={
+        isAuthenticated ? (hasCapability('messenger') || hasCapability('whatsapp') ? <Layout><InboxPage /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
       } />
       <Route path="/leads" element={
         isAuthenticated ? (can('leads.view') ? <Layout><Leads /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />

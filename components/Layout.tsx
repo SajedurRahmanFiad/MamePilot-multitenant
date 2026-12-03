@@ -220,7 +220,8 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
   const brandUnavailable = branding.mode === 'unavailable';
   const isWhatsAppPage = location.pathname.startsWith('/whatsapp');
   const isMessengerPage = location.pathname.startsWith('/messenger');
-  const isConversationPage = isWhatsAppPage || isMessengerPage;
+  const isInboxPage = location.pathname.startsWith('/inbox');
+  const isConversationPage = isWhatsAppPage || isMessengerPage || isInboxPage;
   const isPosPage = location.pathname === '/pos';
 
   // Use profile from Auth context if available, fallback to db.currentUser
@@ -396,6 +397,9 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
     }
     if (pathname.startsWith('/messenger')) {
       return { title: 'Messenger', subtitle: `Chat with ${terminology.customersLower} on Messenger.` };
+    }
+    if (pathname.startsWith('/inbox')) {
+      return { title: 'Inbox', subtitle: `Reply to ${terminology.customersLower} across Messenger and WhatsApp.` };
     }
     if (pathname === '/pos') {
       return { title: 'Point of Sale', subtitle: 'Walk-in sales, holds, and instant receipts.' };

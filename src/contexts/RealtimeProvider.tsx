@@ -8,6 +8,8 @@ import {
 } from '../services/supabaseQueries';
 import { useAuth } from './AuthProvider';
 import { ENABLE_CLIENT_COURIER_SYNC } from '../config/incidentMode';
+import { isDeveloperRole, type SubCapabilityKey, type CapabilitySettings } from '../../types';
+import { normalizeCapabilities, normalizeSubCapabilities, resolveSubCapability } from '../utils/capabilities';
 
 interface RealtimeContextType {
   isConnected: boolean;
@@ -31,12 +33,26 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       syncingRef.current = true;
       try {
-        const results = await Promise.allSettled([
-          syncCarryBeeTransferStatuses(),
-          syncPaperflyOrderStatuses(),
-          syncSteadfastDeliveryStatuses(),
-          syncPathaoDeliveryStatuses(),
-        ]);
+        const capabilitySettings = queryClient.getQueryData<CapabilitySettings>(['settings', 'capabilities']);
+        if (!capabilitySettings) return;
+
+        const capabilities = normalizeCapabilities(capabilitySettings.capabilities);
+        const subCapabilities = normalizeSubCapabilities(
+          capabilitySettings.subCapabilities ?? capabilitySettings.capabilities.subCapabilities,
+          capabilities,
+        );
+        const courierSyncs: Array<{ capability: SubCapabilityKey; sync: () => Promise<{ checked: number; updated: number }> }> = [
+          { capability: 'carrybee_courier', sync: syncCarryBeeTransferStatuses },
+          { capability: 'paperfly_courier', sync: syncPaperflyOrderStatuses },
+          { capability: 'steadfast_courier', sync: syncSteadfastDeliveryStatuses },
+          { capability: 'pathao_courier', sync: syncPathaoDeliveryStatuses },
+        ];
+        const enabledSyncs = courierSyncs.filter(({ capability }) =>
+          isDeveloperRole(user.role) || resolveSubCapability(capability, capabilities, subCapabilities),
+        );
+        if (enabledSyncs.length === 0) return;
+
+        const results = await Promise.allSettled(enabledSyncs.map(({ sync }) => sync()));
 
         const hasUpdates = results.some(
           (result) => result.status === 'fulfilled' && result.value.updated > 0,
@@ -69,7 +85,7 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [user?.id, queryClient]);
+  }, [user?.id, user?.role, queryClient]);
 
   return (
     <RealtimeContext.Provider value={{ isConnected: false }}>
