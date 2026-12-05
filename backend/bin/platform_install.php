@@ -56,6 +56,8 @@ try {
         echo "Removed legacy unique constraint on tenant owner phone numbers.\n";
     }
 
+    $platform->connect()->exec('ALTER TABLE tenants MODIFY owner_name VARCHAR(255) NULL, MODIFY owner_email VARCHAR(255) NULL, MODIFY owner_phone VARCHAR(64) NULL');
+
     if ($phone !== '' || $password !== '') {
         if (!preg_match('/^[0-9+() -]{7,32}$/', $phone)) throw new RuntimeException('--phone must be a valid phone number.');
         if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) throw new RuntimeException('--email must be a valid email address when supplied.');

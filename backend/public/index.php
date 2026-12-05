@@ -70,6 +70,7 @@ try {
             'retryTenantProvisioning',
             'suspendTenant',
             'activateTenant',
+            'deleteTenant',
             'listDomains',
             'listSubscriptionPlans',
             'saveSubscriptionPlan',
@@ -133,6 +134,90 @@ try {
         $database = new Database($config);
     }
     $auth = new Auth($config, $database);
+    if ($centralMode && in_array($action, ['tenantOnboardingStatus', 'createFirstTenantAdmin'], true)) {
+        $tenantId = TenantContext::tenantId();
+        if ($tenantId === null) throw new RuntimeException('Tenant onboarding is only available on a tenant domain.');
+        $userCount = (int) ($database->fetchOne("SELECT COUNT(*) AS count FROM users WHERE deleted_at IS NULL AND COALESCE(is_system, 0) = 0 AND role <> 'Developer'")['count'] ?? 0);
+        if ($action === 'tenantOnboardingStatus') {
+            $lockName = 'mamepilot-onboarding-' . substr(hash('sha256', $tenantId), 0, 40);
+            $lock = $database->fetchOne('SELECT GET_LOCK(:name, 10) AS acquired', [':name' => $lockName]);
+            if ((int) ($lock['acquired'] ?? 0) !== 1) throw new RuntimeException('Workspace setup is busy. Please try again.');
+            $setupRequired = false;
+            try {
+                $userCount = (int) ($database->fetchOne("SELECT COUNT(*) AS count FROM users WHERE deleted_at IS NULL AND COALESCE(is_system, 0) = 0 AND role <> 'Developer'")['count'] ?? 0);
+                if ($userCount === 0) {
+                    // Retire the hidden bootstrap Admin created by older provisioning.
+                    $legacyAdmins = $database->fetchAll("SELECT id FROM users WHERE deleted_at IS NULL AND COALESCE(is_system, 0) = 1 AND role = 'Admin'");
+                    foreach ($legacyAdmins as $legacyAdmin) {
+                        $legacyId = (string) $legacyAdmin['id'];
+                        $database->execute('UPDATE users SET phone = :phone, deleted_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id', [
+                            ':phone' => 'retired-' . substr(hash('sha256', $legacyId), 0, 48),
+                            ':id' => $legacyId,
+                        ]);
+                    }
+                }
+                $setupRequired = $userCount === 0;
+            } finally {
+                $database->fetchOne('SELECT RELEASE_LOCK(:name)', [':name' => $lockName]);
+            }
+            Http::ok(['setupRequired' => $setupRequired]);
+            exit;
+        }
+        if ($userCount !== 0) throw new RuntimeException('This workspace has already been set up. Please sign in.');
+        $name = trim((string) ($payload['name'] ?? ''));
+        $phone = trim((string) ($payload['phone'] ?? ''));
+        $password = (string) ($payload['password'] ?? '');
+        $email = strtolower(trim((string) ($payload['email'] ?? '')));
+        if ($name === '' || !preg_match('/^[0-9+() -]{7,32}$/', $phone)) throw new RuntimeException('Enter your name and a valid phone number.');
+        if ($password === '') throw new RuntimeException('Enter a password.');
+        if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) throw new RuntimeException('Enter a valid email address.');
+        $image = '/uploads/Empty_avatar.png';
+        $imageData = (string) ($payload['imageData'] ?? '');
+        if ($imageData !== '') {
+            if (!preg_match('/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+\/=\r\n]+)$/i', $imageData, $matches)) throw new RuntimeException('Upload a JPEG, PNG, or WebP profile photo.');
+            $bytes = base64_decode(preg_replace('/\s+/', '', $matches[2]), true);
+            $size = $bytes === false ? false : @getimagesizefromstring($bytes);
+            if ($bytes === false || strlen($bytes) > 4 * 1024 * 1024 || $size === false) throw new RuntimeException('The profile photo is invalid or exceeds 4 MB.');
+            $mime = (string) (new finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+            $extension = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'][$mime] ?? null;
+            if ($extension === null) throw new RuntimeException('Upload a JPEG, PNG, or WebP profile photo.');
+            $project = dirname(__DIR__, 2);
+            $public = trim((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
+            if ($public === '' || !is_dir($public)) $public = $project . DIRECTORY_SEPARATOR . 'public';
+            $directory = rtrim($public, '/\\') . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'profiles';
+            if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) throw new RuntimeException('Could not create the profile photo folder.');
+            $filename = bin2hex(random_bytes(16)) . '.' . $extension;
+            if (file_put_contents($directory . DIRECTORY_SEPARATOR . $filename, $bytes, LOCK_EX) === false) throw new RuntimeException('Could not save the profile photo.');
+            $image = '/uploads/profiles/' . $filename;
+        }
+        $pdo = $database->connect();
+        $lockName = 'mamepilot-onboarding-' . substr(hash('sha256', $tenantId), 0, 40);
+        $lock = $database->fetchOne('SELECT GET_LOCK(:name, 10) AS acquired', [':name' => $lockName]);
+        if ((int) ($lock['acquired'] ?? 0) !== 1) throw new RuntimeException('Workspace setup is busy. Please try again.');
+        $onboardingResponse = null;
+        try {
+            if ((int) ($database->fetchOne("SELECT COUNT(*) AS count FROM users WHERE deleted_at IS NULL AND COALESCE(is_system, 0) = 0 AND role <> 'Developer'")['count'] ?? 0) !== 0) throw new RuntimeException('This workspace has already been set up. Please sign in.');
+            // Older provisioning created a hidden system Admin before onboarding existed.
+            // Retire those bootstrap accounts so the workspace owner can establish their own login.
+            $legacyAdmins = $database->fetchAll("SELECT id FROM users WHERE deleted_at IS NULL AND COALESCE(is_system, 0) = 1 AND role = 'Admin'");
+            foreach ($legacyAdmins as $legacyAdmin) {
+                $legacyId = (string) $legacyAdmin['id'];
+                $database->execute('UPDATE users SET phone = :phone, deleted_at = UTC_TIMESTAMP(), updated_at = UTC_TIMESTAMP() WHERE id = :id', [
+                    ':phone' => 'retired-' . substr(hash('sha256', $legacyId), 0, 48),
+                    ':id' => $legacyId,
+                ]);
+            }
+            $user = ['id' => bin2hex(random_bytes(16)), 'name' => $name, 'phone' => $phone, 'role' => 'Admin', 'email' => $email !== '' ? $email : null, 'image' => $image, 'password_hash' => password_hash($password, PASSWORD_DEFAULT)];
+            $database->execute('INSERT INTO users (id, name, phone, role, email, image, password_hash, is_system) VALUES (:id, :name, :phone, :role, :email, :image, :password_hash, 0)', [':id' => $user['id'], ':name' => $name, ':phone' => $phone, ':role' => 'Admin', ':email' => $user['email'], ':image' => $image, ':password_hash' => $user['password_hash']]);
+            $pdoPlatform = new PlatformDatabase($config);
+            $pdoPlatform->execute('UPDATE tenants SET owner_name = :name, owner_phone = :phone, owner_email = :email WHERE id = :id AND deleted_at IS NULL', [':name' => $name, ':phone' => $phone, ':email' => $user['email'], ':id' => $tenantId]);
+            $onboardingResponse = ['user' => ['id' => $user['id'], 'name' => $name, 'phone' => $phone, 'role' => 'Admin', 'image' => $image], 'token' => $auth->issueToken($user)];
+        } finally {
+            $database->fetchOne('SELECT RELEASE_LOCK(:name)', [':name' => $lockName]);
+        }
+        Http::ok($onboardingResponse ?? ['ok' => true]);
+        exit;
+    }
     if ($externalApiRequest) {
         $response = (new ExternalDataApi($database, $auth, $config))->handleRequest(
             Http::method(),

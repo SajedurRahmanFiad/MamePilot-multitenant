@@ -380,7 +380,7 @@ final class MasterDataApi extends BaseService
     public function fetchUsersMini(array $params = []): array
     {
         return $this->database->fetchAll(
-            'SELECT id, name, phone, role FROM users WHERE deleted_at IS NULL AND COALESCE(is_system, 0) = 0 ORDER BY role ASC, name ASC, id ASC'
+            'SELECT id, name, role FROM users WHERE deleted_at IS NULL AND COALESCE(is_system, 0) = 0 ORDER BY role ASC, name ASC, id ASC'
         );
     }
 
@@ -2814,9 +2814,10 @@ $payload = [
 
         $user = $this->currentUser();
         $userId = trim((string) ($params['userId'] ?? $user['id'] ?? ''));
+        $createdAfter = trim((string) ($params['createdAfter'] ?? $user['created_at'] ?? ''));
         $roles = is_array($params['targetRoles'] ?? null) ? $params['targetRoles'] : [(string) ($user['role'] ?? '')];
         $roles = array_values(array_unique(array_filter(array_map(static fn($role): string => trim((string) $role), $roles))));
-        if ($userId === '' || $roles === []) return [];
+        if ($userId === '' || $roles === [] || $createdAfter === '') return [];
 
         $bindings = [
             ':tenant_slug' => $tenantSlug,
@@ -2829,6 +2830,8 @@ $payload = [
             $bindings[$key] = '%' . '"' . addcslashes($role, '\\%_') . '"' . '%';
         }
         $where = ['(' . implode(' OR ', $roleClauses) . ')'];
+        $where[] = 'n.created_at > :account_created_at';
+        $bindings[':account_created_at'] = $createdAfter;
         $id = trim((string) ($params['id'] ?? ''));
         if ($id !== '') {
             $where[] = 'n.id = :notification_id';
@@ -6052,6 +6055,7 @@ PROMPT;
             ':role_needle' => '%"' . trim((string) ($user['role'] ?? '')) . '"%',
             ':starts_now' => $now,
             ':ends_now' => $now,
+            ':account_created_at' => (string) ($user['created_at'] ?? ''),
         ];
         $queryBindings = $baseBindings;
         if ($hasReceiptsTable) {
@@ -6078,6 +6082,7 @@ PROMPT;
                        AND (n.starts_at IS NULL OR n.starts_at <= :starts_now)
                        AND (n.ends_at IS NULL OR n.ends_at >= :ends_now)
                        AND n.is_active = 1
+                       AND n.created_at > :account_created_at
                        AND nr.notification_id IS NULL
                      ORDER BY COALESCE(n.starts_at, n.created_at) DESC, n.created_at DESC"
                 : "SELECT
@@ -6094,6 +6099,7 @@ PROMPT;
                        AND (n.starts_at IS NULL OR n.starts_at <= :starts_now)
                        AND (n.ends_at IS NULL OR n.ends_at >= :ends_now)
                        AND n.is_active = 1
+                       AND n.created_at > :account_created_at
                      ORDER BY COALESCE(n.starts_at, n.created_at) DESC, n.created_at DESC",
                 $queryBindings
             );
@@ -6183,6 +6189,7 @@ PROMPT;
             ':role_needle' => '%"' . trim((string) ($user['role'] ?? '')) . '"%',
             ':starts_now' => $now,
             ':ends_now' => $now,
+            ':account_created_at' => (string) ($user['created_at'] ?? ''),
         ];
         $queryBindings = $baseBindings;
         if ($hasReceiptsTable) {
@@ -6202,6 +6209,7 @@ PROMPT;
         $notificationWhere = 'WHERE n.target_roles LIKE :role_needle
             AND (n.starts_at IS NULL OR n.starts_at <= :starts_now)
             AND (n.ends_at IS NULL OR n.ends_at >= :ends_now)
+            AND n.created_at > :account_created_at
             AND n.is_active = 1';
         $localRows = $this->database->fetchAll(
             $hasReceiptsTable
@@ -6259,6 +6267,7 @@ PROMPT;
     public function fetchAllNotifications(array $params = []): array
     {
         $this->requireDeveloperUser();
+        $createdAfter = (string) ($this->currentUser()['created_at'] ?? '');
         if (!$this->tableExists('notifications')) {
             return [];
         }
@@ -6269,8 +6278,10 @@ PROMPT;
                 "SELECT n.*, creator.name AS created_by_name
                  FROM notifications n
                  LEFT JOIN users creator ON creator.id = n.created_by
+                 WHERE n.created_at > :account_created_at
                  ORDER BY n.created_at DESC
-                 LIMIT 500"
+                 LIMIT 500",
+                [':account_created_at' => $createdAfter]
             );
             $items = array_map(fn(array $row): array => $this->mapNotification($row), $rows);
         } catch (\Throwable $e) {
@@ -6297,6 +6308,7 @@ PROMPT;
     public function fetchNotificationHistoryPage(array $params = []): array
     {
         $this->requireDeveloperUser();
+        $createdAfter = (string) ($this->currentUser()['created_at'] ?? '');
         if (!$this->tableExists('notifications')) {
             return [
                 'items' => [],
@@ -6315,8 +6327,10 @@ PROMPT;
             "SELECT n.*, creator.name AS created_by_name
              FROM notifications n
              LEFT JOIN users creator ON creator.id = n.created_by
+             WHERE n.created_at > :account_created_at
              ORDER BY COALESCE(n.updated_at, n.created_at) DESC, n.id DESC
-             LIMIT 1000"
+             LIMIT 1000",
+            [':account_created_at' => $createdAfter]
         );
         $items = array_map(fn(array $row): array => $this->mapNotification($row), $rows);
         try {
@@ -6356,16 +6370,17 @@ PROMPT;
             throw new RuntimeException('Notification id is required.');
         }
 
+        $currentUser = $this->currentUser();
         $row = $this->database->fetchOne(
             "SELECT n.*, creator.name AS created_by_name
              FROM notifications n
              LEFT JOIN users creator ON creator.id = n.created_by
              WHERE n.id = :id
+               AND n.created_at > :account_created_at
              LIMIT 1",
-            [':id' => $notificationId]
+            [':id' => $notificationId, ':account_created_at' => (string) ($currentUser['created_at'] ?? '')]
         );
 
-        $currentUser = $this->currentUser();
         if ($row !== null) {
             $systemKey = trim((string) ($row['system_key'] ?? ''));
             if ($systemKey !== '' && strpos($systemKey, 'central:') === 0) {

@@ -14,7 +14,6 @@ final class TenantProvisioningService
         'create_database',
         'initialize_schema',
         'seed_defaults',
-        'create_administrator',
         'create_subscription',
         'health_check',
         'complete',
@@ -31,20 +30,8 @@ final class TenantProvisioningService
     {
         $name = trim((string) ($input['name'] ?? ''));
         $slug = $this->normalizeSlug((string) ($input['slug'] ?? $name));
-        $ownerName = trim((string) ($input['ownerName'] ?? ''));
-        $ownerEmail = strtolower(trim((string) ($input['ownerEmail'] ?? '')));
-        $ownerPhone = trim((string) ($input['ownerPhone'] ?? ''));
-        $password = (string) ($input['ownerPassword'] ?? '');
-
-        if ($name === '' || $slug === '' || $ownerName === '' || $ownerEmail === '' || $ownerPhone === '') {
-            throw new RuntimeException('Name, slug, owner name, owner email and owner phone are required.');
-        }
-        if (!filter_var($ownerEmail, FILTER_VALIDATE_EMAIL)) {
-            throw new RuntimeException('Owner email is invalid.');
-        }
-        if ($password === '' || strlen($password) < 12) {
-            throw new RuntimeException('Owner password must contain at least 12 characters.');
-        }
+        if ($name === '' || $slug === '') throw new RuntimeException('Name and slug are required.');
+        if (strlen($slug) > 61) throw new RuntimeException('The subdomain slug can contain at most 61 characters.');
         $planId = trim((string) ($input['planId'] ?? ''));
         if ($planId === '' || $this->platform->fetchOne(
             'SELECT id FROM subscription_plans WHERE id = :id AND status = :status LIMIT 1',
@@ -61,8 +48,6 @@ final class TenantProvisioningService
         $input['trialDays'] = $trialDays;
         $this->assertSlugAvailable($slug);
 
-        $input['ownerPasswordHash'] = password_hash($password, PASSWORD_DEFAULT);
-        unset($input['ownerPassword']);
         $tenantId = $this->uuid();
         $jobId = $this->uuid();
         $rootDomain = strtolower(trim((string) $this->config->get('PLATFORM_ROOT_DOMAIN', ''), '.'));
@@ -71,19 +56,16 @@ final class TenantProvisioningService
             throw new RuntimeException('PLATFORM_ROOT_DOMAIN is required.');
         }
 
-        $this->platform->transaction(function (\PDO $pdo) use ($tenantId, $jobId, $name, $slug, $ownerName, $ownerEmail, $ownerPhone, $input, $hostname): void {
+        $this->platform->transaction(function (\PDO $pdo) use ($tenantId, $jobId, $name, $slug, $input, $hostname): void {
             $pdo->prepare(
                 'INSERT INTO tenants
-                 (id, slug, name, business_mode, owner_name, owner_email, owner_phone, status, provisioning_status, timezone, currency, locale)
-                 VALUES (:id, :slug, :name, :mode, :owner_name, :owner_email, :owner_phone, :status, :provisioning_status, :timezone, :currency, :locale)'
+                 (id, slug, name, business_mode, status, provisioning_status, timezone, currency, locale)
+                 VALUES (:id, :slug, :name, :mode, :status, :provisioning_status, :timezone, :currency, :locale)'
             )->execute([
                 ':id' => $tenantId,
                 ':slug' => $slug,
                 ':name' => $name,
                 ':mode' => trim((string) ($input['businessMode'] ?? 'general_retail')),
-                ':owner_name' => $ownerName,
-                ':owner_email' => $ownerEmail,
-                ':owner_phone' => $ownerPhone,
                 ':status' => 'provisioning',
                 ':provisioning_status' => 'pending',
                 ':timezone' => trim((string) ($input['timezone'] ?? 'Asia/Dhaka')),
@@ -161,8 +143,7 @@ final class TenantProvisioningService
                 'SELECT * FROM tenant_infrastructure WHERE tenant_id = :tenant_id LIMIT 1',
                 [':tenant_id' => $tenantId]
             );
-            $databaseName = 'mp_' . preg_replace('/[^a-z0-9]/', '', (string) $tenant['slug']) . '_' . substr(str_replace('-', '', $tenantId), 0, 10);
-            $databaseName = substr(strtolower($databaseName), 0, 64);
+            $databaseName = 'mp_' . substr(strtolower((string) $tenant['slug']), 0, 61);
             $databaseUsername = 'mp_' . substr(hash('sha256', $tenantId), 0, 20);
             $databasePassword = $this->randomSecret(32);
             if (is_array($existingInfrastructure)) {
@@ -217,34 +198,6 @@ final class TenantProvisioningService
                 $seed = dirname(__DIR__) . '/database/tenant-seed.sql';
                 if (is_file($seed)) {
                     (new SchemaManager($this->config, $this->database))->runSqlFile($seed, true);
-                }
-            });
-
-            $this->step($jobId, 'create_administrator', 'Initial tenant administrator created.', function () use ($tenant, $payload): void {
-                $passwordHash = (string) ($payload['ownerPasswordHash'] ?? '');
-                if ($passwordHash === '') throw new RuntimeException('Tenant administrator password hash is missing from the provisioning job.');
-                $existing = $this->database->fetchOne(
-                    'SELECT id, phone, email FROM users WHERE phone = :phone OR email = :email LIMIT 1',
-                    [':phone' => (string) $tenant['owner_phone'], ':email' => (string) $tenant['owner_email']]
-                );
-                if ($existing === null) {
-                    $this->database->execute(
-                        'INSERT INTO users (id, name, phone, role, email, password_hash, is_system)
-                         VALUES (:id, :name, :phone, :role, :email, :password_hash, 1)',
-                        [
-                            ':id' => $this->uuid(),
-                            ':name' => (string) $tenant['owner_name'],
-                            ':phone' => (string) $tenant['owner_phone'],
-                            ':role' => 'Admin',
-                            ':email' => (string) $tenant['owner_email'],
-                            ':password_hash' => $passwordHash,
-                        ]
-                    );
-                } elseif (
-                    (string) ($existing['phone'] ?? '') !== (string) $tenant['owner_phone']
-                    || (string) ($existing['email'] ?? '') !== (string) $tenant['owner_email']
-                ) {
-                    throw new RuntimeException('A different tenant user already uses the owner phone or email.');
                 }
             });
 
@@ -370,7 +323,7 @@ final class TenantProvisioningService
 
     private function createDatabase(string $databaseName, string $username, string $password): void
     {
-        if (!preg_match('/^[a-zA-Z0-9_]{1,64}$/', $databaseName) || !preg_match('/^[a-zA-Z0-9_]{1,32}$/', $username)) {
+        if (!preg_match('/^[a-zA-Z0-9_-]{1,64}$/', $databaseName) || !preg_match('/^[a-zA-Z0-9_]{1,32}$/', $username)) {
             throw new RuntimeException('Invalid generated database identifier.');
         }
         $pdo = $this->database->connectServer();

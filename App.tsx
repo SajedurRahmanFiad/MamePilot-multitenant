@@ -59,6 +59,8 @@ import PipraPayReturnHandler from './components/PipraPayReturnHandler';
 import PrivacyPolicyPage from './pages/PrivacyPolicy';
 
 const Login = lazyPage(() => import('./pages/Login'));
+const TenantOnboardingGate = lazyPage(() => import('./pages/TenantOnboarding').then((module) => ({ default: module.TenantOnboardingGate })));
+const TenantOnboardingGuard = lazyPage(() => import('./pages/TenantOnboarding').then((module) => ({ default: module.TenantOnboardingGuard })));
 const MaintenancePage = lazyPage(() => import('./pages/Maintenance'));
 const Dashboard = lazyPage(() => import('./pages/Dashboard'));
 const Orders = lazyPage(() => import('./pages/Orders'));
@@ -321,17 +323,17 @@ const AppRouter: React.FC<{ user: any; profile: any }> = ({ user, profile }) => 
         } />
       {/* Public login route - redirect to dashboard if logged in */}
       <Route path="/login" element={
-        isAuthenticated ? <Navigate to={defaultProtectedRoute} replace /> : <Login />
+        isAuthenticated ? <Navigate to={defaultProtectedRoute} replace /> : <TenantOnboardingGate />
       } />
       <Route path="/platform/*" element={<SuperAdmin />} />
 
       {/* Protected routes - require authenticated user (profile guaranteed) */}
       <Route path="/" element={
-        isAuthenticated ? <Navigate to={defaultProtectedRoute} replace /> : <Navigate to="/login" replace />
+        isAuthenticated ? <Navigate to={defaultProtectedRoute} replace /> : <TenantOnboardingGate />
       } />
       
       <Route path="/dashboard" element={
-        isAuthenticated ? (canViewDashboard ? <Layout><Dashboard /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
+        isAuthenticated ? (canViewDashboard ? <Layout><Dashboard /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <TenantOnboardingGate />
       } />
 
       <Route path="/developer/notifications" element={<Navigate to="/platform/notifications" replace />} />
@@ -662,7 +664,9 @@ const App: React.FC = () => {
               <RealtimeProvider>
                 <HashRouter>
                 <SubscriptionReadOnlyProvider>
-                  <AppContent />
+                  <Suspense fallback={<RouteFallback />}>
+                    <TenantOnboardingGuard><AppContent /></TenantOnboardingGuard>
+                  </Suspense>
                 </SubscriptionReadOnlyProvider>
                 <GlobalApiEventWatcher />
                 <NetworkStatusBanner />
