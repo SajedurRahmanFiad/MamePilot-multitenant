@@ -240,7 +240,15 @@ For a tenant schema change:
    ```
 
 5. Review the generated `backend/database/schema-only.sql`, the new migration, and `git diff --check`, then run `npm run release:push`.
-6. On the VPS, pull the release, then apply the production-safe schema file to each tenant database using the project's deployment updater or a controlled tenant-by-tenant operator process. The automatic `UpdateManager` applies `backend/database/schema-only.sql` to the selected tenant database before completing an update.
+6. On the VPS, pull the release, then run the schema updater across active tenant databases:
+
+   ```bash
+   cd /var/www/mamepilot/source
+   php backend/bin/update_tenant_schemas.php
+   ```
+
+   It resolves each active tenant's stored connection details and applies the generated schema file to that tenant. It prints one success line per tenant and exits with an error if any tenant could not be updated. Review every tenant result. The automatic `UpdateManager` also applies `backend/database/schema-only.sql` to its selected tenant database before completing an update.
+
 7. Run the tenant migration runner to record and execute any pending named migrations:
 
    ```bash
@@ -248,7 +256,7 @@ For a tenant schema change:
    php backend/bin/migrate_tenants.php
    ```
 
-   This command visits active tenants with active domains and infrastructure, resolves each tenant database, and runs files in `migrations/` with checksums. It does not itself run `schema-only.sql`. If your deployment did not run the update manager for each tenant, explicitly apply the generated schema-only SQL to each affected tenant database before or as part of the controlled migration rollout. Do not run only `migrate_tenants.php` and assume it applied the generated schema artifact.
+   This command visits active tenants with active domains and infrastructure, resolves each tenant database, and runs files in `migrations/` with checksums. It does not itself run `schema-only.sql`; run `update_tenant_schemas.php` first. Do not run only `migrate_tenants.php` and assume it applied the generated schema artifact.
 
 8. Confirm that the command reports success for every active tenant. Investigate any failure before considering the deployment finished.
 
@@ -293,5 +301,6 @@ Before each deployment, review the changes and confirm the current version. Push
 | `deploy/central-platform-schema.sql` | Central platform database DDL |
 | `backend/bin/platform_install.php` | Applies central schema and initial platform records |
 | `backend/bin/migrate_tenants.php` | Runs pending named migrations across active tenants |
+| `backend/bin/update_tenant_schemas.php` | Applies generated `schema-only.sql` across active tenants |
 | `backend/src/UpdateManager.php` | Automatic updater; applies schema-only SQL to its target tenant database |
 | `scripts/release-push.ps1` | Version bump, frontend build, schema generation, packaging, commit, and push |
