@@ -8,6 +8,8 @@ MamePilot has one shared platform and separate tenant databases. The shared plat
 
 The web server exposes files from `/var/www/mamepilot/public`. The Git checkout and PHP application live at `/var/www/mamepilot/source`. The private `.env` file belongs in the source directory and must never be copied into the public directory, committed to Git, or pasted into support messages. The Nginx configuration, database contents, uploaded logos, and `.env` are server data; a normal code deployment must preserve them.
 
+Uploaded logo files under `uploads/logos/` are operational user content. Keep those files out of Git and release packages; the repository ignores newly generated `.webp` logo uploads.
+
 ## 2. Accounts, tools, and safety
 
 You need a Windows computer with Git, Node.js/npm, and PowerShell, plus the VPS SSH private key at `%USERPROFILE%\.ssh\id_ed25519`. Open PowerShell in the project checkout. Confirm the current directory is the MamePilot repository before running release commands:

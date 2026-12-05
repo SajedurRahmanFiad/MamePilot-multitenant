@@ -26,5 +26,6 @@ dist-ssr
 .env.example
 .env.production
 .env
+**/uploads/logos/*.webp
 !/deploy/cpanel-template/public_html/.env.example
 !/deploy/cpanel-mamepilot-package/public_html/.env.example
