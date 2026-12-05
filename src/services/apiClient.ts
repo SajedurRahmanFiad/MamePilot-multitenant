@@ -37,6 +37,16 @@ function normalizeApiBaseUrl(value: string): string {
 const API_BASE_URL = normalizeApiBaseUrl(RAW_API_BASE_URL);
 const SERVICE_ERROR_CODES = new Set(['SERVICE_EXPIRED', 'SERVICE_RENEWAL_PENDING']);
 
+type PlatformTenantProxy = {
+  action: (action: string, payload?: unknown, options?: ApiActionOptions) => Promise<unknown>;
+  rest: (path: string, options?: ApiRestOptions) => Promise<unknown>;
+};
+let platformTenantProxy: PlatformTenantProxy | null = null;
+
+export function setPlatformTenantProxy(proxy: PlatformTenantProxy | null): void {
+  platformTenantProxy = proxy;
+}
+
 export function apiActionUrl(action: string): string {
   const separator = API_BASE_URL.includes('?') ? '&' : '?';
   return `${API_BASE_URL}${separator}action=${encodeURIComponent(action)}`;
@@ -60,6 +70,7 @@ export function clearAuthToken(): void {
 }
 
 export async function apiAction<T>(action: string, payload?: unknown, options?: ApiActionOptions): Promise<T> {
+  if (platformTenantProxy) return await platformTenantProxy.action(action, payload, options) as T;
   const token = getAuthToken();
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timeoutMs = Math.max(0, Number(options?.timeoutMs || 0));
@@ -173,6 +184,7 @@ function apiRestUrl(path: string): string {
 }
 
 export async function apiRest<T>(path: string, options: ApiRestOptions = {}): Promise<T> {
+  if (platformTenantProxy) return await platformTenantProxy.rest(path, options) as T;
   const token = getAuthToken();
   const method = options.method || 'GET';
   const url = apiRestUrl(path);

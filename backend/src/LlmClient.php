@@ -52,6 +52,21 @@ final class LlmClient
         if (!in_array($feature, self::FEATURES, true)) {
             throw new RuntimeException('Unknown LLM feature assignment.');
         }
+        $shared = $this->sharedSettings();
+        if ($shared !== null) {
+            $assignments = is_array($shared['assignments'] ?? null) ? $shared['assignments'] : [];
+            $configurations = is_array($shared['configurations'] ?? null) ? $shared['configurations'] : [];
+            $byId = [];
+            foreach ($configurations as $item) if (is_array($item) && !empty($item['id'])) $byId[(string) $item['id']] = $item;
+            $selectedId = trim((string) ($assignments[$feature] ?? ''));
+            $selected = $selectedId !== '' ? ($byId[$selectedId] ?? null) : null;
+            if ((!is_array($selected) || empty($selected['enabled'])) && in_array($feature, ['mame_ai_fast', 'mame_ai_reasoning', 'mame_ai_multimodal'], true)) {
+                $fallbackId = trim((string) ($assignments['mame_ai'] ?? ''));
+                $selected = $fallbackId !== '' ? ($byId[$fallbackId] ?? null) : null;
+            }
+            if (!is_array($selected) || empty($selected['enabled'])) throw new RuntimeException('No enabled shared LLM model is assigned to ' . $this->featureLabel($feature) . '. Configure it in Platform Console > Shared settings > LLMs.');
+            return $this->normalizeConfiguration($selected);
+        }
         if (!$this->tableExists('llm_configurations') || !$this->tableExists('llm_feature_assignments')) {
             throw new RuntimeException('LLM settings are not installed. Run the latest database update first.');
         }
@@ -79,6 +94,38 @@ final class LlmClient
         }
 
         return $this->mapConfiguration($row);
+    }
+
+    public function sharedMultimodalConfiguration(?string $id = null): ?array
+    {
+        $shared = $this->sharedSettings();
+        if ($shared === null) return null;
+        $configurations = is_array($shared['multimodalConfigurations'] ?? null) ? $shared['multimodalConfigurations'] : [];
+        $selectedId = trim((string) ($id ?? $shared['multimodalAssignment'] ?? ''));
+        $selected = null;
+        foreach ($configurations as $configuration) {
+            if (!is_array($configuration) || empty($configuration['enabled'])) continue;
+            if ($selectedId !== '' && (string) ($configuration['id'] ?? '') !== $selectedId) continue;
+            $selected = $configuration;
+            break;
+        }
+        if ($selected === null && $id !== null && trim($id) !== '') {
+            return $this->sharedMultimodalConfiguration(null);
+        }
+        if ($selected === null) return null;
+        $normalized = $this->normalizeConfiguration($selected);
+        $normalized['systemPrompt'] = trim((string) ($selected['systemPrompt'] ?? ''));
+        $normalized['temperature'] = max(0, min(2, (float) ($selected['temperature'] ?? 0.1)));
+        $normalized['maxTokens'] = max(64, min(16384, (int) ($selected['maxTokens'] ?? 4096)));
+        $normalized['supportsVision'] = !array_key_exists('supportsVision', $selected) || !empty($selected['supportsVision']);
+        $normalized['supportsAudio'] = !array_key_exists('supportsAudio', $selected) || !empty($selected['supportsAudio']);
+        return $normalized;
+    }
+
+    private function sharedSettings(): ?array
+    {
+        if (TenantContext::tenantId() === null || !filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)) return null;
+        return (new CentralPlatformSettings($this->config))->get('llmSettings');
     }
 
     public function generateForFeature(

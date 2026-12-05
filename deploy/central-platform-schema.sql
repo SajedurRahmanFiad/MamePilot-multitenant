@@ -131,6 +131,8 @@ CREATE TABLE IF NOT EXISTS tenant_subscriptions (
   trial_ends_at DATETIME NULL,
   starts_at DATETIME NOT NULL,
   ends_at DATETIME NULL,
+  monthly_price_override DECIMAL(12,2) NULL,
+  yearly_price_override DECIMAL(12,2) NULL,
   feature_overrides_json LONGTEXT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -140,6 +142,9 @@ CREATE TABLE IF NOT EXISTS tenant_subscriptions (
   CONSTRAINT fk_tenant_subscriptions_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
   CONSTRAINT fk_tenant_subscriptions_plan FOREIGN KEY (plan_id) REFERENCES subscription_plans(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+ALTER TABLE tenant_subscriptions ADD COLUMN IF NOT EXISTS monthly_price_override DECIMAL(12,2) NULL AFTER ends_at;
+ALTER TABLE tenant_subscriptions ADD COLUMN IF NOT EXISTS yearly_price_override DECIMAL(12,2) NULL AFTER monthly_price_override;
 
 CREATE TABLE IF NOT EXISTS provisioning_jobs (
   id VARCHAR(64) NOT NULL,

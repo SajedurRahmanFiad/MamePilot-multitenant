@@ -536,12 +536,16 @@ final class LeadApi extends BaseService
 
     private function mapModel(array $row): array
     {
+        if (isset($row['_shared_model']) && is_array($row['_shared_model'])) return $row['_shared_model'];
         return (new LlmClient($this->database, $this->config))->mapMultimodalConfiguration($row);
     }
 
     private function activeModelRow(array $lead): ?array
     {
         $id = trim((string) ($lead['assigned_model_id'] ?? ''));
+        $sharedModel = (new LlmClient($this->database, $this->config))->sharedMultimodalConfiguration($id !== '' ? $id : null);
+        if ($sharedModel !== null) return ['_shared_model' => $sharedModel];
+        if (TenantContext::tenantId() !== null && filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)) return null;
         if ($id !== '') { $row = $this->database->fetchOne('SELECT * FROM multimodal_llm_configurations WHERE id = :id AND enabled = 1 LIMIT 1', [':id' => $id]); if ($row !== null) return $row; }
         if ($this->tableExists('multimodal_llm_assignments')) {
             $selected = $this->database->fetchOne("SELECT c.* FROM multimodal_llm_assignments a INNER JOIN multimodal_llm_configurations c ON c.id = a.configuration_id WHERE a.id = 'default' AND c.enabled = 1 LIMIT 1");

@@ -26,6 +26,7 @@ const AdminSubscriptions: React.FC = () => {
   const checkoutMutation = useInitiatePipraPayCheckout();
   const [interval, setInterval] = useState<'monthly' | 'yearly'>('monthly');
   const [checkoutMessage, setCheckoutMessage] = useState<string | null>(null);
+  const [replacePaymentModalOpen, setReplacePaymentModalOpen] = useState(false);
   const toast = useToastNotifications();
   const queryClient = useQueryClient();
 
@@ -186,9 +187,19 @@ const AdminSubscriptions: React.FC = () => {
   const [expandedFeatures, setExpandedFeatures] = useState<Set<string>>(new Set());
   const toggleFeature = (key: string) => setExpandedFeatures((prev) => { const next = new Set(prev); next.has(key) ? next.delete(key) : next.add(key); return next; });
 
-  const startCheckout = async () => {
+  const startCheckout = async (replaceProcessingPayment = false) => {
+    if (processingPayment && !replaceProcessingPayment) {
+      setReplacePaymentModalOpen(true);
+      return;
+    }
     try {
-      const result = await checkoutMutation.mutateAsync({ interval, amount: selectedAmount });
+      const result = await checkoutMutation.mutateAsync({ interval, amount: selectedAmount, replaceProcessingPayment });
+      if (result.alreadyPaid) {
+        setReplacePaymentModalOpen(false);
+        await queryClient.invalidateQueries({ queryKey: ['service-subscription'], exact: false });
+        toast.success(`${result.message || 'This payment was already received.'}${result.transactionId ? ` Transaction ID: ${result.transactionId}` : ''}`);
+        return;
+      }
       if (result.checkoutUrl) {
         // Redirect the user to the PipraPay gateway page
         window.location.href = result.checkoutUrl;
@@ -400,10 +411,10 @@ const AdminSubscriptions: React.FC = () => {
             onClick={startCheckout}
             variant="primary"
             size="lg"
-            disabled={selectedAmount <= 0 || checkoutMutation.isPending || processingPayment}
+            disabled={selectedAmount <= 0 || checkoutMutation.isPending}
             className="w-full"
           >
-            {checkoutMutation.isPending ? 'Redirecting to Gateway...' : processingPayment ? 'Payment Processing...' : (
+            {checkoutMutation.isPending ? 'Checking payment...' : processingPayment ? 'Start another payment...' : (
               <span className="inline-flex items-center gap-2">
                 <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
@@ -413,9 +424,21 @@ const AdminSubscriptions: React.FC = () => {
             )}
           </Button>
           {processingPayment && (
-            <p className="mt-3 text-center text-sm text-gray-400">A renewal payment is already in progress. Please wait for verification to complete.</p>
+            <p className="mt-3 text-center text-sm text-gray-400">A renewal payment is already processing. Starting another checkout will first verify or cancel it.</p>
           )}
         </div>
+        {replacePaymentModalOpen && (
+          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !checkoutMutation.isPending) setReplacePaymentModalOpen(false); }}>
+            <section role="dialog" aria-modal="true" aria-labelledby="replace-payment-title" className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+              <h2 id="replace-payment-title" className="text-lg font-black text-gray-900">Replace the processing payment?</h2>
+              <p className="mt-3 text-sm leading-6 text-gray-600">We will check the current transaction first. If it has already been paid, no new payment will be created and its transaction ID will be retained. If it is still pending, we will cancel it and open a new checkout.</p>
+              <div className="mt-6 flex justify-end gap-3">
+                <Button type="button" variant="outline" disabled={checkoutMutation.isPending} onClick={() => setReplacePaymentModalOpen(false)}>Keep current payment</Button>
+                <Button type="button" variant="primary" loading={checkoutMutation.isPending} onClick={() => void startCheckout(true)}>Cancel it and continue</Button>
+              </div>
+            </section>
+          </div>
+        )}
       </section>
 
       {/* ── Inactive / Available Features ── */}

@@ -2651,9 +2651,9 @@ export function useUpdatePaymentGatewaySettings(): UseMutationResult<PaymentGate
 }
 
 export function useInitiatePipraPayCheckout(): UseMutationResult<
-  { checkoutUrl: string; localReference: string; gatewayPaymentId?: string | null },
+  { checkoutUrl?: string | null; localReference: string; gatewayPaymentId?: string | null; alreadyPaid?: boolean; transactionId?: string; message?: string },
   Error,
-  { interval: 'monthly' | 'yearly'; amount: number },
+  { interval: 'monthly' | 'yearly'; amount: number; replaceProcessingPayment?: boolean },
   unknown
 > {
   const queryClient = useQueryClient();

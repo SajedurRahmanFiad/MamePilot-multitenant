@@ -69,18 +69,27 @@ const newMultimodalConfiguration = (): MultimodalLlmConfiguration => ({
 
 const inputClass = 'w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm font-semibold text-gray-800 outline-none transition focus:border-[#3c5a82] focus:bg-white focus:ring-2 focus:ring-[#3c5a82]/10';
 
-const LlmSettingsPanel: React.FC = () => {
+type LlmSettingsPanelProps = {
+  platformMode?: boolean;
+  platformSettings?: LlmSettings;
+  onPlatformSave?: (settings: LlmSettings) => Promise<LlmSettings>;
+  onPlatformDiscover?: (configuration: LlmConfiguration) => Promise<string[]>;
+};
+
+const LlmSettingsPanel: React.FC<LlmSettingsPanelProps> = ({ platformMode = false, platformSettings, onPlatformSave, onPlatformDiscover }) => {
   const { settings: capabilitySettings } = useCapabilities();
   const toast = useToastNotifications();
-  const { data, isPending } = useLlmSettings(true);
+  const { data, isPending: loadingTenantSettings } = useLlmSettings(!platformMode);
   const updateSettings = useUpdateLlmSettings();
   const [form, setForm] = useState<LlmSettings>(EMPTY_SETTINGS);
   const [modelsById, setModelsById] = useState<Record<string, string[]>>({});
   const [loadingModelsId, setLoadingModelsId] = useState<string | null>(null);
 
   useEffect(() => {
-    if (data) setForm({ ...EMPTY_SETTINGS, ...data, multimodalConfigurations: data.multimodalConfigurations || [], multimodalAssignment: data.multimodalAssignment || null });
-  }, [data]);
+    const settings = platformMode ? (platformSettings || EMPTY_SETTINGS) : data;
+    if (settings) setForm({ ...EMPTY_SETTINGS, ...settings, multimodalConfigurations: settings.multimodalConfigurations || [], multimodalAssignment: settings.multimodalAssignment || null });
+  }, [data, platformMode, platformSettings]);
+  const isPending = platformMode ? false : loadingTenantSettings;
 
   const selectableConfigurations = useMemo(
     () => form.configurations.filter((configuration) => configuration.enabled && configuration.model.trim()),
@@ -151,10 +160,10 @@ const LlmSettingsPanel: React.FC = () => {
   const loadModels = async (configuration: LlmConfiguration) => {
     setLoadingModelsId(configuration.id);
     try {
-      const result = await discoverLlmModels(configuration);
-      setModelsById((current) => ({ ...current, [configuration.id]: result.models }));
-      if (result.models.length === 0) toast.warning('The provider returned no compatible models. You can still enter a model id manually.');
-      else toast.success(`Loaded ${result.models.length} models from ${PROVIDERS.find((item) => item.id === configuration.provider)?.label}.`);
+      const models = onPlatformDiscover ? await onPlatformDiscover(configuration) : (await discoverLlmModels(configuration)).models;
+      setModelsById((current) => ({ ...current, [configuration.id]: models }));
+      if (models.length === 0) toast.warning('The provider returned no compatible models. You can still enter a model id manually.');
+      else toast.success(`Loaded ${models.length} models from ${PROVIDERS.find((item) => item.id === configuration.provider)?.label}.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not load models from this provider.');
     } finally {
@@ -165,7 +174,7 @@ const LlmSettingsPanel: React.FC = () => {
   const save = async () => {
     const toastId = toast.loading('Saving LLM profiles and feature assignments...');
     try {
-      const saved = await updateSettings.mutateAsync(form);
+      const saved = onPlatformSave ? await onPlatformSave(form) : await updateSettings.mutateAsync(form);
       setForm(saved);
       toast.update(toastId, 'LLM settings saved.', 'success');
     } catch (error) {

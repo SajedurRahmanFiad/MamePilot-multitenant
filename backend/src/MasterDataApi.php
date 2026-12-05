@@ -9,6 +9,7 @@ use Throwable;
 final class MasterDataApi extends BaseService
 {
     private bool $capabilitySettingsRuntimeSchemaChecked = false;
+    private bool $centralTenantPriceOverrideSchemaChecked = false;
     private ?bool $batchesTableExists = null;
     /** @var array<int, array{id: string, name: string, phone: string, email: ?string}>|null */
     private ?array $sharedDeveloperAccounts = null;
@@ -182,6 +183,7 @@ final class MasterDataApi extends BaseService
             $status['maintenanceEnabled'] = !empty($status['maintenanceEnabled'] ?? $status['enabled'] ?? false);
             if (!empty($status['endsAt']) && strtotime((string) $status['endsAt']) <= time()) $status['maintenanceEnabled'] = false;
             $status['maintenanceModeEnabled'] = $status['maintenanceEnabled'];
+            $status['sharedPlatformMaintenance'] = true;
             return $status;
         }
         if ($this->isCentralTenantRequest()) return $this->localMaintenanceStatus(null);
@@ -2945,6 +2947,8 @@ $payload = [
     public function fetchLlmSettings(array $params = []): array
     {
         $this->requireDeveloperUser();
+        $sharedSettings = $this->centralSharedSetting('llmSettings');
+        if ($sharedSettings !== null) return $sharedSettings;
         $assignments = array_fill_keys(LlmClient::features(), null);
         $multimodalConfigurations = [];
         $multimodalAssignment = null;
@@ -3370,6 +3374,7 @@ $payload = [
         }
 
         $interval = trim((string) ($params['interval'] ?? 'monthly')) === 'yearly' ? 'yearly' : 'monthly';
+        $this->expireStalePipraPaySubscriptionPayments();
         $capabilitySettings = $this->fetchCapabilitySettings();
         $pricing = is_array($capabilitySettings['pricingMetadata'] ?? null) ? $capabilitySettings['pricingMetadata'] : [];
         $centralPlan = $this->centralTenantPlan();
@@ -3393,14 +3398,75 @@ $payload = [
         $settings = $this->tableExists('service_subscription_settings') ? $this->database->fetchOne('SELECT * FROM service_subscription_settings LIMIT 1') : null;
         $billingVersion = max(1, (int) ($settings['billing_version'] ?? 1));
         $existingPayment = $this->database->fetchOne(
-            "SELECT status FROM service_subscription_payments WHERE billing_version = :billing_version AND status IN ('processing', 'approved') ORDER BY submitted_at DESC LIMIT 1",
+            "SELECT id, status, local_reference, gateway_payment_id, transaction_id
+             FROM service_subscription_payments
+             WHERE billing_version = :billing_version AND status IN ('processing', 'approved')
+             ORDER BY submitted_at DESC LIMIT 1",
             [':billing_version' => $billingVersion]
         );
         if ($existingPayment !== null) {
             $existingStatus = strtolower((string) ($existingPayment['status'] ?? 'processing'));
-            throw new RuntimeException($existingStatus === 'approved'
-                ? 'This subscription period has already been paid.'
-                : 'A subscription payment is already processing.');
+            $existingTransactionId = trim((string) ($existingPayment['gateway_payment_id'] ?? $existingPayment['transaction_id'] ?? ''));
+            $existingReference = trim((string) ($existingPayment['local_reference'] ?? ''));
+            if ($existingStatus === 'approved') {
+                return [
+                    'checkoutUrl' => null,
+                    'localReference' => $existingReference,
+                    'gatewayPaymentId' => $existingTransactionId,
+                    'alreadyPaid' => true,
+                    'transactionId' => $existingTransactionId,
+                    'message' => 'This subscription period has already been paid. No new payment was created.',
+                ];
+            }
+            if (empty($params['replaceProcessingPayment'])) {
+                throw new RuntimeException('A subscription payment is already processing. Confirm replacement before starting another checkout.');
+            }
+            if (trim((string) ($existingPayment['gateway_payment_id'] ?? '')) === '') {
+                throw new RuntimeException('The current payment cannot be verified yet. Please try again shortly before starting another checkout.');
+            }
+
+            $verification = $this->verifyPipraPayPayment([
+                'ppId' => (string) $existingPayment['gateway_payment_id'],
+                'reference' => $existingReference,
+            ]);
+            if (!empty($verification['paid'])) {
+                return [
+                    'checkoutUrl' => null,
+                    'localReference' => (string) ($verification['reference'] ?? $existingReference),
+                    'gatewayPaymentId' => $existingTransactionId,
+                    'alreadyPaid' => true,
+                    'transactionId' => $existingTransactionId,
+                    'message' => 'The previous payment was received. No new payment was created.',
+                ];
+            }
+            if (($verification['paymentOutcome'] ?? '') === 'pending') {
+                $cancelledAt = $this->database->nowUtc();
+                $cancelledCount = $this->database->execute(
+                    "UPDATE service_subscription_payments
+                     SET status = 'cancelled', processed_at = :processed_at, updated_at = :updated_at
+                     WHERE id = :id AND status = 'processing'",
+                    [':processed_at' => $cancelledAt, ':updated_at' => $cancelledAt, ':id' => (string) $existingPayment['id']]
+                );
+                if ($cancelledCount === 0) {
+                    $latestStatus = $this->database->fetchOne(
+                        'SELECT status FROM service_subscription_payments WHERE id = :id LIMIT 1',
+                        [':id' => (string) $existingPayment['id']]
+                    );
+                    if (strtolower((string) ($latestStatus['status'] ?? '')) === 'approved') {
+                        return [
+                            'checkoutUrl' => null,
+                            'localReference' => $existingReference,
+                            'gatewayPaymentId' => $existingTransactionId,
+                            'alreadyPaid' => true,
+                            'transactionId' => $existingTransactionId,
+                            'message' => 'The previous payment was received. No new payment was created.',
+                        ];
+                    }
+                    throw new RuntimeException('The current payment changed while it was being verified. Refresh and try again.');
+                }
+            } elseif (!in_array(($verification['paymentOutcome'] ?? ''), ['failed', 'canceled', 'cancelled'], true)) {
+                throw new RuntimeException('The current payment could not be confirmed as pending. No replacement was started.');
+            }
         }
         $reference = 'SUB-' . strtoupper(substr($this->uuid4(), 0, 12));
 
@@ -4094,11 +4160,27 @@ $payload = [
         if ($tenantId === null || $planId === '') return;
 
         $cycle = trim((string) ($payment['billing_interval'] ?? 'monthly')) === 'yearly' ? 'yearly' : 'monthly';
+        $platform = new PlatformDatabase($this->config);
+        $this->ensureCentralTenantPriceOverrideColumns($platform);
+        $planPricing = $platform->fetchOne(
+            'SELECT COALESCE(s.monthly_price_override, p.monthly_price) AS monthly_price,
+                    COALESCE(s.yearly_price_override, p.yearly_price) AS yearly_price
+             FROM tenant_subscriptions s JOIN subscription_plans p ON p.id = s.plan_id
+             WHERE s.tenant_id = :tenant_id AND s.plan_id = :plan_id LIMIT 1',
+            [':tenant_id' => $tenantId, ':plan_id' => $planId]
+        );
+        if (is_array($planPricing)) {
+            $paidAmount = (float) ($payment['amount'] ?? 0);
+            $matchesMonthly = abs($paidAmount - (float) ($planPricing['monthly_price'] ?? 0)) < 0.01;
+            $matchesYearly = abs($paidAmount - (float) ($planPricing['yearly_price'] ?? 0)) < 0.01;
+            if ($matchesYearly && !$matchesMonthly) $cycle = 'yearly';
+            elseif ($matchesMonthly && !$matchesYearly) $cycle = 'monthly';
+        }
         $interval = $cycle === 'yearly' ? 'YEAR' : 'MONTH';
-        (new PlatformDatabase($this->config))->execute(
+        $platform->execute(
             "UPDATE tenant_subscriptions
              SET status = 'active', billing_cycle = :cycle, trial_ends_at = NULL,
-                 ends_at = DATE_ADD(GREATEST(COALESCE(ends_at, UTC_TIMESTAMP()), UTC_TIMESTAMP()), INTERVAL 1 {$interval}),
+                 ends_at = DATE_ADD(GREATEST(COALESCE(ends_at, trial_ends_at, UTC_TIMESTAMP()), UTC_TIMESTAMP()), INTERVAL 1 {$interval}),
                  updated_at = UTC_TIMESTAMP()
              WHERE tenant_id = :tenant_id AND plan_id = :plan_id",
             [':cycle' => $cycle, ':tenant_id' => $tenantId, ':plan_id' => $planId]
@@ -5623,6 +5705,7 @@ PROMPT;
      */
     private function buildServiceSubscriptionOverview(array $user): array
     {
+        $this->expireStalePipraPaySubscriptionPayments();
         $state = $this->serviceLifecycle()->getState();
         $centralPlan = $this->centralTenantPlan();
         $settingsRow = $this->tableExists('service_subscription_settings')
@@ -6686,17 +6769,30 @@ PROMPT;
             throw new RuntimeException('Tenant subscription management is available from a centrally managed tenant.');
         }
         $platform = new PlatformDatabase($this->config);
+        $this->ensureCentralTenantPriceOverrideColumns($platform);
+        $slug = strtolower(trim((string) ($params['slug'] ?? '')));
+        $where = 'WHERE t.deleted_at IS NULL';
+        $bindings = [];
+        if ($slug !== '') {
+            if (!preg_match('/^[a-z0-9][a-z0-9-]{0,98}$/', $slug)) throw new RuntimeException('A valid tenant slug is required.');
+            $where .= ' AND t.slug = :slug';
+            $bindings[':slug'] = $slug;
+        }
         $rows = $platform->fetchAll(
             'SELECT t.slug, t.name AS tenant_name, t.status AS tenant_status, d.hostname,
                     s.status AS subscription_status, s.billing_cycle, s.trial_ends_at, s.ends_at,
-                    s.feature_overrides_json, p.id AS plan_id, p.plan_key, p.name AS plan_name,
-                    p.monthly_price, p.yearly_price, p.features_json
+                    s.feature_overrides_json, s.monthly_price_override, s.yearly_price_override,
+                    p.id AS plan_id, p.plan_key, p.name AS plan_name,
+                    COALESCE(s.monthly_price_override, p.monthly_price) AS monthly_price,
+                    COALESCE(s.yearly_price_override, p.yearly_price) AS yearly_price,
+                    p.monthly_price AS plan_monthly_price, p.yearly_price AS plan_yearly_price, p.features_json
              FROM tenants t
              LEFT JOIN tenant_domains d ON d.tenant_id = t.id AND d.is_primary = 1
              LEFT JOIN tenant_subscriptions s ON s.tenant_id = t.id
              LEFT JOIN subscription_plans p ON p.id = s.plan_id
-             WHERE t.deleted_at IS NULL
-             ORDER BY t.name ASC'
+             ' . $where . '
+             ORDER BY t.name ASC',
+            $bindings
         );
         $tenants = [];
         foreach ($rows as $row) {
@@ -6724,6 +6820,10 @@ PROMPT;
                 'planName' => (string) ($row['plan_name'] ?? ''),
                 'monthlyPrice' => (float) ($row['monthly_price'] ?? 0),
                 'yearlyPrice' => (float) ($row['yearly_price'] ?? 0),
+                'monthlyPriceOverride' => $row['monthly_price_override'] !== null ? (float) $row['monthly_price_override'] : null,
+                'yearlyPriceOverride' => $row['yearly_price_override'] !== null ? (float) $row['yearly_price_override'] : null,
+                'planMonthlyPrice' => (float) ($row['plan_monthly_price'] ?? 0),
+                'planYearlyPrice' => (float) ($row['plan_yearly_price'] ?? 0),
                 'planFeatures' => $planFeatures,
                 'featureOverrides' => $overrides,
                 'effectiveFeatures' => $effectiveFeatures,
@@ -6766,6 +6866,164 @@ PROMPT;
             [':overrides' => $overrideJson, ':tenant_id' => (string) $tenant['id']]
         );
         return ['ok' => true];
+    }
+
+    public function updateDeveloperTenantSubscriptionRenewalDate(array $params): array
+    {
+        $this->requireDeveloperUser();
+        if (!$this->isCentralTenantRequest()) {
+            throw new RuntimeException('Tenant subscription management is available from a centrally managed tenant.');
+        }
+        $slug = strtolower(trim((string) ($params['slug'] ?? '')));
+        $renewalDate = trim((string) ($params['renewalDate'] ?? ''));
+        if (!preg_match('/^[a-z0-9][a-z0-9-]{0,98}$/', $slug)) {
+            throw new RuntimeException('A valid tenant slug is required.');
+        }
+        $date = \DateTimeImmutable::createFromFormat('!Y-m-d', $renewalDate, new \DateTimeZone('UTC'));
+        if (!$date || $date->format('Y-m-d') !== $renewalDate) {
+            throw new RuntimeException('Choose a valid renewal date.');
+        }
+
+        $platform = new PlatformDatabase($this->config);
+        $tenant = $platform->fetchOne(
+            'SELECT t.id, s.status AS subscription_status
+             FROM tenants t
+             LEFT JOIN tenant_subscriptions s ON s.tenant_id = t.id
+             WHERE t.slug = :slug AND t.deleted_at IS NULL LIMIT 1',
+            [':slug' => $slug]
+        );
+        if (!is_array($tenant)) throw new RuntimeException('Tenant slug is not registered on this platform.');
+        if (!array_key_exists('subscription_status', $tenant) || $tenant['subscription_status'] === null) {
+            throw new RuntimeException('Assign a subscription plan to this tenant before changing its renewal date.');
+        }
+
+        $isTrial = strtolower((string) $tenant['subscription_status']) === 'trial';
+        $dateColumn = $isTrial ? 'trial_ends_at' : 'ends_at';
+        $otherDateColumn = $isTrial ? 'ends_at' : 'trial_ends_at';
+        $platform->execute(
+            "UPDATE tenant_subscriptions
+             SET {$dateColumn} = :renewal_at, {$otherDateColumn} = NULL, updated_at = UTC_TIMESTAMP()
+             WHERE tenant_id = :tenant_id",
+            [':renewal_at' => $date->format('Y-m-d') . ' 23:59:59', ':tenant_id' => (string) $tenant['id']]
+        );
+        return ['ok' => true, 'renewalDate' => $renewalDate];
+    }
+
+    public function updateDeveloperTenantSubscriptionPricing(array $params): array
+    {
+        $this->requireDeveloperUser();
+        if (!$this->isCentralTenantRequest()) {
+            throw new RuntimeException('Tenant subscription management is available from a centrally managed tenant.');
+        }
+        $slug = strtolower(trim((string) ($params['slug'] ?? '')));
+        if (!preg_match('/^[a-z0-9][a-z0-9-]{0,98}$/', $slug)) {
+            throw new RuntimeException('A valid tenant slug is required.');
+        }
+        foreach (['monthlyPrice', 'yearlyPrice'] as $field) {
+            if (!isset($params[$field]) || !is_numeric($params[$field]) || (float) $params[$field] < 0) {
+                throw new RuntimeException('Enter valid non-negative monthly and yearly prices.');
+            }
+        }
+
+        $platform = new PlatformDatabase($this->config);
+        $this->ensureCentralTenantPriceOverrideColumns($platform);
+        $tenant = $platform->fetchOne(
+            'SELECT t.id, p.monthly_price, p.yearly_price
+             FROM tenants t
+             LEFT JOIN tenant_subscriptions s ON s.tenant_id = t.id
+             LEFT JOIN subscription_plans p ON p.id = s.plan_id
+             WHERE t.slug = :slug AND t.deleted_at IS NULL LIMIT 1',
+            [':slug' => $slug]
+        );
+        if (!is_array($tenant)) throw new RuntimeException('Tenant slug is not registered on this platform.');
+        if ($tenant['monthly_price'] === null || $tenant['yearly_price'] === null) {
+            throw new RuntimeException('Assign a subscription plan to this tenant before changing its prices.');
+        }
+
+        $monthlyPrice = round((float) $params['monthlyPrice'], 2);
+        $yearlyPrice = round((float) $params['yearlyPrice'], 2);
+        $planMonthlyPrice = (float) $tenant['monthly_price'];
+        $planYearlyPrice = (float) $tenant['yearly_price'];
+        $platform->execute(
+            'UPDATE tenant_subscriptions
+             SET monthly_price_override = :monthly_price, yearly_price_override = :yearly_price,
+                 updated_at = UTC_TIMESTAMP()
+             WHERE tenant_id = :tenant_id',
+            [
+                ':monthly_price' => abs($monthlyPrice - $planMonthlyPrice) < 0.01 ? null : $this->formatMoney($monthlyPrice),
+                ':yearly_price' => abs($yearlyPrice - $planYearlyPrice) < 0.01 ? null : $this->formatMoney($yearlyPrice),
+                ':tenant_id' => (string) $tenant['id'],
+            ]
+        );
+        return ['ok' => true, 'monthlyPrice' => $monthlyPrice, 'yearlyPrice' => $yearlyPrice];
+    }
+
+    private function expireStalePipraPaySubscriptionPayments(): void
+    {
+        if (!$this->tableExists('service_subscription_payments')) return;
+        $stalePayments = $this->database->fetchAll(
+            "SELECT id, local_reference, gateway_payment_id
+             FROM service_subscription_payments
+             WHERE status = 'processing' AND gateway_name = 'piprapay'
+               AND submitted_at <= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 15 MINUTE)
+             ORDER BY submitted_at ASC LIMIT 20"
+        );
+        foreach ($stalePayments as $payment) {
+            $gatewayPaymentId = trim((string) ($payment['gateway_payment_id'] ?? ''));
+            if ($gatewayPaymentId === '') continue;
+            try {
+                $verification = $this->verifyAndApplyPipraPayPayment(
+                    $gatewayPaymentId,
+                    trim((string) ($payment['local_reference'] ?? ''))
+                );
+                if (($verification['paymentOutcome'] ?? '') !== 'pending') continue;
+                $now = $this->database->nowUtc();
+                $this->database->execute(
+                    "UPDATE service_subscription_payments
+                     SET status = 'cancelled', processed_at = :processed_at, updated_at = :updated_at
+                     WHERE id = :id AND status = 'processing'",
+                    [':processed_at' => $now, ':updated_at' => $now, ':id' => (string) $payment['id']]
+                );
+            } catch (\Throwable $error) {
+                // Keep the payment unresolved if the gateway cannot confirm its status.
+            }
+        }
+    }
+
+    private function ensureCentralTenantPriceOverrideColumns(PlatformDatabase $platform): void
+    {
+        if ($this->centralTenantPriceOverrideSchemaChecked) return;
+
+        $columns = $platform->fetchAll(
+            'SELECT COLUMN_NAME FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :table_name
+               AND COLUMN_NAME IN (:monthly_column, :yearly_column)',
+            [
+                ':table_name' => 'tenant_subscriptions',
+                ':monthly_column' => 'monthly_price_override',
+                ':yearly_column' => 'yearly_price_override',
+            ]
+        );
+        $existing = array_fill_keys(array_map(static fn(array $row): string => (string) ($row['COLUMN_NAME'] ?? ''), $columns), true);
+        $ensureColumn = static function (string $column, string $statement) use ($platform): void {
+            try {
+                $platform->execute($statement);
+            } catch (Throwable $error) {
+                $present = $platform->fetchOne(
+                    'SELECT COLUMN_NAME FROM information_schema.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :table_name AND COLUMN_NAME = :column_name LIMIT 1',
+                    [':table_name' => 'tenant_subscriptions', ':column_name' => $column]
+                );
+                if ($present === null) throw $error;
+            }
+        };
+        if (!isset($existing['monthly_price_override'])) {
+            $ensureColumn('monthly_price_override', 'ALTER TABLE tenant_subscriptions ADD COLUMN monthly_price_override DECIMAL(12,2) NULL AFTER ends_at');
+        }
+        if (!isset($existing['yearly_price_override'])) {
+            $ensureColumn('yearly_price_override', 'ALTER TABLE tenant_subscriptions ADD COLUMN yearly_price_override DECIMAL(12,2) NULL AFTER monthly_price_override');
+        }
+        $this->centralTenantPriceOverrideSchemaChecked = true;
     }
 
     public function saveServiceSubscriptionSettings(array $params): array
@@ -7592,8 +7850,12 @@ PROMPT;
     private function centralTenantPlan(): ?array
     {
         if (TenantContext::tenantId() === null || !filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)) return null;
-        $row = (new PlatformDatabase($this->config))->fetchOne(
-            'SELECT p.id AS plan_id, p.plan_key, p.name AS plan_name, p.monthly_price, p.yearly_price,
+        $platform = new PlatformDatabase($this->config);
+        $this->ensureCentralTenantPriceOverrideColumns($platform);
+        $row = $platform->fetchOne(
+            'SELECT p.id AS plan_id, p.plan_key, p.name AS plan_name,
+                    COALESCE(s.monthly_price_override, p.monthly_price) AS monthly_price,
+                    COALESCE(s.yearly_price_override, p.yearly_price) AS yearly_price,
                     p.features_json, s.feature_overrides_json, s.status AS subscription_status,
                     s.billing_cycle, s.trial_ends_at, s.ends_at
              FROM tenant_subscriptions s JOIN subscription_plans p ON p.id = s.plan_id

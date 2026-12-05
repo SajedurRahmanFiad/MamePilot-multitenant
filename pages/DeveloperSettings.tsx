@@ -11,9 +11,8 @@ import { hasAdminAccess, type DeploymentScope, type PaymentGatewaySettings, type
 import { theme } from '../theme';
 import { compressImage, formatDateTime } from '../utils';
 import { DEFAULT_MAINTENANCE_CONTENT } from '../src/config/maintenance';
-import LlmSettingsPanel from '../components/LlmSettingsPanel';
 
-type TabId = 'copyright' | 'payment-gateway' | 'fraud-checker' | 'maintenance' | 'llms' | 'agent' | 'business_growth' | 'email' | 'awajdigital' | 'sms-service' | 'api' | 'update';
+type TabId = 'copyright' | 'payment-gateway' | 'fraud-checker' | 'maintenance' | 'agent' | 'business_growth' | 'email' | 'awajdigital' | 'sms-service' | 'api' | 'update';
 type DeveloperUpdateSettings = { enabled: boolean; method: 'git' | 'package'; currentVersion: string };
 type ManualUpdateResult = { updated: boolean; method: string; localVersion: string | null; remoteVersion: string | null; schema: string | null; updatedAt: string };
 type ApiKeyScope =
@@ -128,7 +127,7 @@ const emptyVoiceSurveyIntegration: VoiceSurveyIntegrationSettings = {
 };
 const emptySmsSettings: SmsSettings = { apiKey: '', autoEnabled: false, sendTiming: 'after_order', callStatuses: [], templates: {} };
 
-const DeveloperSettings: React.FC = () => {
+const DeveloperSettings: React.FC<{ platformMode?: boolean }> = ({ platformMode = false }) => {
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const toast = useToastNotifications();
@@ -181,7 +180,7 @@ const DeveloperSettings: React.FC = () => {
   const [manualUpdateResult, setManualUpdateResult] = useState<ManualUpdateResult | null>(null);
 
   const urlTab = searchParams.get('tab');
-  const tabIds: TabId[] = ['copyright', 'llms', 'agent', 'business_growth', 'awajdigital', 'sms-service', 'api', 'update'];
+  const tabIds: TabId[] = ['copyright', 'agent', 'business_growth', 'awajdigital', 'sms-service', 'api', ...(!platformMode ? ['update' as const] : [])];
   const [activeTab, setActiveTab] = useState<TabId>(tabIds.includes(urlTab as TabId) ? (urlTab as TabId) : 'copyright');
   const [gatewayForm, setGatewayForm] = useState<PaymentGatewaySettings>(emptyGateway);
   const [fraudSettings, setFraudSettings] = useState<{ provider: 'bdcourier' | 'fraudspy'; apiKey: string; fraudspyApiKey: string }>({
@@ -270,7 +269,7 @@ const DeveloperSettings: React.FC = () => {
   useEffect(() => { if (smsSettingsData) setSmsForm(smsSettingsData); }, [smsSettingsData]);
 
   useEffect(() => {
-    if (activeTab !== 'update' || user?.role !== 'Developer') return;
+    if (platformMode || activeTab !== 'update' || user?.role !== 'Developer') return;
     let isCurrent = true;
     setLoadingUpdateSettings(true);
     apiAction<DeveloperUpdateSettings>('getDeveloperUpdateSettings')
@@ -608,13 +607,12 @@ const DeveloperSettings: React.FC = () => {
 
   const tabs: Array<{ id: TabId; label: string }> = [
     { id: 'copyright', label: 'Copyright' },
-    { id: 'llms', label: 'LLMs' },
     { id: 'agent', label: 'Mame AI' },
     { id: 'business_growth', label: 'Business Growth' },
     { id: 'awajdigital', label: 'AwajDigital' },
     { id: 'sms-service', label: 'SMS Service' },
     { id: 'api', label: 'API' },
-    { id: 'update', label: 'Update' },
+    ...(!platformMode ? [{ id: 'update' as const, label: 'Update' }] : []),
   ];
 
   return (
@@ -1027,7 +1025,6 @@ const DeveloperSettings: React.FC = () => {
             </section>
           )}
 
-          {activeTab === 'llms' && <LlmSettingsPanel />}
 
           {activeTab === 'agent' && (
             <section className="rounded-2xl border border-gray-100 bg-white p-8 shadow-sm space-y-6">

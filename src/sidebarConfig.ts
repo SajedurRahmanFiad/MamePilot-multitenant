@@ -310,42 +310,6 @@ const rawSidebarConfig: SidebarConfigItem[] = [
     icon: ICONS.Settings,
     visible: ({ can }) => can('settings.view'),
   },
-  {
-    key: 'developer',
-    label: 'Developer-only',
-    icon: ICONS.AlertCircle,
-    visible: ({ isAdminAccessUser, isDeveloper }) => isAdminAccessUser && isDeveloper,
-    children: [
-      {
-        key: 'developer_settings',
-        label: 'Settings',
-        to: '/developer/settings',
-        icon: ICONS.Settings,
-        visible: () => true,
-      },
-      {
-        key: 'developer_subscriptions',
-        label: 'Subscriptions',
-        to: '/developer/subscriptions',
-        icon: ICONS.Bell,
-        visible: () => true,
-      },
-      {
-        key: 'developer_notes',
-        label: 'Notes',
-        to: '/developer/notes',
-        icon: ICONS.Edit,
-        visible: () => true,
-      },
-      {
-        key: 'developer_webhooks',
-        label: 'Webhooks',
-        to: '/developer/webhooks',
-        icon: ICONS.Courier,
-        visible: () => true,
-      },
-    ],
-  },
 ];
 
 const filterSidebarItems = (

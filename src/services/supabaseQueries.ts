@@ -395,8 +395,8 @@ export type OrderCogsBackfillStatus = { enabled: boolean; available: boolean; mi
 export async function fetchOrderCogsBackfillStatus(): Promise<OrderCogsBackfillStatus> { return call<OrderCogsBackfillStatus>('fetchOrderCogsBackfillStatus'); }
 export async function backfillOrderCogsExpenses(limit: number = 200): Promise<OrderCogsBackfillStatus & { generatedTransactions: number; zeroCostOrders: number; }> { return call<any>('backfillOrderCogsExpenses', { limit }, { timeoutMs: 60000 }); }
 export async function fetchCapabilitySettings(): Promise<CapabilitySettings> { return call<CapabilitySettings>('fetchCapabilitySettings'); }
-export async function fetchDeveloperTenantSubscriptions(): Promise<{ tenants: Array<Record<string, any>> }> {
-  return call<{ tenants: Array<Record<string, any>> }>('fetchDeveloperTenantSubscriptions');
+export async function fetchDeveloperTenantSubscriptions(slug?: string): Promise<{ tenants: Array<Record<string, any>> }> {
+  return call<{ tenants: Array<Record<string, any>> }>('fetchDeveloperTenantSubscriptions', slug ? { slug } : {});
 }
 export async function saveDeveloperTenantSubscriptionOverrides(payload: {
   slug: string;
@@ -405,12 +405,20 @@ export async function saveDeveloperTenantSubscriptionOverrides(payload: {
 }): Promise<{ ok: boolean }> {
   return call<{ ok: boolean }>('saveDeveloperTenantSubscriptionOverrides', payload);
 }
+export async function updateDeveloperTenantSubscriptionRenewalDate(payload: { slug: string; renewalDate: string }): Promise<{ ok: boolean; renewalDate: string }> {
+  return call<{ ok: boolean; renewalDate: string }>('updateDeveloperTenantSubscriptionRenewalDate', payload);
+}
+export async function updateDeveloperTenantSubscriptionPricing(payload: { slug: string; monthlyPrice: number; yearlyPrice: number }): Promise<{ ok: boolean; monthlyPrice: number; yearlyPrice: number }> {
+  return call<{ ok: boolean; monthlyPrice: number; yearlyPrice: number }>('updateDeveloperTenantSubscriptionPricing', payload);
+}
 export async function updateCapabilitySettings(updates: Partial<CapabilitySettings>): Promise<CapabilitySettings> { return call<CapabilitySettings>('updateCapabilitySettings', updates); }
 export type MaintenanceStatus = {
   /** Whether maintenance applies to this deployment. */
   maintenanceEnabled: boolean;
   /** Whether the central maintenance rule is enabled for any audience. */
   maintenanceModeEnabled: boolean;
+  /** The platform-wide setting applies to every tenant role, including developers. */
+  sharedPlatformMaintenance?: boolean;
   targetDeployments: string[];
   deploymentScope: 'all' | 'include' | 'exclude';
   imageUrl: string;

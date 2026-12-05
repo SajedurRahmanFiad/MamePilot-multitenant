@@ -338,12 +338,6 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
     if (pathname.startsWith('/developer/notifications')) {
       return { title: 'Developer Notifications', subtitle: 'Manage system notices and targeted rollout messages.' };
     }
-    if (pathname.startsWith('/developer/settings')) {
-      return { title: 'Developer Settings', subtitle: 'Control integrations, maintenance, and system behavior.' };
-    }
-    if (pathname.startsWith('/developer/subscriptions')) {
-      return { title: 'Developer Subscriptions', subtitle: 'Review platform tenants and manage tenant-specific capability overrides.' };
-    }
     if (pathname.startsWith('/developer/webhooks')) {
       return { title: 'Webhook Events', subtitle: 'Review courier webhook deliveries and raw payloads.' };
     }

@@ -441,7 +441,6 @@ const SettingsPage: React.FC = () => {
     setSystemDefaults((current) => ({ ...current, [field]: value }));
   }, []);
 
-  const isDeveloper = user?.role === 'Developer';
 
   React.useEffect(() => {
     if (courierJustSavedRef.current) { courierJustSavedRef.current = false; return; }
@@ -546,15 +545,10 @@ const SettingsPage: React.FC = () => {
 
   React.useEffect(() => {
     if (activeTab === 'developer') {
-      if (!isDeveloper) {
-        setActiveTab('company');
-        const nextParams = new URLSearchParams(searchParams);
-        nextParams.delete('tab');
-        setSearchParams(nextParams, { replace: true });
-        return;
-      }
-
-      navigate('/developer/settings', { replace: true });
+      setActiveTab('company');
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete('tab');
+      setSearchParams(nextParams, { replace: true });
       return;
     }
 
@@ -568,7 +562,7 @@ const SettingsPage: React.FC = () => {
       nextParams.set('tab', activeTab);
     }
     setSearchParams(nextParams, { replace: true });
-  }, [activeTab, searchParams, setSearchParams, isDeveloper, navigate]);
+  }, [activeTab, searchParams, setSearchParams]);
 
   // Fetch CarryBee stores when credentials change (debounced to avoid rapid calls while typing)
   useEffect(() => {
@@ -1779,7 +1773,7 @@ const SettingsPage: React.FC = () => {
             <div className="space-y-6 animate-in fade-in duration-300">
               <div className="border-b border-gray-100 pb-4">
                 <h3 className="text-xl font-black text-gray-900">Be Smart</h3>
-                <p className="mt-1 text-sm font-medium text-gray-500">Replace separate contact fields with one friendly paste box. MamePilot extracts the values using the model assigned to Information extraction in Developer Settings &gt; LLMs.</p>
+                      <p className="mt-1 text-sm font-medium text-gray-500">Replace separate contact fields with one friendly paste box. MamePilot extracts the values using the model assigned to Information extraction in Platform Console &gt; Shared settings &gt; LLMs.</p>
               </div>
 
               <div className="rounded-2xl border border-amber-100 bg-amber-50 px-5 py-4 text-sm font-semibold text-amber-800">
@@ -1867,48 +1861,6 @@ const SettingsPage: React.FC = () => {
                   <h3 className="text-xl font-bold text-gray-800">Wallet Settings</h3>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div className="space-y-2">
-                    <label className="text-xs font-bold text-gray-400 uppercase tracking-widest">Unit Credit</label>
-                    <div className="flex gap-2">
-                      <NumericInput
-                        value={walletSettings.unitAmount}
-                        onChange={(value) =>
-                          setWalletSettings((current) => ({
-                            ...current,
-                            unitAmount: Math.max(0, value),
-                          }))
-                        }
-                        className="min-w-0 flex-1 bg-gray-50 border border-gray-100 rounded-xl px-4 py-3"
-                        allowDecimals={walletSettings.unitAmountType === 'percentage'}
-                      />
-                      <div className="flex shrink-0 rounded-xl border border-gray-200 bg-gray-50 p-1">
-                        {(['amount', 'percentage'] as const).map((unitAmountType) => (
-                          <button
-                            key={unitAmountType}
-                            type="button"
-                            onClick={() => setWalletSettings((current) => ({ ...current, unitAmountType }))}
-                            style={walletSettings.unitAmountType === unitAmountType ? { backgroundColor: 'var(--primary-color, #0f2f57)', color: '#fff' } : undefined}
-                            className={`min-w-12 rounded-lg px-3 py-2 text-sm font-black transition ${walletSettings.unitAmountType === unitAmountType ? 'shadow-sm' : 'text-gray-500 hover:bg-white'}`}
-                          >
-                            {unitAmountType === 'amount' ? '৳' : '%'}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <p className="text-xs font-medium text-gray-400">
-                      {walletSettings.unitAmountType === 'percentage' ? 'Employees earn this percentage of each eligible order total.' : 'Employees earn this amount for each eligible order.'}
-                    </p>
-                  </div>
-
-                  <div className="rounded-2xl border border-[#d6e3f0] bg-[#f8fbff] px-5 py-5">
-                    <p className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-400">Current Preview</p>
-                    <p className="mt-3 text-lg font-black text-gray-900">{walletSettings.unitAmount}{walletSettings.unitAmountType === 'percentage' ? '%' : ' ৳'}</p>
-                    <p className="mt-2 text-sm font-medium text-gray-500">
-                      Applied to each new employee-created order as a wallet credit.
-                    </p>
-                  </div>
-                </div>
               </section>
 
               <section className="space-y-6">
@@ -1975,49 +1927,6 @@ const SettingsPage: React.FC = () => {
               <section className="space-y-6">
                 <div className="border-b border-gray-100 pb-4">
                   <h3 className="text-xl font-bold text-gray-800">Wallet Settings</h3>
-                </div>
-
-                <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-                  <div className="space-y-2">
-                    <label className="text-xs font-bold text-gray-400 uppercase tracking-widest">Unit Credit</label>
-                    <div className="flex gap-2">
-                      <NumericInput
-                        value={walletSettings.unitAmount}
-                        onChange={(value) =>
-                          setWalletSettings((current) => ({
-                            ...current,
-                            unitAmount: Math.max(0, value),
-                          }))
-                        }
-                        className="min-w-0 flex-1 bg-gray-50 border border-gray-100 rounded-xl px-4 py-3"
-                        allowDecimals={walletSettings.unitAmountType === 'percentage'}
-                      />
-                      <div className="flex shrink-0 rounded-xl border border-gray-200 bg-gray-50 p-1">
-                        {(['amount', 'percentage'] as const).map((unitAmountType) => (
-                          <button
-                            key={unitAmountType}
-                            type="button"
-                            onClick={() => setWalletSettings((current) => ({ ...current, unitAmountType }))}
-                            style={walletSettings.unitAmountType === unitAmountType ? { backgroundColor: 'var(--primary-color, #0f2f57)', color: '#fff' } : undefined}
-                            className={`min-w-12 rounded-lg px-3 py-2 text-sm font-black transition ${walletSettings.unitAmountType === unitAmountType ? 'shadow-sm' : 'text-gray-500 hover:bg-white'}`}
-                          >
-                            {unitAmountType === 'amount' ? '৳' : '%'}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <p className="text-xs font-medium text-gray-400">
-                      {walletSettings.unitAmountType === 'percentage' ? 'Employees earn this percentage of each eligible order total.' : 'Employees earn this amount for each eligible order.'}
-                    </p>
-                  </div>
-
-                  <div className="rounded-2xl border border-[#d6e3f0] bg-[#f8fbff] px-5 py-5">
-                    <p className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-400">Current Preview</p>
-                    <p className="mt-3 text-lg font-black text-gray-900">{walletSettings.unitAmount}{walletSettings.unitAmountType === 'percentage' ? '%' : ' ৳'}</p>
-                    <p className="mt-2 text-sm font-medium text-gray-500">
-                      Applied to employee orders that are currently in the selected payable statuses.
-                    </p>
-                  </div>
                 </div>
 
                 <div className="space-y-6">

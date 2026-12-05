@@ -382,7 +382,6 @@ final class TenantProvisioningService
         $pdo->exec("CREATE USER IF NOT EXISTS '{$escapedUser}'@'{$escapedHost}' IDENTIFIED BY '{$escapedPassword}'");
         $pdo->exec("ALTER USER '{$escapedUser}'@'{$escapedHost}' IDENTIFIED BY '{$escapedPassword}'");
         $pdo->exec("GRANT ALL PRIVILEGES ON `{$databaseName}`.* TO '{$escapedUser}'@'{$escapedHost}'");
-        $pdo->exec('FLUSH PRIVILEGES');
     }
 
     private function encryptCredentials(string $json): string

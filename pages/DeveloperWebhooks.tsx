@@ -40,7 +40,7 @@ const providerLabel = (provider: string): string => PROVIDER_LABELS[String(provi
 const providerColor = (provider: string): string => PROVIDER_COLORS[String(provider).toLowerCase()] || 'bg-gray-100 text-gray-700';
 const statusColor = (status: string): string => STATUS_COLORS[String(status).toLowerCase()] || 'bg-gray-100 text-gray-700';
 
-const DeveloperWebhooks: React.FC = () => {
+const DeveloperWebhooks: React.FC<{ tenantHostname?: string }> = ({ tenantHostname }) => {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const toast = useToastNotifications();
@@ -357,7 +357,12 @@ const DeveloperWebhooks: React.FC = () => {
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    navigate(`/orders/${item.orderId}`);
+                    if (tenantHostname) {
+                      const origin = /^https?:\/\//i.test(tenantHostname) ? tenantHostname : `${window.location.protocol}//${tenantHostname}`;
+                      window.open(`${origin.replace(/\/$/, '')}/#/orders/${item.orderId}`, '_blank', 'noopener,noreferrer');
+                    } else {
+                      navigate(`/orders/${item.orderId}`);
+                    }
                   }}
                   className="text-sm font-bold text-blue-600 hover:text-blue-800 hover:underline"
                 >

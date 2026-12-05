@@ -1,4 +1,4 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './src/contexts/AuthProvider';
 import { AuthProvider } from './src/contexts/AuthProvider';
@@ -85,10 +85,6 @@ const UserForm = lazyPage(() => import('./pages/UserForm'));
 const UserDetails = lazyPage(() => import('./pages/UserDetails'));
 const SettingsPage = lazyPage(() => import('./pages/Settings'));
 const AdminSubscriptions = lazyPage(() => import('./pages/AdminSubscriptions'));
-const DeveloperSettings = lazyPage(() => import('./pages/DeveloperSettings'));
-const DeveloperSubscriptions = lazyPage(() => import('./pages/DeveloperSubscriptions'));
-const DeveloperNotes = lazyPage(() => import('./pages/DeveloperNotes'));
-const DeveloperWebhooks = lazyPage(() => import('./pages/DeveloperWebhooks'));
 const Customers = lazyPage(() => import('./pages/Customers'));
 const Leads = lazyPage(() => import('./pages/Leads'));
 const LeadDetails = lazyPage(() => import('./pages/LeadDetails'));
@@ -138,17 +134,26 @@ function isCentralPlatformHostname(): boolean {
     || hostname === '::1';
 }
 
-const CentralPlatformApp: React.FC = () => (
-  <HashRouter>
-    <Suspense fallback={<RouteFallback />}>
-      <Routes>
-        <Route path="/platform/*" element={<SuperAdmin />} />
-        <Route path="/" element={<Navigate to="/platform" replace />} />
-        <Route path="*" element={<Navigate to="/platform" replace />} />
-      </Routes>
-    </Suspense>
-  </HashRouter>
-);
+const CentralPlatformApp: React.FC = () => {
+  useEffect(() => {
+    document.title = 'Mame Pilot - Central Platform';
+  }, []);
+
+  return (
+    <ToastProvider>
+      <HashRouter>
+        <Suspense fallback={<RouteFallback />}>
+          <Routes>
+            <Route path="/platform/*" element={<SuperAdmin />} />
+            <Route path="/" element={<Navigate to="/platform" replace />} />
+            <Route path="*" element={<Navigate to="/platform" replace />} />
+          </Routes>
+        </Suspense>
+        <ToastContainer />
+      </HashRouter>
+    </ToastProvider>
+  );
+};
 
 const RouteFallback: React.FC = () => (
   <div className="min-h-[40vh] flex items-center justify-center px-6 py-12 text-center text-sm font-medium text-gray-500">
@@ -277,11 +282,6 @@ const AppRouter: React.FC<{ user: any; profile: any }> = ({ user, profile }) => 
     }
     if (can('recycleBin.view') && hasSubCapability('recycle_bin')) preloaders.add(RecycleBin.preload);
     if (isAdmin) preloaders.add(SettingsPage.preload);
-    if (activeUser?.role === 'Developer') {
-      preloaders.add(DeveloperSettings.preload);
-preloaders.add(DeveloperNotes.preload);
-      preloaders.add(DeveloperWebhooks.preload);
-    }
     if (can('undoer.view')) preloaders.add(Undoer.preload);
 
     return scheduleIdlePreload(() => {
@@ -300,7 +300,8 @@ preloaders.add(DeveloperNotes.preload);
   const isPrivacyPolicyRoute = location.pathname === '/privacy-policy';
   const isDeveloperRoute = activeUser?.role === 'Developer' && location.pathname.startsWith('/developer');
 
-  if (maintenanceEnabled && !isDeveloper && !isLoginRoute && !isPrivacyPolicyRoute && !isMaintenanceRoute) {
+  const enforceForDeveloper = maintenanceQuery.data?.sharedPlatformMaintenance === true;
+  if (maintenanceEnabled && (enforceForDeveloper || !isDeveloper) && !isLoginRoute && !isPrivacyPolicyRoute && !isMaintenanceRoute) {
     return <Navigate to="/maintenance" replace />;
   }
 
@@ -335,21 +336,11 @@ preloaders.add(DeveloperNotes.preload);
 
       <Route path="/developer/notifications" element={<Navigate to="/platform/notifications" replace />} />
       <Route path="/developer/notifications/:id" element={<Navigate to="/platform/notifications" replace />} />
-      <Route path="/developer/settings" element={
-        isAuthenticated ? (activeUser?.role === 'Developer' ? <Layout><DeveloperSettings /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
-      } />
-      <Route path="/developer/subscriptions" element={
-        isAuthenticated ? (activeUser?.role === 'Developer' ? <Layout><DeveloperSubscriptions /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
-      } />
-      <Route path="/developer/notes" element={
-        isAuthenticated ? (activeUser?.role === 'Developer' ? <Layout><DeveloperNotes /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
-      } />
-      <Route path="/developer/webhooks" element={
-        isAuthenticated ? (activeUser?.role === 'Developer' ? <Layout><DeveloperWebhooks /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
-      } />
-      <Route path="/developer" element={
-        isAuthenticated ? (activeUser?.role === 'Developer' ? <Navigate to="/developer/settings" replace /> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
-      } />
+      <Route path="/developer/settings" element={isAuthenticated ? <Navigate to={defaultProtectedRoute} replace /> : <Navigate to="/login" replace />} />
+      <Route path="/developer/subscriptions" element={isAuthenticated ? <Navigate to={defaultProtectedRoute} replace /> : <Navigate to="/login" replace />} />
+      <Route path="/developer/notes" element={isAuthenticated ? <Navigate to={defaultProtectedRoute} replace /> : <Navigate to="/login" replace />} />
+      <Route path="/developer/webhooks" element={isAuthenticated ? <Navigate to={defaultProtectedRoute} replace /> : <Navigate to="/login" replace />} />
+      <Route path="/developer" element={isAuthenticated ? <Navigate to={defaultProtectedRoute} replace /> : <Navigate to="/login" replace />} />
       
       <Route path="/orders" element={
         isAuthenticated ? (can('orders.view') ? <Layout><Orders /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />

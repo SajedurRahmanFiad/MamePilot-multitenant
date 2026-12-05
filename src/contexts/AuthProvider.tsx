@@ -338,6 +338,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 };
 
+export const PlatformTenantDeveloperProvider: React.FC<{ children: React.ReactNode; tenant: { id: string; name: string } }> = ({ children, tenant }) => {
+  const user: User = { id: `platform-console-${tenant.id}`, name: 'Platform administrator', phone: 'platform-console', role: 'Developer' };
+  const value: AuthContextType = {
+    user,
+    profile: user,
+    isLoading: false,
+    startupStatus: 'ready',
+    startupError: null,
+    signIn: async () => ({}),
+    signOut: async () => {},
+    retrySessionRestore: async () => {},
+  };
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+};
+
 export function useAuth(): AuthContextType {
   const ctx = useContext(AuthContext);
   if (!ctx) {

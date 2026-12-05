@@ -63,28 +63,199 @@ final class PlatformApi
         $admin = $this->authorize('platform.settings.manage');
         $key = trim((string) ($payload['key'] ?? ''));
         $value = $payload['value'] ?? null;
-        if (!in_array($key, ['maintenance', 'paymentGateway', 'fraudChecker', 'email'], true) || !is_array($value)) {
+        if (!in_array($key, ['maintenance', 'paymentGateway', 'fraudChecker', 'email', 'llmSettings'], true) || !is_array($value)) {
             throw new RuntimeException('Choose a supported shared setting and provide its values.');
         }
         $fields = [
-            'maintenance' => ['maintenanceEnabled', 'enabled', 'imageUrl', 'caption', 'subtitle', 'explanation', 'endsAt'],
+            'maintenance' => ['maintenanceEnabled', 'enabled', 'imageUrl', 'imageName', 'caption', 'subtitle', 'explanation', 'endsAt'],
             'paymentGateway' => ['piprapayBaseUrl', 'piprapayApiKey', 'piprapayMerchantId', 'piprapayIpnSecret', 'piprapayWebhookUrl', 'piprapayReturnUrl'],
             'fraudChecker' => ['provider', 'apiKey', 'fraudspyApiKey'],
             'email' => ['recipientEmail', 'smtpHost', 'smtpPort', 'smtpUsername', 'smtpPassword', 'smtpEncryption', 'senderEmail', 'senderName'],
+            'llmSettings' => ['configurations', 'assignments', 'multimodalConfigurations', 'multimodalAssignment'],
         ];
         $value = array_intersect_key($value, array_fill_keys($fields[$key], true));
         if ($key === 'maintenance') {
             $value['maintenanceEnabled'] = filter_var($value['maintenanceEnabled'] ?? $value['enabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
             unset($value['enabled']);
+            $value['imageUrl'] = $this->storePlatformMaintenanceImage((string) ($value['imageUrl'] ?? ''), (string) ($value['imageName'] ?? ''));
+            unset($value['imageName']);
         }
         if ($key === 'fraudChecker') $value['provider'] = ($value['provider'] ?? '') === 'fraudspy' ? 'fraudspy' : 'bdcourier';
+        if ($key === 'llmSettings') $value = $this->normalizePlatformLlmSettings($value);
         if ($key === 'email') {
             if (isset($value['smtpEncryption']) && !in_array($value['smtpEncryption'], ['tls', 'ssl', 'none'], true)) throw new RuntimeException('Email encryption must be tls, ssl, or none.');
             if (isset($value['smtpPort'])) $value['smtpPort'] = max(1, min(65535, (int) $value['smtpPort']));
         }
         (new CentralPlatformSettings($this->config))->save($key, $value, (string) $admin['id']);
         $this->audit('save_platform_shared_setting', '', ['setting' => $key]);
-        return ['ok' => true];
+        return ['ok' => true, 'value' => in_array($key, ['maintenance', 'llmSettings'], true) ? $value : null];
+    }
+
+    private function normalizePlatformLlmSettings(array $settings): array
+    {
+        $client = new LlmClient(new Database($this->config), $this->config);
+        $rawConfigurations = is_array($settings['configurations'] ?? null) ? array_values($settings['configurations']) : [];
+        $rawMultimodal = is_array($settings['multimodalConfigurations'] ?? null) ? array_values($settings['multimodalConfigurations']) : [];
+        if (count($rawConfigurations) > 100 || count($rawMultimodal) > 100) throw new RuntimeException('You can save up to 100 profiles in each LLM group.');
+        $normalizeList = static function (array $rows, bool $multimodal) use ($client): array {
+            $result = []; $ids = [];
+            foreach ($rows as $row) {
+                if (!is_array($row)) continue;
+                $config = $client->normalizeConfiguration($row);
+                $id = trim((string) ($config['id'] ?? ''));
+                if (!preg_match('/^[A-Za-z0-9_-]{1,64}$/', $id) || isset($ids[$id])) throw new RuntimeException('LLM profiles need unique valid ids.');
+                if ($config['label'] === '' || $config['apiKey'] === '' || $config['model'] === '') throw new RuntimeException('Every LLM profile needs a name, API key, and model.');
+                $ids[$id] = $config;
+                if ($multimodal) {
+                    $config['systemPrompt'] = trim((string) ($row['systemPrompt'] ?? ''));
+                    $config['temperature'] = max(0, min(2, (float) ($row['temperature'] ?? 0.1)));
+                    $config['maxTokens'] = max(64, min(16384, (int) ($row['maxTokens'] ?? 4096)));
+                    $config['supportsVision'] = !array_key_exists('supportsVision', $row) || !empty($row['supportsVision']);
+                    $config['supportsAudio'] = !array_key_exists('supportsAudio', $row) || !empty($row['supportsAudio']);
+                }
+                $result[] = $config;
+            }
+            return [$result, $ids];
+        };
+        [$configurations, $ids] = $normalizeList($rawConfigurations, false);
+        [$multimodalConfigurations, $multimodalIds] = $normalizeList($rawMultimodal, true);
+        $rawAssignments = is_array($settings['assignments'] ?? null) ? $settings['assignments'] : [];
+        $assignments = [];
+        foreach (LlmClient::features() as $feature) {
+            $id = trim((string) ($rawAssignments[$feature] ?? ''));
+            if ($id !== '' && (!isset($ids[$id]) || empty($ids[$id]['enabled']))) throw new RuntimeException('A feature assignment points to a missing or disabled LLM profile.');
+            $assignments[$feature] = $id !== '' ? $id : null;
+        }
+        $multimodalAssignment = trim((string) ($settings['multimodalAssignment'] ?? ''));
+        if ($multimodalAssignment !== '' && (!isset($multimodalIds[$multimodalAssignment]) || empty($multimodalIds[$multimodalAssignment]['enabled']))) throw new RuntimeException('The selected multimodal profile is missing or disabled.');
+        return ['configurations' => $configurations, 'assignments' => $assignments, 'multimodalConfigurations' => $multimodalConfigurations, 'multimodalAssignment' => $multimodalAssignment !== '' ? $multimodalAssignment : null];
+    }
+
+    public function discoverPlatformLlmModels(array $payload): array
+    {
+        $this->authorize('platform.settings.manage');
+        $configuration = is_array($payload['configuration'] ?? null) ? $payload['configuration'] : $payload;
+        return ['models' => (new LlmClient(new Database($this->config), $this->config))->discoverModels($configuration)];
+    }
+
+    public function runPlatformTenantDeveloperAction(array $payload): array
+    {
+        $admin = $this->authorize('platform.settings.manage');
+        $action = trim((string) ($payload['developerAction'] ?? $payload['action'] ?? ''));
+        $allowed = [
+            'fetchDeployments',
+            'fetchCapabilitySettings', 'updateCapabilitySettings',
+            'fetchCourierSettings', 'updateCourierSettings', 'connectFraudspySteadfast',
+            'fetchPaymentGatewaySettings', 'updatePaymentGatewaySettings',
+            'fetchMaintenanceStatus', 'setMaintenanceStatus',
+            'fetchAgentSettings', 'updateAgentSettings',
+            'fetchBusinessGrowthSettings', 'updateBusinessGrowthSettings',
+            'fetchEmailSettings', 'updateEmailSettings',
+            'fetchVoiceSurveyIntegrationSettings', 'updateVoiceSurveyIntegrationSettings',
+            'fetchSmsSettings', 'updateSmsSettings',
+            'fetchSystemDefaults',
+            'fetchWebhookEventsPage', 'fetchWebhookEventDetail', 'setWebhookSavingEnabled',
+            'fetchDeveloperNotes', 'updateDeveloperNotes',
+            'fetchDeveloperTenantSubscriptions', 'saveDeveloperTenantSubscriptionOverrides',
+            'updateDeveloperTenantSubscriptionRenewalDate', 'updateDeveloperTenantSubscriptionPricing',
+        ];
+        if (!in_array($action, $allowed, true)) throw new RuntimeException('Developer action "' . ($action !== '' ? $action : '(empty)') . '" is not available for tenant management.');
+        $tenantId = trim((string) ($payload['tenantId'] ?? ''));
+        $params = is_array($payload['payload'] ?? null) ? $payload['payload'] : [];
+        return $this->withPlatformTenantDeveloper($tenantId, $admin, function (MasterDataApi $master, Database $database, Auth $auth) use ($action, $params): array {
+            $service = match ($action) {
+                'fetchSmsSettings', 'updateSmsSettings' => new SmsApi($database, $auth, $this->config),
+                'fetchVoiceSurveyIntegrationSettings', 'updateVoiceSurveyIntegrationSettings' => new AutoCallApi($database, $auth, $this->config),
+                'connectFraudspySteadfast', 'fetchWebhookEventsPage', 'fetchWebhookEventDetail', 'setWebhookSavingEnabled' => new CourierApi($database, $auth, $this->config, new OperationsApi($database, $auth, $this->config)),
+                default => $master,
+            };
+            if (!method_exists($service, $action)) throw new RuntimeException('The requested tenant setting is not supported.');
+            $result = $service->{$action}($params);
+            return is_array($result) ? $result : ['result' => $result];
+        });
+    }
+
+    public function runPlatformTenantDeveloperRest(array $payload): array
+    {
+        $admin = $this->authorize('platform.settings.manage');
+        $method = strtoupper(trim((string) ($payload['method'] ?? 'GET')));
+        $path = trim((string) ($payload['path'] ?? ''));
+        $keyId = null;
+        if ($path !== 'keys' && preg_match('#^keys/([A-Za-z0-9_-]{1,80})$#', $path, $matches) === 1) $keyId = $matches[1];
+        elseif ($path !== 'keys') throw new RuntimeException('Only tenant API key management is available from this modal.');
+        if (!in_array($method, ['GET', 'POST', 'DELETE'], true)) throw new RuntimeException('Unsupported tenant API key operation.');
+        $tenantId = trim((string) ($payload['tenantId'] ?? ''));
+        $body = is_array($payload['body'] ?? null) ? $payload['body'] : [];
+        return $this->withPlatformTenantDeveloper($tenantId, $admin, function (MasterDataApi $master, Database $database, Auth $auth) use ($method, $keyId, $body): array {
+            return (new ExternalApiKeyService($database, $auth, $this->config))->handleManagementRequest($method, $keyId, $body);
+        });
+    }
+
+    private function withPlatformTenantDeveloper(string $tenantId, array $admin, callable $callback): array
+    {
+        if ($tenantId === '') throw new RuntimeException('Choose a tenant first.');
+        $tenant = $this->platform->fetchOne('SELECT * FROM tenants WHERE id = :id AND deleted_at IS NULL LIMIT 1', [':id' => $tenantId]);
+        if (!is_array($tenant)) throw new RuntimeException('Tenant not found.');
+        if (in_array((string) ($tenant['status'] ?? ''), ['deleted', 'deleting', 'deprovisioning', 'provisioning_failed'], true)) throw new RuntimeException('This tenant is not available for settings management.');
+        $domain = $this->platform->fetchOne('SELECT * FROM tenant_domains WHERE tenant_id = :tenant_id AND is_primary = 1 ORDER BY created_at ASC LIMIT 1', [':tenant_id' => $tenantId]) ?? [];
+        $infrastructure = $this->platform->fetchOne('SELECT * FROM tenant_infrastructure WHERE tenant_id = :tenant_id LIMIT 1', [':tenant_id' => $tenantId]);
+        if (!is_array($infrastructure) || trim((string) ($infrastructure['database_name'] ?? '')) === '') throw new RuntimeException('This tenant has not finished provisioning.');
+        $password = $this->decryptTenantDatabasePassword((string) ($infrastructure['credentials_encrypted'] ?? ''));
+        $tenantContext = ['id' => $tenantId, 'slug' => (string) ($tenant['slug'] ?? ''), 'name' => (string) ($tenant['name'] ?? ''), 'status' => (string) ($tenant['status'] ?? ''), 'timezone' => (string) ($tenant['timezone'] ?? 'Asia/Dhaka'), 'currency' => (string) ($tenant['currency'] ?? 'BDT')];
+        TenantContext::set($tenantContext, $domain);
+        try {
+            $database = new Database($this->config);
+            $database->useTenantConnection(['host' => (string) ($infrastructure['host'] ?? $this->config->get('DB_HOST', '127.0.0.1')), 'port' => (int) ($infrastructure['port'] ?? $this->config->get('DB_PORT', '3306')), 'database' => (string) $infrastructure['database_name'], 'username' => (string) $infrastructure['database_username'], 'password' => $password]);
+            $shadowId = 'platform-dev-' . substr(hash('sha256', (string) $admin['id']), 0, 48);
+            $shadowPhone = 'platform-' . substr(hash('sha256', (string) $admin['id']), 0, 48);
+            $database->execute(
+                'INSERT INTO users (id, name, phone, role, email, password_hash, is_system) VALUES (:id, :name, :phone, :role, :email, :hash, 1)
+                 ON DUPLICATE KEY UPDATE name = VALUES(name), phone = VALUES(phone), role = VALUES(role), email = VALUES(email), password_hash = VALUES(password_hash), deleted_at = NULL, updated_at = UTC_TIMESTAMP()',
+                [':id' => $shadowId, ':name' => (string) ($admin['name'] ?? 'Platform administrator'), ':phone' => $shadowPhone, ':role' => 'Developer', ':email' => (string) ($admin['email'] ?? ''), ':hash' => (string) ($admin['password_hash'] ?? '')]
+            );
+            $auth = (new Auth($this->config, $database))->forUserId($shadowId);
+            $master = new MasterDataApi($database, $auth, $this->config);
+            return $callback($master, $database, $auth);
+        } finally {
+            TenantContext::clear();
+        }
+    }
+
+    private function decryptTenantDatabasePassword(string $encrypted): string
+    {
+        if (!str_starts_with($encrypted, 'v2:') || !extension_loaded('openssl')) throw new RuntimeException('Tenant database credentials are unavailable.');
+        $key = (string) $this->config->get('PLATFORM_CREDENTIALS_KEY', '');
+        $raw = base64_decode(substr($encrypted, 3), true);
+        if ($key === '' || $raw === false || strlen($raw) < 29) throw new RuntimeException('Tenant database credentials could not be read.');
+        $plain = openssl_decrypt(substr($raw, 28), 'aes-256-gcm', hash('sha256', $key, true), OPENSSL_RAW_DATA, substr($raw, 0, 12), substr($raw, 12, 16));
+        $decoded = json_decode($plain === false ? '' : $plain, true);
+        $password = is_array($decoded) ? (string) ($decoded['password'] ?? '') : '';
+        if ($password === '') throw new RuntimeException('Tenant database credentials could not be decrypted.');
+        return $password;
+    }
+
+    private function storePlatformMaintenanceImage(string $value, string $originalName): string
+    {
+        $value = trim($value);
+        if (!preg_match('/^data:image\/(jpeg|png|gif|webp);base64,([A-Za-z0-9+\/=\r\n]+)$/i', $value, $matches)) return $value;
+        $data = base64_decode(preg_replace('/\s+/', '', $matches[2]), true);
+        if ($data === false || strlen($data) > 8 * 1024 * 1024 || @getimagesizefromstring($data) === false) {
+            throw new RuntimeException('The maintenance image is invalid or exceeds the 8 MB upload limit.');
+        }
+        $mime = strtolower((string) (new \finfo(FILEINFO_MIME_TYPE))->buffer($data));
+        $extensions = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/gif' => 'gif', 'image/webp' => 'webp'];
+        if (!isset($extensions[$mime])) throw new RuntimeException('Upload a JPEG, PNG, GIF, or WebP image.');
+        $projectRoot = dirname(dirname(__DIR__));
+        $publicRoot = trim((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
+        if (PHP_SAPI === 'cli' || PHP_SAPI === 'cli-server' || $publicRoot === '' || !is_dir($publicRoot)) $publicRoot = $projectRoot . DIRECTORY_SEPARATOR . 'public';
+        $script = trim((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''));
+        if (PHP_SAPI !== 'cli' && PHP_SAPI !== 'cli-server' && $script !== '' && strtolower(basename(dirname($script))) === 'api') $publicRoot = dirname(dirname($script));
+        $directory = rtrim($publicRoot, '/\\') . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'maintenance';
+        if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) throw new RuntimeException('Could not create the maintenance image upload folder.');
+        $stem = preg_replace('/[^a-zA-Z0-9_-]+/', '-', pathinfo($originalName, PATHINFO_FILENAME)) ?: 'maintenance-image';
+        $filename = trim($stem, '-_') . '-' . bin2hex(random_bytes(8)) . '.' . $extensions[$mime];
+        if (file_put_contents($directory . DIRECTORY_SEPARATOR . $filename, $data, LOCK_EX) === false) throw new RuntimeException('Could not save the maintenance image.');
+        return '/uploads/maintenance/' . $filename;
     }
 
     public function updatePlatformDeveloperAccount(array $payload): array
@@ -146,11 +317,13 @@ final class PlatformApi
         $search = '%' . strtolower(trim((string) ($payload['search'] ?? ''))) . '%';
         $rows = $this->platform->fetchAll(
             'SELECT t.*, d.hostname, i.database_name, i.health_status, i.database_size_bytes,
-                    s.status AS subscription_status, s.trial_ends_at, s.ends_at
+                    s.status AS subscription_status, s.trial_ends_at, s.ends_at,
+                    p.name AS subscription_plan_name, p.plan_key AS subscription_plan_key
              FROM tenants t
              LEFT JOIN tenant_domains d ON d.tenant_id = t.id AND d.is_primary = 1
              LEFT JOIN tenant_infrastructure i ON i.tenant_id = t.id
              LEFT JOIN tenant_subscriptions s ON s.tenant_id = t.id
+             LEFT JOIN subscription_plans p ON p.id = s.plan_id
              WHERE t.deleted_at IS NULL
                AND (:search = \'%%\' OR LOWER(t.name) LIKE :search_name OR LOWER(t.slug) LIKE :search_slug OR LOWER(COALESCE(d.hostname, \'\')) LIKE :search_domain)
              ORDER BY t.created_at DESC LIMIT 100',
