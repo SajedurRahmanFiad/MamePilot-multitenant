@@ -13,7 +13,12 @@ const ServiceAnnouncementBar: React.FC = () => {
   const { data: overview } = useServiceSubscriptionOverview(!!user);
 
   if (!overview) return null;
-  const dueAt = overview.dueAt ? formatDate(overview.dueAt) : '';
+  const rawDueAt = overview.currentPeriodEnd || overview.dueAt;
+  const dueAt = rawDueAt ? formatDate(rawDueAt) : '';
+  const dueTimestamp = rawDueAt ? Date.parse(rawDueAt) : Number.NaN;
+  const withinFiveDays = Number.isFinite(dueTimestamp)
+    && dueTimestamp > Date.now()
+    && dueTimestamp - Date.now() <= 5 * 24 * 60 * 60 * 1000;
 
   let message = '';
   let barClassName = 'bg-red-600';
@@ -28,7 +33,11 @@ const ServiceAnnouncementBar: React.FC = () => {
     message = isAdminAccessUser
       ? 'Subscribe to continue. The app is currently in read-only mode.'
       : 'Subscription is required to continue. The app is currently in read-only mode. Please ask an admin to renew it.';
-  } else if (overview.state === 'warning') {
+  } else if (overview.state === 'trial' && withinFiveDays) {
+    message = isAdminAccessUser
+      ? `Your free trial ends on ${dueAt}. Choose a subscription plan before then to keep using MamePilot.`
+      : `Your free trial ends on ${dueAt}. Please ask an admin to choose a subscription plan in time.`;
+  } else if ((overview.state === 'active' && withinFiveDays) || overview.state === 'warning') {
     message = isAdminAccessUser
       ? `Your subscription will expire soon. Please make the payment within ${dueAt}.`
       : `Your subscription will expire soon on ${dueAt}. Please ask an admin to renew it in time.`;
