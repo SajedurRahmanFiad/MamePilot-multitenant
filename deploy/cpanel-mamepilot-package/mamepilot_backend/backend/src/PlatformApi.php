@@ -68,7 +68,7 @@ final class PlatformApi
         }
         $fields = [
             'maintenance' => ['maintenanceEnabled', 'enabled', 'imageUrl', 'imageName', 'caption', 'subtitle', 'explanation', 'endsAt'],
-            'paymentGateway' => ['piprapayBaseUrl', 'piprapayApiKey', 'piprapayMerchantId', 'piprapayIpnSecret', 'piprapayWebhookUrl', 'piprapayReturnUrl'],
+            'paymentGateway' => ['piprapayBaseUrl', 'piprapayApiKey', 'piprapayMerchantId', 'piprapayIpnSecret'],
             'fraudChecker' => ['provider', 'apiKey', 'fraudspyApiKey'],
             'email' => ['recipientEmail', 'smtpHost', 'smtpPort', 'smtpUsername', 'smtpPassword', 'smtpEncryption', 'senderEmail', 'senderName'],
             'llmSettings' => ['configurations', 'assignments', 'multimodalConfigurations', 'multimodalAssignment'],
@@ -237,14 +237,18 @@ final class PlatformApi
     private function storePlatformMaintenanceImage(string $value, string $originalName): string
     {
         $value = trim($value);
-        if (!preg_match('/^data:image\/(jpeg|png|gif|webp);base64,([A-Za-z0-9+\/=\r\n]+)$/i', $value, $matches)) return $value;
+        if ($value === '') return '';
+        if (!str_starts_with(strtolower($value), 'data:')) return $value;
+        if (!preg_match('/^data:image\/(jpeg|png|gif|webp);base64,([A-Za-z0-9+\/=\r\n]+)$/i', $value, $matches)) {
+            throw new RuntimeException('Upload a valid JPEG, PNG, GIF, or WebP image.');
+        }
         $data = base64_decode(preg_replace('/\s+/', '', $matches[2]), true);
         if ($data === false || strlen($data) > 8 * 1024 * 1024 || @getimagesizefromstring($data) === false) {
             throw new RuntimeException('The maintenance image is invalid or exceeds the 8 MB upload limit.');
         }
         $mime = strtolower((string) (new \finfo(FILEINFO_MIME_TYPE))->buffer($data));
         $extensions = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/gif' => 'gif', 'image/webp' => 'webp'];
-        if (!isset($extensions[$mime])) throw new RuntimeException('Upload a JPEG, PNG, GIF, or WebP image.');
+        if (!isset($extensions[$mime]) || !in_array($mime, [$matches[1] === 'jpeg' ? 'image/jpeg' : 'image/' . strtolower($matches[1])], true)) throw new RuntimeException('Upload a JPEG, PNG, GIF, or WebP image whose contents match its file type.');
         $projectRoot = dirname(dirname(__DIR__));
         $publicRoot = trim((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
         if (PHP_SAPI === 'cli' || PHP_SAPI === 'cli-server' || $publicRoot === '' || !is_dir($publicRoot)) $publicRoot = $projectRoot . DIRECTORY_SEPARATOR . 'public';
@@ -255,6 +259,7 @@ final class PlatformApi
         $stem = preg_replace('/[^a-zA-Z0-9_-]+/', '-', pathinfo($originalName, PATHINFO_FILENAME)) ?: 'maintenance-image';
         $filename = trim($stem, '-_') . '-' . bin2hex(random_bytes(8)) . '.' . $extensions[$mime];
         if (file_put_contents($directory . DIRECTORY_SEPARATOR . $filename, $data, LOCK_EX) === false) throw new RuntimeException('Could not save the maintenance image.');
+        @chmod($directory . DIRECTORY_SEPARATOR . $filename, 0644);
         return '/uploads/maintenance/' . $filename;
     }
 
@@ -737,6 +742,37 @@ final class PlatformApi
             [':status' => 'deletion_scheduled', ':days' => $days, ':id' => $tenantId]
         );
         $this->audit('schedule_tenant_deletion', $tenantId, ['retentionDays' => $days]);
+        return ['ok' => true];
+    }
+
+    public function deleteTenant(array $payload): array
+    {
+        $this->authorize('tenants.delete');
+        $tenantId = trim((string) ($payload['tenantId'] ?? ''));
+        $confirmation = strtolower(trim((string) ($payload['hostname'] ?? '')));
+        if ($tenantId === '') throw new RuntimeException('tenantId is required.');
+        $tenant = $this->platform->fetchOne('SELECT * FROM tenants WHERE id = :id AND deleted_at IS NULL LIMIT 1', [':id' => $tenantId]);
+        if (!is_array($tenant)) throw new RuntimeException('Tenant not found.');
+        $domain = $this->platform->fetchOne('SELECT hostname FROM tenant_domains WHERE tenant_id = :id AND is_primary = 1 ORDER BY created_at ASC LIMIT 1', [':id' => $tenantId]);
+        $hostname = strtolower(trim((string) ($domain['hostname'] ?? '')));
+        if ($hostname === '' || !hash_equals($hostname, $confirmation)) throw new RuntimeException('Type the tenant domain exactly to confirm deletion.');
+        $job = $this->platform->fetchOne("SELECT id FROM provisioning_jobs WHERE tenant_id = :id AND status = 'running' LIMIT 1", [':id' => $tenantId]);
+        if ($job !== null) throw new RuntimeException('Wait for tenant provisioning to finish before deleting it.');
+        $infrastructure = $this->platform->fetchOne('SELECT database_name, database_username FROM tenant_infrastructure WHERE tenant_id = :id LIMIT 1', [':id' => $tenantId]);
+        if (is_array($infrastructure)) {
+            $databaseName = (string) ($infrastructure['database_name'] ?? '');
+            $username = (string) ($infrastructure['database_username'] ?? '');
+            if ($databaseName !== '' && preg_match('/^[A-Za-z0-9_-]{1,64}$/', $databaseName)) {
+                $host = (string) $this->config->get('DB_TENANT_USER_HOST', 'localhost');
+                $pdo = (new Database($this->config))->connectServer();
+                $pdo->exec('DROP DATABASE IF EXISTS `' . str_replace('`', '``', $databaseName) . '`');
+                if ($username !== '' && preg_match('/^[A-Za-z0-9_]+$/', $username)) {
+                    $pdo->exec("DROP USER IF EXISTS '" . str_replace("'", "''", $username) . "'@'" . str_replace("'", "''", $host) . "'");
+                }
+            }
+        }
+        $this->platform->execute('DELETE FROM tenants WHERE id = :id', [':id' => $tenantId]);
+        $this->audit('delete_tenant', $tenantId, ['hostname' => $hostname, 'database' => $infrastructure['database_name'] ?? null]);
         return ['ok' => true];
     }
 

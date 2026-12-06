@@ -29,7 +29,7 @@ final class RecurringTransactionScheduler
             if ($this->database->fetchOne('SELECT id FROM recurring_transactions WHERE is_active = 1 LIMIT 1') === null) return;
 
             $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
-            $lockName = 'mamepilot_recurring_dispatch_' . substr(hash('sha256', $databaseName), 0, 24);
+            $lockName = 'mamepilot_recurring_dispatch_' . TenantContext::scopeKey($databaseName);
             $lock = $this->database->fetchOne('SELECT GET_LOCK(:lock_name, 0) AS acquired', [':lock_name' => $lockName]);
             if ((int) ($lock['acquired'] ?? 0) !== 1) return;
 
@@ -75,7 +75,7 @@ final class RecurringTransactionScheduler
         $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
         $marker = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR)
             . DIRECTORY_SEPARATOR
-            . 'mamepilot-recurring-check-' . substr(hash('sha256', $databaseName), 0, 24) . '.lock';
+            . 'mamepilot-recurring-check-' . TenantContext::scopeKey($databaseName) . '.lock';
         $handle = @fopen($marker, 'c+');
         if (!is_resource($handle)) return true;
         if (!@flock($handle, LOCK_EX | LOCK_NB)) {

@@ -70,6 +70,12 @@ try {
     }
 
     $config = Config::load($appRoot);
+    if ((bool) filter_var($config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)) {
+        // The shared platform and tenant hostnames must use the central router
+        // so every request resolves its own tenant database and upload scope.
+        require $appRoot . DIRECTORY_SEPARATOR . 'backend' . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'index.php';
+        exit;
+    }
     try {
         (new UpdateScheduler($config))->ensureInstalledIfDue();
     } catch (Throwable $exception) {

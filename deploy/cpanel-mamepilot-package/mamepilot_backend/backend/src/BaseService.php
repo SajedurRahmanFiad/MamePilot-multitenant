@@ -432,7 +432,10 @@ abstract class BaseService
         }
 
         if (!$this->isDataUrl($trimmed)) {
-            return $trimmed;
+            if (str_starts_with(strtolower($trimmed), 'data:')) {
+                throw new \RuntimeException('The uploaded file data is invalid. Please select the file again.');
+            }
+            return $this->ensurePublicUploadedFileValue($trimmed);
         }
 
         return $this->saveUploadedFileFromDataUrl($trimmed, $category, $originalFileName);
@@ -446,7 +449,10 @@ abstract class BaseService
         }
 
         if (!$this->isDataUrl($trimmed)) {
-            return $trimmed;
+            if (str_starts_with(strtolower($trimmed), 'data:')) {
+                throw new \RuntimeException('The uploaded profile picture is invalid. Please select it again.');
+            }
+            return $this->ensurePublicUploadedFileValue($trimmed);
         }
 
         $decoded = $this->decodeDataUrl($trimmed);
@@ -454,7 +460,13 @@ abstract class BaseService
             throw new \RuntimeException('The uploaded profile picture is not a valid image.');
         }
 
-        [, $data] = $decoded;
+        [$declaredMime, $data] = $decoded;
+        $detectedMime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($data);
+        if ($data === '' || strlen($data) > 30 * 1024 * 1024 || !is_string($detectedMime)
+            || !str_starts_with($detectedMime, 'image/') || @getimagesizefromstring($data) === false
+            || !in_array($declaredMime, [$detectedMime, 'image/pjpeg'], true)) {
+            throw new \RuntimeException('The uploaded profile picture is invalid or exceeds the 30 MB limit.');
+        }
         $uploadDir = $this->uploadPublicPath($category);
         if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true) && !is_dir($uploadDir)) {
             throw new \RuntimeException(sprintf('Failed to create upload directory: %s', $uploadDir));
@@ -466,7 +478,7 @@ abstract class BaseService
             throw new \RuntimeException('Profile pictures require WebP support on the server.');
         }
 
-        return '/uploads/' . trim($category, '/') . '/' . $webpFileName;
+        return '/uploads/' . $this->uploadRelativePath($category) . '/' . $webpFileName;
     }
 
     protected function normalizeUserProfileImageValue(?string $value, ?string $userId = null, ?string $originalFileName = null): string
@@ -514,6 +526,7 @@ abstract class BaseService
 
         $mimeType = strtolower(trim($matches[1]));
         $payload = preg_replace('/\s+/', '', $matches[2]);
+        if (!is_string($payload) || strlen($payload) > 40 * 1024 * 1024) return null;
         $decoded = base64_decode($payload, true);
         if ($decoded === false) {
             return null;
@@ -525,11 +538,37 @@ abstract class BaseService
     protected function saveUploadedFileFromDataUrl(string $dataUrl, string $category, ?string $originalFileName = null): string
     {
         $decoded = $this->decodeDataUrl($dataUrl);
-        if ($decoded === null) {
-            return trim($dataUrl);
-        }
+        if ($decoded === null) throw new \RuntimeException('The uploaded file data is invalid. Please select the file again.');
 
         [$mimeType, $data] = $decoded;
+        if ($data === '' || strlen($data) > 30 * 1024 * 1024) {
+            throw new \RuntimeException('Files must be smaller than 30 MB.');
+        }
+        $detectedMime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($data);
+        if (!is_string($detectedMime) || $detectedMime === '') throw new \RuntimeException('The uploaded file type could not be verified.');
+        if ($mimeType === 'image/pjpeg') $mimeType = 'image/jpeg';
+        $mimeAliasMatches = ($mimeType === 'audio/x-wav' && $detectedMime === 'audio/wav')
+            || ($mimeType === 'audio/wav' && $detectedMime === 'audio/x-wav')
+            || ($mimeType === 'text/csv' && $detectedMime === 'text/plain');
+        if ($mimeType !== $detectedMime && !$mimeAliasMatches) {
+            throw new \RuntimeException('The uploaded file type does not match its contents. Please select the file again.');
+        }
+        if ($mimeType === 'text/csv' && $detectedMime === 'text/plain') $detectedMime = 'text/csv';
+        $mimeType = $detectedMime;
+        $allowedMimeTypes = [
+            'image/jpeg', 'image/png', 'image/gif', 'image/webp',
+            'application/pdf', 'text/plain', 'text/csv', 'application/rtf',
+            'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'application/zip', 'audio/mpeg', 'audio/mp4', 'audio/ogg', 'audio/wav', 'audio/x-wav',
+            'audio/webm', 'audio/aac', 'video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp', 'video/mpeg',
+        ];
+        if (!in_array($mimeType, $allowedMimeTypes, true)) {
+            throw new \RuntimeException('This file type is not supported. Choose an image, document, audio, or video file.');
+        }
+        if (str_starts_with($mimeType, 'image/') && @getimagesizefromstring($data) === false) {
+            throw new \RuntimeException('The uploaded image is invalid. Please select it again.');
+        }
         $uploadDir = $this->uploadPublicPath($category);
         if (!is_dir($uploadDir) && !mkdir($uploadDir, 0755, true) && !is_dir($uploadDir)) {
             throw new \RuntimeException(sprintf('Failed to create upload directory: %s', $uploadDir));
@@ -542,15 +581,17 @@ abstract class BaseService
             $webpFileName = $this->uniqueUploadFilename('webp', $originalFileName);
             $webpTargetPath = $uploadDir . DIRECTORY_SEPARATOR . $webpFileName;
             if ($this->saveImageAsWebp($data, $webpTargetPath)) {
-                return '/uploads/' . trim($category, '/') . '/' . $webpFileName;
+                @chmod($webpTargetPath, 0644);
+                return '/uploads/' . $this->uploadRelativePath($category) . '/' . $webpFileName;
             }
         }
 
         if (file_put_contents($targetPath, $data) === false) {
             throw new \RuntimeException(sprintf('Failed to save uploaded file to %s', $targetPath));
         }
+        @chmod($targetPath, 0644);
 
-        return '/uploads/' . trim($category, '/') . '/' . $fileName;
+        return '/uploads/' . $this->uploadRelativePath($category) . '/' . $fileName;
     }
 
     protected function uploadPublicPath(string $category): string
@@ -561,7 +602,7 @@ abstract class BaseService
         //   2. {web_root}/public_html/uploads/{category}/ — cPanel deploy (Apache serves public_html/)
         //   3. {backend}/public/uploads/{category}/        — last resort fallback
         $projectRoot = dirname(dirname(__DIR__)); // backend/src → backend → project root
-        $categoryPath = 'uploads' . DIRECTORY_SEPARATOR . trim($category, '/');
+        $categoryPath = 'uploads' . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $this->uploadRelativePath($category));
 
         // During an HTTP request, the active site's document root is authoritative for
         // absolute /uploads URLs. This also avoids writing a subdomain's files into a
@@ -619,9 +660,23 @@ abstract class BaseService
         return dirname(__DIR__) . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . $categoryPath;
     }
 
+    protected function uploadRelativePath(string $category): string
+    {
+        $category = trim($category, '/');
+        $tenantId = TenantContext::tenantId();
+        if ($tenantId === null) return $category;
+        return 'tenants/' . substr(hash('sha256', $tenantId), 0, 24) . '/' . $category;
+    }
+
     protected function ensurePublicUploadedFileValue(string $value): string
     {
         $trimmed = trim($value);
+        if (preg_match('~^data:[^;]+;base64,~i', $trimmed) === 1) return '';
+        if (preg_match('#^/uploads/tenants/([a-f0-9]{24})/[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$#', $trimmed, $tenantMatches) === 1) {
+            $tenantId = TenantContext::tenantId();
+            if ($tenantId === null || !hash_equals(substr(hash('sha256', $tenantId), 0, 24), $tenantMatches[1])) return '';
+            return $trimmed;
+        }
         if (preg_match('#^/uploads/([a-zA-Z0-9_-]+)/([a-zA-Z0-9_.-]+)$#', $trimmed, $matches) !== 1) {
             return $trimmed;
         }
@@ -701,12 +756,26 @@ abstract class BaseService
             'image/svg+xml' => 'svg',
             'application/pdf' => 'pdf',
             'text/plain' => 'txt',
+            'text/csv' => 'csv',
+            'application/rtf' => 'rtf',
             'application/msword' => 'doc',
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document' => 'docx',
             'application/vnd.ms-excel' => 'xls',
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' => 'xlsx',
             'application/zip' => 'zip',
             'application/octet-stream' => 'bin',
+            'audio/mpeg' => 'mp3',
+            'audio/mp4' => 'm4a',
+            'audio/ogg' => 'ogg',
+            'audio/wav' => 'wav',
+            'audio/x-wav' => 'wav',
+            'audio/webm' => 'webm',
+            'audio/aac' => 'aac',
+            'video/mp4' => 'mp4',
+            'video/quicktime' => 'mov',
+            'video/webm' => 'webm',
+            'video/3gpp' => '3gp',
+            'video/mpeg' => 'mpeg',
         ];
 
         if (isset($extensionMap[$mimeType])) {
@@ -739,6 +808,7 @@ abstract class BaseService
             if ($image !== false) {
                 $result = imagewebp($image, $targetPath, 85);
                 imagedestroy($image);
+                if ($result !== false) @chmod($targetPath, 0644);
                 return $result !== false;
             }
         }
@@ -751,6 +821,7 @@ abstract class BaseService
                 $imagick->setOption('webp:lossless', 'false');
                 $imagick->setImageCompressionQuality(85);
                 $result = $imagick->writeImage($targetPath);
+                if ($result !== false) @chmod($targetPath, 0644);
                 $imagick->clear();
                 $imagick->destroy();
                 return $result;

@@ -2075,7 +2075,7 @@ final class MetaAdsApi extends BaseService
     {
         $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
         return rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR
-            . 'mamepilot-meta-ads-' . $schema . '-' . substr(hash('sha256', $databaseName), 0, 24) . '.lock';
+            . 'mamepilot-meta-ads-' . $schema . '-' . TenantContext::scopeKey($databaseName) . '.lock';
     }
 
     private function schemaCheckIsFresh(string $marker): bool

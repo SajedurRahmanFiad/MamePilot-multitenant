@@ -7,6 +7,8 @@ use App\Config;
 use App\CourierApi;
 use App\Database;
 use App\OperationsApi;
+use App\TenantContext;
+use App\TenantRequestBootstrap;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 
@@ -50,6 +52,8 @@ try {
 
     $config = Config::load(dirname(__DIR__, 2));
     $database = new Database($config);
+    TenantRequestBootstrap::connectTenantDatabase($config, $database);
+    register_shutdown_function(static fn() => TenantContext::clear());
     if ($provider === 'pathao') {
         $settings = $database->fetchOne('SELECT pathao_merchant_webhook_secret FROM courier_settings LIMIT 1') ?? [];
         $merchantSecret = trim((string) ($settings['pathao_merchant_webhook_secret'] ?? ''));

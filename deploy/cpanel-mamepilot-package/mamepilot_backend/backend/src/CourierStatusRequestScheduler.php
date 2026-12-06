@@ -20,7 +20,7 @@ final class CourierStatusRequestScheduler
             if (!$this->tableExists('courier_poll_worker_state')) return;
 
             $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
-            $lockName = 'mamepilot_courier_dispatch_' . substr(hash('sha256', $databaseName), 0, 24);
+            $lockName = 'mamepilot_courier_dispatch_' . TenantContext::scopeKey($databaseName);
             $lock = $this->database->fetchOne('SELECT GET_LOCK(:lock_name, 0) AS acquired', [':lock_name' => $lockName]);
             if ((int) ($lock['acquired'] ?? 0) !== 1) return;
 
@@ -53,7 +53,7 @@ final class CourierStatusRequestScheduler
         $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
         $marker = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR)
             . DIRECTORY_SEPARATOR
-            . 'mamepilot-courier-check-' . substr(hash('sha256', $databaseName), 0, 24) . '.lock';
+            . 'mamepilot-courier-check-' . TenantContext::scopeKey($databaseName) . '.lock';
         $handle = @fopen($marker, 'c+');
         if (!is_resource($handle)) return true;
         if (!@flock($handle, LOCK_EX | LOCK_NB)) {

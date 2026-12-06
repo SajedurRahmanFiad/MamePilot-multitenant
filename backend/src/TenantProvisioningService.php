@@ -40,13 +40,10 @@ final class TenantProvisioningService
         ) === null) {
             throw new RuntimeException('Select an active subscription tier before creating the tenant.');
         }
-        $trialEnabled = filter_var($input['trialEnabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
-        $trialDays = $trialEnabled ? (int) ($input['trialDays'] ?? 14) : 0;
-        if ($trialEnabled && ($trialDays < 1 || $trialDays > 365)) {
-            throw new RuntimeException('Trial length must be between 1 and 365 days.');
-        }
-        $input['trialEnabled'] = $trialEnabled;
-        $input['trialDays'] = $trialDays;
+        // Every newly created tenant receives a three day trial ending at
+        // midnight in the platform's Bangladesh timezone.
+        $input['trialEnabled'] = true;
+        $input['trialDays'] = 3;
         $this->assertSlugAvailable($slug);
 
         $tenantId = $this->uuid();
@@ -235,9 +232,13 @@ final class TenantProvisioningService
                     ? $this->platform->fetchOne('SELECT * FROM subscription_plans WHERE id = :id AND status = :status LIMIT 1', [':id' => $planId, ':status' => 'active'])
                     : null;
                 if (!is_array($plan)) throw new RuntimeException('Select an active subscription tier before creating the tenant.');
-                $trialEnabled = filter_var($payload['trialEnabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
-                $trialDays = $trialEnabled ? (int) ($payload['trialDays'] ?? 14) : 0;
-                if ($trialEnabled && ($trialDays < 1 || $trialDays > 365)) throw new RuntimeException('Trial length must be between 1 and 365 days.');
+                $tenantCreatedAt = new \DateTimeImmutable((string) $tenant['created_at'], new \DateTimeZone('UTC'));
+                $trialEndsAt = $tenantCreatedAt
+                    ->setTimezone(new \DateTimeZone('Asia/Dhaka'))
+                    ->modify('+3 days')
+                    ->setTime(0, 0)
+                    ->setTimezone(new \DateTimeZone('UTC'))
+                    ->format('Y-m-d H:i:s');
                 $this->platform->execute(
                     'INSERT INTO tenant_subscriptions (id, tenant_id, plan_id, status, billing_cycle, trial_ends_at, starts_at, feature_overrides_json)
                      VALUES (:id, :tenant_id, :plan_id, :status, :cycle, :trial_ends, UTC_TIMESTAMP(), :features)
@@ -246,9 +247,9 @@ final class TenantProvisioningService
                         ':id' => $this->uuid(),
                         ':tenant_id' => $tenantId,
                         ':plan_id' => (string) $plan['id'],
-                        ':status' => $trialDays > 0 ? 'trial' : 'active',
+                        ':status' => 'trial',
                         ':cycle' => trim((string) ($payload['billingCycle'] ?? 'monthly')),
-                        ':trial_ends' => $trialDays > 0 ? gmdate('Y-m-d H:i:s', time() + $trialDays * 86400) : null,
+                        ':trial_ends' => $trialEndsAt,
                         ':features' => null,
                     ]
                 );

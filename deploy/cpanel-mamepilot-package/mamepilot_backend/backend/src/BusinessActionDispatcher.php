@@ -161,7 +161,8 @@ final class BusinessActionDispatcher
     /** @return array<string, mixed> */
     private function dispatchSteadfastOrder(object $service, array $payload, string $orderId): array
     {
-        $lockName = 'mpsteadfast:' . sha1($orderId);
+        $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
+        $lockName = 'mpsteadfast:' . substr(TenantContext::scopeKey($databaseName), 0, 10) . ':' . sha1($orderId);
         $lock = $this->database->fetchOne('SELECT GET_LOCK(:lock_name, 10) AS acquired', [':lock_name' => $lockName]);
         if ((int) ($lock['acquired'] ?? 0) !== 1) {
             return ['error' => 'A Steadfast submission for this order is already in progress. Please wait and check the order before trying again.'];

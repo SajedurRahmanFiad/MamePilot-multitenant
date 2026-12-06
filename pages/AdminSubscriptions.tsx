@@ -177,6 +177,10 @@ const AdminSubscriptions: React.FC = () => {
   const selectedAmount = interval === 'yearly' ? yearlyAmount : monthlyAmount;
   const status = overview?.subscriptionStatus || overview?.state || 'unconfigured';
   const renewalDate = overview?.currentPeriodEnd || overview?.dueAt || capabilitySettings?.renewalDate;
+  const renewalTimestamp = renewalDate ? Date.parse(renewalDate) : Number.NaN;
+  const isWithinRenewalWindow = Number.isFinite(renewalTimestamp)
+    && renewalTimestamp - Date.now() <= 5 * 24 * 60 * 60 * 1000;
+  const renewalHeading = isWithinRenewalWindow ? 'Renew Your Subscription' : 'Extend your subscription';
   const processingPayment = overview?.currentPayment?.status === 'processing';
 
   const activeKeys = useMemo(() => CAPABILITY_KEYS.filter((key) => Boolean(capabilities[key])), [capabilities]);
@@ -312,7 +316,7 @@ const AdminSubscriptions: React.FC = () => {
             <h1 className="text-3xl font-black tracking-tight">{overview?.planName || capabilitySettings?.planName || 'Local Plan'}</h1>
             <p className="mt-2 text-sm font-medium text-white/75">
               {renewalDate
-                ? `${status === 'trial' ? 'Trial ends' : 'Renews'}: ${formatDate(renewalDate)}`
+                ? `Next subscription date: ${formatDate(renewalDate)}`
                 : `${formatCurrency(monthlyAmount)} monthly · ${formatCurrency(yearlyAmount)} yearly`}
             </p>
             {processingPayment && (
@@ -337,33 +341,9 @@ const AdminSubscriptions: React.FC = () => {
         </div>
       </section>
 
-      {/* ── Active Features ── */}
-      <section className="rounded-2xl border border-emerald-100 bg-white p-6 shadow-sm">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-600">
-            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-            </svg>
-          </div>
-          <div>
-            <h2 className="text-xl font-black text-gray-900">Active Features</h2>
-            <p className="text-sm text-gray-500">{activeKeys.length} feature{activeKeys.length !== 1 ? 's' : ''} currently live on your installation.</p>
-          </div>
-        </div>
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {activeKeys.map((key) => renderFeatureCard(key, true))}
-        </div>
-        {activeKeys.length === 0 && (
-          <div className="mt-6 rounded-2xl border border-dashed border-gray-200 bg-gray-50 p-8 text-center">
-            <p className="text-sm font-bold text-gray-400">No active features found.</p>
-          </div>
-        )}
-      </section>
-
-      {/* ── Renew Section ── */}
       <section className="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
         <div className="text-center">
-          <h2 className="text-xl font-black text-gray-900">Renew Your Subscription</h2>
+          <h2 className="text-xl font-black text-gray-900">{renewalHeading}</h2>
           <p className="mt-1 text-sm text-gray-500">Choose a billing interval and continue to secure checkout.</p>
         </div>
         {checkoutMessage && (
@@ -437,6 +417,31 @@ const AdminSubscriptions: React.FC = () => {
                 <Button type="button" variant="primary" loading={checkoutMutation.isPending} onClick={() => void startCheckout(true)}>Cancel it and continue</Button>
               </div>
             </section>
+
+
+          </div>
+        )}
+      </section>
+
+      {/* ── Active Features ── */}
+      <section className="rounded-2xl border border-emerald-100 bg-white p-6 shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-600">
+            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
+          </div>
+          <div>
+            <h2 className="text-xl font-black text-gray-900">Active Features</h2>
+            <p className="text-sm text-gray-500">{activeKeys.length} feature{activeKeys.length !== 1 ? 's' : ''} currently live on your installation.</p>
+          </div>
+        </div>
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {activeKeys.map((key) => renderFeatureCard(key, true))}
+        </div>
+        {activeKeys.length === 0 && (
+          <div className="mt-6 rounded-2xl border border-dashed border-gray-200 bg-gray-50 p-8 text-center">
+            <p className="text-sm font-bold text-gray-400">No active features found.</p>
           </div>
         )}
       </section>

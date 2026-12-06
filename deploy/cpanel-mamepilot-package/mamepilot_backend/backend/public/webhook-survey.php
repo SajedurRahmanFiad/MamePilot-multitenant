@@ -25,6 +25,8 @@ use App\Config;
 use App\Database;
 use App\AutoCallApi;
 use App\Auth;
+use App\TenantContext;
+use App\TenantRequestBootstrap;
 
 try {
     // Validate token
@@ -37,6 +39,8 @@ try {
 
     $config = Config::load(dirname(__DIR__, 2));
     $database = new Database($config);
+    TenantRequestBootstrap::connectTenantDatabase($config, $database);
+    register_shutdown_function(static fn() => TenantContext::clear());
 
     $settings = $database->fetchOne('SELECT webhook_secret FROM voice_survey_settings LIMIT 1');
     $expectedSecret = (string) ($settings['webhook_secret'] ?? '');

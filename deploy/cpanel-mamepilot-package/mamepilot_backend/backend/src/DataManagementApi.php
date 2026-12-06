@@ -658,13 +658,14 @@ final class DataManagementApi extends BaseService
 
     private function purgeImportedBrandingCache(): void
     {
-        $cacheKey = 'mamepilot:global-branding:' . hash('sha256', __DIR__);
+        $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
+        $cacheKey = 'mamepilot:global-branding:' . hash('sha256', __DIR__) . ':' . TenantContext::scopeKey($databaseName);
         if (function_exists('apcu_delete')) {
             @apcu_delete($cacheKey);
         }
         $cachePath = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR)
             . DIRECTORY_SEPARATOR
-            . 'mamepilot_global_branding_' . hash('sha256', __DIR__) . '.json';
+            . 'mamepilot_global_branding_' . hash('sha256', __DIR__) . '_' . TenantContext::scopeKey($databaseName) . '.json';
         if (is_file($cachePath)) {
             @unlink($cachePath);
         }

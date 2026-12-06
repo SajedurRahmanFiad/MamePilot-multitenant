@@ -7,6 +7,8 @@ use App\Auth;
 use App\Config;
 use App\Database;
 use App\OperationsApi;
+use App\TenantContext;
+use App\TenantRequestBootstrap;
 use App\WooCommerceApi;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
@@ -23,6 +25,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
 try {
     $config = Config::load(dirname(__DIR__, 2));
     $database = new Database($config);
+    TenantRequestBootstrap::connectTenantDatabase($config, $database);
+    register_shutdown_function(static fn() => TenantContext::clear());
     $auth = new Auth($config, $database);
     $operations = new OperationsApi($database, $auth, $config);
     $woocommerce = new WooCommerceApi($database, $auth, $config, $operations);

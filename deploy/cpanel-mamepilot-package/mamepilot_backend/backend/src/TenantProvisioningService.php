@@ -14,7 +14,6 @@ final class TenantProvisioningService
         'create_database',
         'initialize_schema',
         'seed_defaults',
-        'create_administrator',
         'create_subscription',
         'health_check',
         'complete',
@@ -29,22 +28,11 @@ final class TenantProvisioningService
 
     public function create(array $input): array
     {
+        $this->assertEnvironmentReady();
         $name = trim((string) ($input['name'] ?? ''));
         $slug = $this->normalizeSlug((string) ($input['slug'] ?? $name));
-        $ownerName = trim((string) ($input['ownerName'] ?? ''));
-        $ownerEmail = strtolower(trim((string) ($input['ownerEmail'] ?? '')));
-        $ownerPhone = trim((string) ($input['ownerPhone'] ?? ''));
-        $password = (string) ($input['ownerPassword'] ?? '');
-
-        if ($name === '' || $slug === '' || $ownerName === '' || $ownerEmail === '' || $ownerPhone === '') {
-            throw new RuntimeException('Name, slug, owner name, owner email and owner phone are required.');
-        }
-        if (!filter_var($ownerEmail, FILTER_VALIDATE_EMAIL)) {
-            throw new RuntimeException('Owner email is invalid.');
-        }
-        if ($password === '' || strlen($password) < 12) {
-            throw new RuntimeException('Owner password must contain at least 12 characters.');
-        }
+        if ($name === '' || $slug === '') throw new RuntimeException('Name and slug are required.');
+        if (strlen($slug) > 61) throw new RuntimeException('The subdomain slug can contain at most 61 characters.');
         $planId = trim((string) ($input['planId'] ?? ''));
         if ($planId === '' || $this->platform->fetchOne(
             'SELECT id FROM subscription_plans WHERE id = :id AND status = :status LIMIT 1',
@@ -52,17 +40,12 @@ final class TenantProvisioningService
         ) === null) {
             throw new RuntimeException('Select an active subscription tier before creating the tenant.');
         }
-        $trialEnabled = filter_var($input['trialEnabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
-        $trialDays = $trialEnabled ? (int) ($input['trialDays'] ?? 14) : 0;
-        if ($trialEnabled && ($trialDays < 1 || $trialDays > 365)) {
-            throw new RuntimeException('Trial length must be between 1 and 365 days.');
-        }
-        $input['trialEnabled'] = $trialEnabled;
-        $input['trialDays'] = $trialDays;
+        // Every newly created tenant receives a three day trial ending at
+        // midnight in the platform's Bangladesh timezone.
+        $input['trialEnabled'] = true;
+        $input['trialDays'] = 3;
         $this->assertSlugAvailable($slug);
 
-        $input['ownerPasswordHash'] = password_hash($password, PASSWORD_DEFAULT);
-        unset($input['ownerPassword']);
         $tenantId = $this->uuid();
         $jobId = $this->uuid();
         $rootDomain = strtolower(trim((string) $this->config->get('PLATFORM_ROOT_DOMAIN', ''), '.'));
@@ -70,20 +53,21 @@ final class TenantProvisioningService
         if ($rootDomain === '') {
             throw new RuntimeException('PLATFORM_ROOT_DOMAIN is required.');
         }
+        if (strlen($hostname) > 253) throw new RuntimeException('The generated tenant domain is too long. Shorten the business subdomain.');
+        $businessMode = trim((string) ($input['businessMode'] ?? 'general_retail'));
+        if (!in_array($businessMode, ['general_retail', 'sofa_cover'], true)) throw new RuntimeException('Choose a supported business mode.');
+        $input['businessMode'] = $businessMode;
 
-        $this->platform->transaction(function (\PDO $pdo) use ($tenantId, $jobId, $name, $slug, $ownerName, $ownerEmail, $ownerPhone, $input, $hostname): void {
+        $this->platform->transaction(function (\PDO $pdo) use ($tenantId, $jobId, $name, $slug, $input, $hostname): void {
             $pdo->prepare(
                 'INSERT INTO tenants
-                 (id, slug, name, business_mode, owner_name, owner_email, owner_phone, status, provisioning_status, timezone, currency, locale)
-                 VALUES (:id, :slug, :name, :mode, :owner_name, :owner_email, :owner_phone, :status, :provisioning_status, :timezone, :currency, :locale)'
+                 (id, slug, name, business_mode, status, provisioning_status, timezone, currency, locale)
+                 VALUES (:id, :slug, :name, :mode, :status, :provisioning_status, :timezone, :currency, :locale)'
             )->execute([
                 ':id' => $tenantId,
                 ':slug' => $slug,
                 ':name' => $name,
                 ':mode' => trim((string) ($input['businessMode'] ?? 'general_retail')),
-                ':owner_name' => $ownerName,
-                ':owner_email' => $ownerEmail,
-                ':owner_phone' => $ownerPhone,
                 ':status' => 'provisioning',
                 ':provisioning_status' => 'pending',
                 ':timezone' => trim((string) ($input['timezone'] ?? 'Asia/Dhaka')),
@@ -135,6 +119,23 @@ final class TenantProvisioningService
 
     public function run(string $jobId): array
     {
+        $lockName = 'mamepilot-provision-' . substr(hash('sha256', $jobId), 0, 24);
+        $lock = $this->platform->fetchOne('SELECT GET_LOCK(:name, 0) AS acquired', [':name' => $lockName]);
+        if ((int) ($lock['acquired'] ?? 0) !== 1) {
+            throw new RuntimeException('This tenant is already being provisioned. Refresh the status in a moment.');
+        }
+        try {
+            $job = $this->platform->fetchOne('SELECT status FROM provisioning_jobs WHERE id = :id LIMIT 1', [':id' => $jobId]);
+            if (!is_array($job)) throw new RuntimeException('Provisioning job not found.');
+            if ((string) ($job['status'] ?? '') === 'completed') return $this->status($jobId);
+            return $this->runLocked($jobId);
+        } finally {
+            $this->platform->fetchOne('SELECT RELEASE_LOCK(:name)', [':name' => $lockName]);
+        }
+    }
+
+    private function runLocked(string $jobId): array
+    {
         $job = $this->platform->fetchOne('SELECT * FROM provisioning_jobs WHERE id = :id LIMIT 1', [':id' => $jobId]);
         if (!is_array($job)) throw new RuntimeException('Provisioning job not found.');
         $tenantId = (string) $job['tenant_id'];
@@ -161,8 +162,8 @@ final class TenantProvisioningService
                 'SELECT * FROM tenant_infrastructure WHERE tenant_id = :tenant_id LIMIT 1',
                 [':tenant_id' => $tenantId]
             );
-            $databaseName = 'mp_' . preg_replace('/[^a-z0-9]/', '', (string) $tenant['slug']) . '_' . substr(str_replace('-', '', $tenantId), 0, 10);
-            $databaseName = substr(strtolower($databaseName), 0, 64);
+            // Do not reuse a stale database when a deleted slug is registered again.
+            $databaseName = 'mp_' . substr(hash('sha256', $tenantId), 0, 24);
             $databaseUsername = 'mp_' . substr(hash('sha256', $tenantId), 0, 20);
             $databasePassword = $this->randomSecret(32);
             if (is_array($existingInfrastructure)) {
@@ -173,11 +174,16 @@ final class TenantProvisioningService
                     $databasePassword = $existingPassword;
                 }
             }
-            $host = (string) $this->config->get('DB_HOST', '127.0.0.1');
-            $port = (int) $this->config->get('DB_PORT', '3306');
+            $host = (string) ($existingInfrastructure['host'] ?? $this->config->get('DB_HOST', '127.0.0.1'));
+            $port = (int) ($existingInfrastructure['port'] ?? $this->config->get('DB_PORT', '3306'));
 
-            $this->step($jobId, 'create_database', 'Tenant database created.', function () use ($databaseName, $databaseUsername, $databasePassword, $tenantId): void {
-                $this->createDatabase($databaseName, $databaseUsername, $databasePassword);
+            $this->step($jobId, 'create_database', 'Tenant database and isolated login created.', function () use (&$databaseName, &$databaseUsername, &$databasePassword, &$host, &$port, $tenantId, $existingInfrastructure): void {
+                $connection = $this->createDatabase($databaseName, $databaseUsername, $databasePassword, is_array($existingInfrastructure));
+                $databaseName = $connection['database'];
+                $databaseUsername = $connection['username'];
+                $databasePassword = $connection['password'];
+                $host = $connection['host'];
+                $port = $connection['port'];
                 $encrypted = $this->encryptCredentials(json_encode(['password' => $databasePassword]) ?: '{}');
                 $this->platform->execute(
                     'INSERT INTO tenant_infrastructure
@@ -187,8 +193,8 @@ final class TenantProvisioningService
                        credentials_encrypted = VALUES(credentials_encrypted), updated_at = UTC_TIMESTAMP()',
                     [
                         ':tenant_id' => $tenantId,
-                        ':host' => (string) $this->config->get('DB_HOST', '127.0.0.1'),
-                        ':port' => (int) $this->config->get('DB_PORT', '3306'),
+                        ':host' => $host,
+                        ':port' => $port,
                         ':database_name' => $databaseName,
                         ':username' => $databaseUsername,
                         ':credentials' => $encrypted,
@@ -220,43 +226,19 @@ final class TenantProvisioningService
                 }
             });
 
-            $this->step($jobId, 'create_administrator', 'Initial tenant administrator created.', function () use ($tenant, $payload): void {
-                $passwordHash = (string) ($payload['ownerPasswordHash'] ?? '');
-                if ($passwordHash === '') throw new RuntimeException('Tenant administrator password hash is missing from the provisioning job.');
-                $existing = $this->database->fetchOne(
-                    'SELECT id, phone, email FROM users WHERE phone = :phone OR email = :email LIMIT 1',
-                    [':phone' => (string) $tenant['owner_phone'], ':email' => (string) $tenant['owner_email']]
-                );
-                if ($existing === null) {
-                    $this->database->execute(
-                        'INSERT INTO users (id, name, phone, role, email, password_hash, is_system)
-                         VALUES (:id, :name, :phone, :role, :email, :password_hash, 1)',
-                        [
-                            ':id' => $this->uuid(),
-                            ':name' => (string) $tenant['owner_name'],
-                            ':phone' => (string) $tenant['owner_phone'],
-                            ':role' => 'Admin',
-                            ':email' => (string) $tenant['owner_email'],
-                            ':password_hash' => $passwordHash,
-                        ]
-                    );
-                } elseif (
-                    (string) ($existing['phone'] ?? '') !== (string) $tenant['owner_phone']
-                    || (string) ($existing['email'] ?? '') !== (string) $tenant['owner_email']
-                ) {
-                    throw new RuntimeException('A different tenant user already uses the owner phone or email.');
-                }
-            });
-
             $this->step($jobId, 'create_subscription', 'Initial subscription created.', function () use ($tenantId, $payload): void {
                 $planId = trim((string) ($payload['planId'] ?? ''));
                 $plan = $planId !== ''
                     ? $this->platform->fetchOne('SELECT * FROM subscription_plans WHERE id = :id AND status = :status LIMIT 1', [':id' => $planId, ':status' => 'active'])
                     : null;
                 if (!is_array($plan)) throw new RuntimeException('Select an active subscription tier before creating the tenant.');
-                $trialEnabled = filter_var($payload['trialEnabled'] ?? false, FILTER_VALIDATE_BOOLEAN);
-                $trialDays = $trialEnabled ? (int) ($payload['trialDays'] ?? 14) : 0;
-                if ($trialEnabled && ($trialDays < 1 || $trialDays > 365)) throw new RuntimeException('Trial length must be between 1 and 365 days.');
+                $tenantCreatedAt = new \DateTimeImmutable((string) $tenant['created_at'], new \DateTimeZone('UTC'));
+                $trialEndsAt = $tenantCreatedAt
+                    ->setTimezone(new \DateTimeZone('Asia/Dhaka'))
+                    ->modify('+3 days')
+                    ->setTime(0, 0)
+                    ->setTimezone(new \DateTimeZone('UTC'))
+                    ->format('Y-m-d H:i:s');
                 $this->platform->execute(
                     'INSERT INTO tenant_subscriptions (id, tenant_id, plan_id, status, billing_cycle, trial_ends_at, starts_at, feature_overrides_json)
                      VALUES (:id, :tenant_id, :plan_id, :status, :cycle, :trial_ends, UTC_TIMESTAMP(), :features)
@@ -265,9 +247,9 @@ final class TenantProvisioningService
                         ':id' => $this->uuid(),
                         ':tenant_id' => $tenantId,
                         ':plan_id' => (string) $plan['id'],
-                        ':status' => $trialDays > 0 ? 'trial' : 'active',
+                        ':status' => 'trial',
                         ':cycle' => trim((string) ($payload['billingCycle'] ?? 'monthly')),
-                        ':trial_ends' => $trialDays > 0 ? gmdate('Y-m-d H:i:s', time() + $trialDays * 86400) : null,
+                        ':trial_ends' => $trialEndsAt,
                         ':features' => null,
                     ]
                 );
@@ -337,6 +319,49 @@ final class TenantProvisioningService
         );
     }
 
+    private function assertEnvironmentReady(): void
+    {
+        if (!filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)) {
+            throw new RuntimeException('Central tenant mode is disabled. Enable CENTRAL_MODE_ENABLED in the platform environment before creating tenants.');
+        }
+        foreach (['APP_JWT_SECRET', 'PLATFORM_JWT_SECRET', 'PLATFORM_CREDENTIALS_KEY'] as $key) {
+            $value = (string) $this->config->get($key, '');
+            if (strlen($value) < 32 || str_contains(strtolower($value), 'replace-with')) {
+                throw new RuntimeException($key . ' must be configured with a private value of at least 32 characters before creating tenants.');
+            }
+        }
+        if (!extension_loaded('pdo_mysql') || !extension_loaded('openssl')) {
+            throw new RuntimeException('The hosting account must enable PHP PDO MySQL and OpenSSL before creating tenants.');
+        }
+        if ($this->usesCpanelProvisioning()) {
+            $url = trim((string) $this->config->get('CPANEL_API_URL', ''));
+            $account = trim((string) $this->config->get('CPANEL_ACCOUNT_USERNAME', ''));
+            $token = trim((string) $this->config->get('CPANEL_API_TOKEN', ''));
+            if (!extension_loaded('curl') || !str_starts_with(strtolower($url), 'https://')
+                || !preg_match('/^[a-z0-9]{1,16}$/i', $account) || strlen($token) < 20) {
+                throw new RuntimeException('cPanel provisioning needs PHP cURL and the platform cPanel HTTPS URL, account username, and API token.');
+            }
+            if (trim((string) $this->config->get('DB_HOST', '')) === '') throw new RuntimeException('DB_HOST must identify the MySQL server used by this cPanel account.');
+            if ($this->callCpanelUapi('Mysql', 'list_databases', []) === null) {
+                throw new RuntimeException('The cPanel API token cannot access MySQL UAPI. Enable MySQL database-management permission for this token.');
+            }
+        } else {
+            if (trim((string) $this->config->get('CPANEL_ACCOUNT_USERNAME', '')) !== '' || trim((string) $this->config->get('CPANEL_API_URL', '')) !== '') {
+                throw new RuntimeException('The cPanel provisioning settings are incomplete. Set CPANEL_API_TOKEN or remove the unused cPanel settings.');
+            }
+            $this->database->connectServer()->query('SELECT 1');
+        }
+        $rootDomain = strtolower(trim((string) $this->config->get('PLATFORM_ROOT_DOMAIN', ''), '.'));
+        if ($rootDomain === '' || strlen($rootDomain) > 230 || ($rootDomain !== 'localhost' && preg_match('/^(?=.{1,230}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/', $rootDomain) !== 1)) {
+            throw new RuntimeException('PLATFORM_ROOT_DOMAIN must be set to the platform domain before creating tenants.');
+        }
+        foreach ([dirname(__DIR__) . '/database/schema.sql', dirname(__DIR__) . '/database/tenant-seed.sql'] as $path) {
+            if (!is_file($path) || !is_readable($path)) {
+                throw new RuntimeException('Tenant schema or default settings files are missing from this deployment. Update the platform files before creating tenants.');
+            }
+        }
+    }
+
     public function status(string $jobId): array
     {
         $job = $this->platform->fetchOne('SELECT * FROM provisioning_jobs WHERE id = :id LIMIT 1', [':id' => $jobId]);
@@ -368,9 +393,33 @@ final class TenantProvisioningService
         return trim(preg_replace('/-+/', '-', $value) ?? '', '-');
     }
 
-    private function createDatabase(string $databaseName, string $username, string $password): void
+    private function createDatabase(string $databaseName, string $username, string $password, bool $existingInfrastructure = false): array
     {
-        if (!preg_match('/^[a-zA-Z0-9_]{1,64}$/', $databaseName) || !preg_match('/^[a-zA-Z0-9_]{1,32}$/', $username)) {
+        if ($this->usesCpanelProvisioning()) {
+            if (!$existingInfrastructure) {
+                // cPanel creates prefixed, quota-aware names and a strong password.
+                // The returned password goes directly into the encrypted platform record.
+                $result = $this->callCpanelUapi('Mysql', 'setup_db_and_user', ['prefix' => 'mp']);
+                $data = is_array($result['data'] ?? null) ? $result['data'] : [];
+                $databaseName = trim((string) ($data['database'] ?? ''));
+                $username = trim((string) ($data['database_user'] ?? ''));
+                $password = (string) ($data['database_user_password'] ?? '');
+                if ($databaseName === '' || $username === '' || $password === '') {
+                    throw new RuntimeException('cPanel did not return the tenant database credentials. Check that its MySQL UAPI is enabled.');
+                }
+                $host = trim((string) ($data['hostname'] ?? $this->config->get('DB_HOST', '127.0.0.1')));
+                $port = (int) ($data['port'] ?? $this->config->get('DB_PORT', '3306'));
+            } else {
+                $host = (string) $this->config->get('DB_HOST', '127.0.0.1');
+                $port = (int) $this->config->get('DB_PORT', '3306');
+                $result = $this->callCpanelUapi('Mysql', 'set_privileges_on_database', [
+                    'user' => $username, 'database' => $databaseName, 'privileges' => 'ALL PRIVILEGES',
+                ]);
+                if ($result === null) throw new RuntimeException('cPanel could not restore this tenant database user access. Check the cPanel API token permissions.');
+            }
+            return ['database' => $databaseName, 'username' => $username, 'password' => $password, 'host' => $host, 'port' => $port];
+        }
+        if (!preg_match('/^[a-zA-Z0-9_-]{1,64}$/', $databaseName) || !preg_match('/^[a-zA-Z0-9_]{1,32}$/', $username)) {
             throw new RuntimeException('Invalid generated database identifier.');
         }
         $pdo = $this->database->connectServer();
@@ -382,6 +431,41 @@ final class TenantProvisioningService
         $pdo->exec("CREATE USER IF NOT EXISTS '{$escapedUser}'@'{$escapedHost}' IDENTIFIED BY '{$escapedPassword}'");
         $pdo->exec("ALTER USER '{$escapedUser}'@'{$escapedHost}' IDENTIFIED BY '{$escapedPassword}'");
         $pdo->exec("GRANT ALL PRIVILEGES ON `{$databaseName}`.* TO '{$escapedUser}'@'{$escapedHost}'");
+        return ['database' => $databaseName, 'username' => $username, 'password' => $password, 'host' => (string) $this->config->get('DB_HOST', '127.0.0.1'), 'port' => (int) $this->config->get('DB_PORT', '3306')];
+    }
+
+    private function usesCpanelProvisioning(): bool
+    {
+        return trim((string) $this->config->get('CPANEL_API_TOKEN', '')) !== '';
+    }
+
+    private function callCpanelUapi(string $module, string $function, array $parameters): ?array
+    {
+        $baseUrl = rtrim((string) $this->config->get('CPANEL_API_URL', ''), '/');
+        $account = trim((string) $this->config->get('CPANEL_ACCOUNT_USERNAME', ''));
+        $token = trim((string) $this->config->get('CPANEL_API_TOKEN', ''));
+        $handle = curl_init($baseUrl . '/execute/' . rawurlencode($module) . '/' . rawurlencode($function) . '?' . http_build_query($parameters));
+        if ($handle === false) throw new RuntimeException('Could not initialize the cPanel provisioning request.');
+        curl_setopt_array($handle, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPGET => true,
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT => 30,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_HTTPHEADER => ['Authorization: cpanel ' . $account . ':' . $token, 'Accept: application/json'],
+        ]);
+        $response = curl_exec($handle);
+        $httpStatus = (int) curl_getinfo($handle, CURLINFO_HTTP_CODE);
+        $curlError = curl_error($handle);
+        curl_close($handle);
+        if (!is_string($response) || $curlError !== '' || $httpStatus < 200 || $httpStatus >= 300) {
+            throw new RuntimeException('The cPanel database API could not be reached. Check CPANEL_API_URL and outbound HTTPS access.');
+        }
+        $decoded = json_decode($response, true);
+        $result = is_array($decoded) && is_array($decoded['result'] ?? null) ? $decoded['result'] : [];
+        if ((int) ($result['status'] ?? 0) !== 1) return null;
+        return $result;
     }
 
     private function encryptCredentials(string $json): string

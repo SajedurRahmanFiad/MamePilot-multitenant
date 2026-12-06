@@ -50,6 +50,9 @@ final class FeatureAccess
         'fetchProductsMini',
         'fetchProductsSearch',
         'fetchProductsSearchPage',
+        // Common creator-name and role labels are used by sales and inventory
+        // views even when the separate HR management capability is disabled.
+        'fetchUsersMini',
     ];
 
     // Maps sub-capability keys to their parent capability keys

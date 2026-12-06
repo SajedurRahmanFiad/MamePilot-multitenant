@@ -8,6 +8,8 @@ use App\Config;
 use App\Database;
 use App\OperationsApi;
 use App\ShopifyApi;
+use App\TenantContext;
+use App\TenantRequestBootstrap;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 
@@ -23,6 +25,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
 try {
     $config = Config::load(dirname(__DIR__, 2));
     $database = new Database($config);
+    TenantRequestBootstrap::connectTenantDatabase($config, $database);
+    register_shutdown_function(static fn() => TenantContext::clear());
     $auth = new Auth($config, $database);
     $operations = new OperationsApi($database, $auth, $config);
     $shopify = new ShopifyApi($database, $auth, $config, $operations);

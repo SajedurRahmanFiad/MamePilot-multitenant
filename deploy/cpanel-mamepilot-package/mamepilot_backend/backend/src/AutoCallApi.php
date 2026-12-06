@@ -1411,6 +1411,9 @@ final class AutoCallApi extends BaseService
 
     private function buildWebhookUrl(array $settings): string
     {
+        if (TenantContext::tenantId() !== null) {
+            return $this->deriveWebhookUrl((string) ($settings['webhook_secret'] ?? ''));
+        }
         $configured = trim((string) ($settings['webhook_url'] ?? ''));
         if ($configured !== '') {
             return $configured;
@@ -1425,6 +1428,10 @@ final class AutoCallApi extends BaseService
 
     private function deriveWebhookUrl(string $secret): string
     {
+        $tenantHost = trim((string) (TenantContext::domain()['hostname'] ?? ''));
+        if ($tenantHost !== '') {
+            return sprintf('https://%s/api/webhook-survey.php?token=%s', $tenantHost, urlencode($secret));
+        }
         $forwardedProto = strtolower(trim(explode(',', (string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''))[0]));
         $protocol = $forwardedProto === 'https' || (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
         $host = $_SERVER['HTTP_HOST'] ?? $_SERVER['SERVER_NAME'] ?? 'localhost';

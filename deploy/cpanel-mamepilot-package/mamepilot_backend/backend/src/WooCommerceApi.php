@@ -813,7 +813,7 @@ final class WooCommerceApi extends BaseService
             $webpFileName = $this->uniqueUploadFilename('webp');
             $webpTargetPath = $uploadDir . DIRECTORY_SEPARATOR . $webpFileName;
             if ($this->saveImageAsWebp($data, $webpTargetPath)) {
-                return '/uploads/' . trim($category, '/') . '/' . $webpFileName;
+                return '/uploads/' . $this->uploadRelativePath($category) . '/' . $webpFileName;
             }
         }
 
@@ -823,7 +823,7 @@ final class WooCommerceApi extends BaseService
             return null;
         }
 
-        return '/uploads/' . trim($category, '/') . '/' . $fileName;
+        return '/uploads/' . $this->uploadRelativePath($category) . '/' . $fileName;
     }
 
     private function resolveCategoryFromWc(array $wcCategories, string $systemUserId): string
@@ -1378,9 +1378,11 @@ final class WooCommerceApi extends BaseService
             'consumerKey' => (string) ($row['consumer_key'] ?? ''),
             'consumerSecret' => (string) ($row['consumer_secret'] ?? ''),
             'webhookSecret' => (string) ($row['webhook_secret'] ?? ''),
-            'webhookBaseUrl' => trim((string) ($row['webhook_base_url'] ?? '')) !== ''
+            'webhookBaseUrl' => TenantContext::tenantId() !== null
+                ? $this->inferredWebhookBaseUrl()
+                : (trim((string) ($row['webhook_base_url'] ?? '')) !== ''
                 ? rtrim((string) $row['webhook_base_url'], '/')
-                : $this->inferredWebhookBaseUrl(),
+                : $this->inferredWebhookBaseUrl()),
             'webhookId' => isset($row['webhook_id']) ? (int) $row['webhook_id'] : null,
             'webhookUrl' => $this->webhookUrl((string) $row['id'], (string) ($row['webhook_base_url'] ?? '')),
             'companyPageId' => (string) ($row['company_page_id'] ?? ''),
@@ -1396,7 +1398,9 @@ final class WooCommerceApi extends BaseService
 
     private function webhookUrl(string $storeId, string $configuredBaseUrl = ''): string
     {
-        $base = $this->normalizeWebhookBaseUrl($configuredBaseUrl);
+        $base = TenantContext::tenantId() !== null
+            ? $this->inferredWebhookBaseUrl()
+            : $this->normalizeWebhookBaseUrl($configuredBaseUrl);
         if ($base === '') {
             $base = $this->inferredWebhookBaseUrl();
         }
@@ -1405,6 +1409,8 @@ final class WooCommerceApi extends BaseService
 
     private function inferredWebhookBaseUrl(): string
     {
+        $tenantHost = trim((string) (TenantContext::domain()['hostname'] ?? ''));
+        if ($tenantHost !== '') return 'https://' . $tenantHost . '/api';
         $frontendUrl = rtrim(trim((string) ($this->config->get('APP_FRONTEND_URL', '') ?? '')), '/');
         if ($frontendUrl !== '') {
             $path = trim((string) parse_url($frontendUrl, PHP_URL_PATH), '/');
@@ -1544,7 +1550,8 @@ final class WooCommerceApi extends BaseService
             return null;
         }
 
-        $lockName = 'mpwoo:' . sha1($phoneKey);
+        $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
+        $lockName = 'mpwoo:' . substr(TenantContext::scopeKey($databaseName), 0, 16) . ':' . sha1($phoneKey);
         $row = $this->database->fetchOne(
             'SELECT GET_LOCK(:lock_name, 10) AS acquired',
             [':lock_name' => $lockName]
