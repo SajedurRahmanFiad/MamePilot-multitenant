@@ -98,6 +98,7 @@ import {
   updateWhatsAppSettings,
   updateWhatsAppEmbeddedSignupConfiguration,
   connectWhatsAppEmbeddedSignup,
+  disconnectWhatsAppIntegration,
   syncWhatsAppBusinessAppData,
   updateWhatsAppWelcomeExperience,
   testWhatsAppConnection,
@@ -105,6 +106,7 @@ import {
   markWhatsAppConversationRead,
   sendWhatsAppMessage,
   sendWhatsAppMediaMessage,
+  sendWhatsAppReaction,
   sendWhatsAppTemplate,
   updateMessengerSettings,
   testMessengerConnection,
@@ -116,6 +118,8 @@ import {
   sendMessengerQuickReplies,
   sendMessengerCard,
   sendMessengerReaction,
+  completeMessengerBusinessLogin,
+  disconnectMessengerAccount,
   sendMessengerSenderAction,
   type MaintenanceStatus,
   type MaintenanceUpdatePayload,
@@ -3068,6 +3072,26 @@ export function useSendWhatsAppMessage(): UseMutationResult<WhatsAppMessage, Err
 export function useSendWhatsAppMediaMessage(): UseMutationResult<WhatsAppMessage, Error, { contactId: string; dataUrl: string; fileName: string; mimeType: string; caption?: string }, unknown> {
   const queryClient = useQueryClient();
   return useMutation({ mutationFn: sendWhatsAppMediaMessage, onSuccess: (_data, variables) => { queryClient.invalidateQueries({ queryKey: ['whatsapp', 'contacts'] }); queryClient.invalidateQueries({ queryKey: ['whatsapp', 'messages', variables.contactId] }); } });
+}
+
+export function useSendWhatsAppReaction(): UseMutationResult<WhatsAppMessage, Error, { contactId: string; messageId: string; reaction: string }, unknown> {
+  const queryClient = useQueryClient();
+  return useMutation({ mutationFn: sendWhatsAppReaction, onSuccess: (_data, variables) => { queryClient.invalidateQueries({ queryKey: ['whatsapp', 'messages', variables.contactId] }); } });
+}
+
+export function useDisconnectWhatsAppIntegration() {
+  const queryClient = useQueryClient();
+  return useMutation({ mutationFn: disconnectWhatsAppIntegration, onSuccess: () => queryClient.invalidateQueries({ queryKey: ['whatsapp'] }) });
+}
+
+export function useCompleteMessengerBusinessLogin() {
+  const queryClient = useQueryClient();
+  return useMutation({ mutationFn: completeMessengerBusinessLogin, onSuccess: () => queryClient.invalidateQueries({ queryKey: ['messenger'] }) });
+}
+
+export function useDisconnectMessengerAccount() {
+  const queryClient = useQueryClient();
+  return useMutation({ mutationFn: disconnectMessengerAccount, onSuccess: () => queryClient.invalidateQueries({ queryKey: ['messenger'] }) });
 }
 
 export function useSendWhatsAppTemplate(): UseMutationResult<WhatsAppMessage, Error, { contactId: string; templateName: string; languageCode: string; components?: any[] }, unknown> {

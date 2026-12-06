@@ -34,8 +34,7 @@ import { clonePermissionsSettings, DEFAULT_ROLE_PERMISSION_SETTINGS } from '../s
 import { EMPLOYEE_DEFAULT_DASHBOARD_ID, cloneDashboardSettings, dashboardHasScope, normalizeDashboardSettings } from '../src/dashboardConfig';
 import { useCapabilities } from '../src/hooks/useCapabilities';
 import { useRolePermissions } from '../src/hooks/useRolePermissions';
-import WhatsAppSettingsPanel from '../components/WhatsAppSettingsPanel';
-import MessengerSettingsPanel from '../components/MessengerSettingsPanel';
+import MetaConnectionsSettingsPanel from '../components/MetaConnectionsSettingsPanel';
 import WooCommerceSettingsPanel from '../components/WooCommerceSettingsPanel';
 import ShopifySettingsPanel from '../components/ShopifySettingsPanel';
 import DataManagementSettingsPanel from '../components/DataManagementSettingsPanel';
@@ -50,7 +49,8 @@ const SettingsPage: React.FC = () => {
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
-  const urlTab = searchParams.get('tab') || 'company';
+  const requestedTab = searchParams.get('tab') || 'company';
+  const urlTab = requestedTab === 'messenger' || requestedTab === 'whatsapp' ? 'connections' : requestedTab;
   const [activeTab, setActiveTab] = useState(urlTab);
   const [showModal, setShowModal] = useState<'category' | 'payment' | 'unit' | null>(null);
   const [pagePendingRemoval, setPagePendingRemoval] = useState<{ pageId: string; pageName: string } | null>(null);
@@ -1250,8 +1250,7 @@ const SettingsPage: React.FC = () => {
     capabilities.be_smart && hasAdminAccess(user?.role) ? { id: 'be-smart', label: 'Be Smart', icon: ICONS.Bell } : null,
     canUsePayroll && canEditWalletSettings ? { id: 'wallet', label: 'Wallet', icon: ICONS.Payroll } : null,
     hasCapability('marketing') && canSyncAds ? { id: 'meta-ads', label: 'Meta Ads', icon: ICONS.Bell } : null,
-    hasCapability('whatsapp') && hasAdminAccess(user?.role) ? { id: 'whatsapp', label: 'WhatsApp', icon: ICONS.WhatsApp } : null,
-    hasCapability('messenger') && hasAdminAccess(user?.role) ? { id: 'messenger', label: 'Messenger', icon: ICONS.Messenger } : null,
+    (hasCapability('whatsapp') || hasCapability('messenger')) && hasAdminAccess(user?.role) ? { id: 'connections', label: 'Connections', icon: ICONS.Messenger } : null,
     hasCapability('woocommerce') && hasAdminAccess(user?.role) ? { id: 'woocommerce', label: 'WooCommerce', icon: ICONS.Sales } : null,
     hasCapability('shopify') && hasAdminAccess(user?.role) ? { id: 'shopify', label: 'Shopify', icon: ICONS.Sales } : null,
     hasAdminAccess(user?.role) ? { id: 'dashboard', label: 'Dashboard', icon: ICONS.Dashboard } : null,
@@ -2267,8 +2266,7 @@ const SettingsPage: React.FC = () => {
             </div>
           )}
 
-          {activeTab === 'whatsapp' && <WhatsAppSettingsPanel />}
-          {activeTab === 'messenger' && <MessengerSettingsPanel />}
+          {activeTab === 'connections' && <MetaConnectionsSettingsPanel />}
           {activeTab === 'woocommerce' && <WooCommerceSettingsPanel companyPages={companySettings.pages} />}
           {activeTab === 'shopify' && <ShopifySettingsPanel companyPages={companySettings.pages} />}
           {activeTab === 'data-management' && <DataManagementSettingsPanel />}

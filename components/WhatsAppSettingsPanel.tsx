@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Clipboard, ExternalLink, KeyRound, LogIn, Plus, RefreshCw, Save, ShieldCheck, Trash2 } from 'lucide-react';
+import { CheckCircle2, Clipboard, ExternalLink, KeyRound, LogIn, Plus, RefreshCw, Save, ShieldCheck, Smartphone, Trash2 } from 'lucide-react';
 import { Button } from './Button';
 import { useWhatsAppSettings } from '../src/hooks/useQueries';
-import { useConnectWhatsAppEmbeddedSignup, useSyncWhatsAppBusinessAppData, useTestWhatsAppConnection, useUpdateWhatsAppEmbeddedSignupConfiguration, useUpdateWhatsAppWelcomeExperience } from '../src/hooks/useMutations';
+import { useConnectWhatsAppEmbeddedSignup, useDisconnectWhatsAppIntegration, useSyncWhatsAppBusinessAppData, useTestWhatsAppConnection, useUpdateWhatsAppEmbeddedSignupConfiguration, useUpdateWhatsAppWelcomeExperience } from '../src/hooks/useMutations';
 import { useToastNotifications } from '../src/contexts/ToastContext';
 import { useAuth } from '../src/contexts/AuthProvider';
 import { buildWhatsAppBusinessAppOnboardingOptions, DEFAULT_WHATSAPP_GRAPH_VERSION } from '../src/utils/whatsappEmbeddedSignup';
@@ -30,13 +30,14 @@ const EMPTY_SETTINGS: WhatsAppSettings = {
 
 const isMetaOrigin = (origin: string): boolean => origin === 'https://facebook.com' || origin === 'https://www.facebook.com' || origin.endsWith('.facebook.com');
 
-const WhatsAppSettingsPanel: React.FC = () => {
+const WhatsAppSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connectionOnly = false }) => {
   const toast = useToastNotifications();
   const { user } = useAuth();
   const isDeveloper = isDeveloperRole(user?.role);
   const { data, isPending, error, refetch: refetchSettings } = useWhatsAppSettings(true);
   const configurationMutation = useUpdateWhatsAppEmbeddedSignupConfiguration();
   const connectMutation = useConnectWhatsAppEmbeddedSignup();
+  const disconnectMutation = useDisconnectWhatsAppIntegration();
   const syncMutation = useSyncWhatsAppBusinessAppData();
   const testMutation = useTestWhatsAppConnection();
   const welcomeMutation = useUpdateWhatsAppWelcomeExperience();
@@ -394,6 +395,14 @@ const WhatsAppSettingsPanel: React.FC = () => {
   };
 
   if (isPending) return <div className="py-16 text-center text-sm font-medium text-gray-500">Loading WhatsApp settings...</div>;
+
+  if (connectionOnly) return <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+    <div className="flex items-start gap-4"><div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-emerald-600 text-white"><Smartphone size={21} /></div><div className="min-w-0 flex-1"><h3 className="text-base font-black text-slate-900">WhatsApp Business</h3><p className="mt-1 text-sm text-slate-500">Connect with Meta Embedded Signup. Your business selects and authorizes its own WhatsApp account.</p></div><span className={`rounded-full px-3 py-1 text-xs font-bold ${settings.configured ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{settings.configured ? 'Connected' : 'Not connected'}</span></div>
+    {settings.configured && <p className="mt-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">{settings.verifiedName || settings.displayPhoneNumber || `Phone ${settings.phoneNumberId}`} · {settings.connectionMode === 'coexistence' ? 'Business app + Cloud API' : 'Cloud API'}</p>}
+    {connectionFeedback.message && <p role="status" className={`mt-4 rounded-xl px-4 py-3 text-sm font-semibold ${connectionFeedback.type === 'error' ? 'bg-red-50 text-red-700' : 'bg-blue-50 text-blue-800'}`}>{connectionFeedback.message}</p>}
+    {!settings.configured && !settings.embeddedSignupAvailable && <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">Platform setup is incomplete: {settings.embeddedSignupMissing?.join(', ') || 'Meta app configuration'}.</p>}
+    <div className="mt-4 flex flex-wrap gap-2">{settings.configured ? <button type="button" onClick={() => { if (window.confirm('Disconnect this WhatsApp account from MamePilot?')) disconnectMutation.mutate(); }} disabled={disconnectMutation.isPending} className="rounded-xl border border-red-200 px-4 py-2.5 text-sm font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">{disconnectMutation.isPending ? 'Disconnecting…' : 'Disconnect'}</button> : <Button type="button" onClick={connect} loading={popupOpening || connectMutation.isPending || sdkLoading} disabled={!settings.embeddedSignupAvailable} icon={<LogIn size={17} />}>Connect WhatsApp</Button>}</div>
+  </section>;
   const coexistenceConnected = settings.configured && settings.isOnBizApp && String(settings.platformType || '').toUpperCase() === 'CLOUD_API';
   const cloudApiOnly = settings.configured && !coexistenceConnected;
   const connectionInProgress = settings.connectionStatus === 'connecting' && !settings.configured;

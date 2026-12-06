@@ -32,6 +32,16 @@ final class WhatsAppApi extends BaseService
         return $this->settingsResponse($this->settingsRow(), trim((string) ($user['role'] ?? '')) === 'Developer');
     }
 
+    public function disconnectWhatsAppIntegration(array $params = []): array
+    {
+        $this->requireAdmin();
+        $this->ensureTables();
+        $existing = $this->settingsRow() ?? [];
+        $this->registerCentralMetaAsset('whatsapp', (string) ($existing['phone_number_id'] ?? ''), false);
+        $this->upsertSettings(['access_token' => null, 'phone_number_id' => null, 'business_account_id' => null, 'display_phone_number' => null, 'verified_name' => null, 'quality_rating' => null, 'platform_type' => null, 'is_on_biz_app' => 0, 'connection_status' => 'disconnected']);
+        return $this->settingsResponse($this->settingsRow());
+    }
+
     public function updateWhatsAppSettings(array $params): array
     {
         $this->requireDeveloperUser();
@@ -189,7 +199,6 @@ final class WhatsAppApi extends BaseService
         $this->upsertSettings([
             'access_token' => $businessToken,
             'business_account_id' => $wabaId,
-            'verify_token' => $verifyToken,
             'graph_version' => $graphVersion,
             'connection_status' => 'connecting',
         ]);
@@ -227,7 +236,6 @@ final class WhatsAppApi extends BaseService
             'access_token' => $businessToken,
             'phone_number_id' => $phoneNumberId,
             'business_account_id' => $wabaId,
-            'verify_token' => $verifyToken,
             'graph_version' => $graphVersion,
             'display_phone_number' => $this->stringOrNull($phone['display_phone_number'] ?? null),
             'verified_name' => $this->stringOrNull($phone['verified_name'] ?? null),
@@ -259,6 +267,7 @@ final class WhatsAppApi extends BaseService
         if (!$isOnBusinessApp || $platformType !== 'CLOUD_API') {
             throw new RuntimeException('This number connected to Cloud API, but Meta did not confirm WhatsApp Business app coexistence. Please confirm that you chose the existing Business app option.');
         }
+        $this->registerCentralMetaAsset('whatsapp', $phoneNumberId, true);
 
         // Meta permits each synchronization request only once and requires both
         // requests within 24 hours of onboarding. Failures are surfaced without
@@ -622,6 +631,40 @@ final class WhatsAppApi extends BaseService
     }
 
     /** @return array<string, mixed> */
+    public function sendWhatsAppReaction(array $params): array
+    {
+        $this->currentUser();
+        $this->ensureTables();
+        $contact = $this->resolveContact($params);
+        $message = $this->database->fetchOne(
+            'SELECT * FROM whatsapp_messages WHERE id = :id AND contact_id = :contact_id LIMIT 1',
+            [':id' => trim((string) ($params['messageId'] ?? '')), ':contact_id' => $contact['id']]
+        );
+        if (!is_array($message) || trim((string) ($message['wa_message_id'] ?? '')) === '') {
+            throw new RuntimeException('This WhatsApp message cannot be reacted to.');
+        }
+        $reaction = trim((string) ($params['reaction'] ?? ''));
+        if ($reaction !== '' && mb_strlen($reaction) > 16) throw new RuntimeException('Choose a single emoji reaction.');
+        $settings = $this->requireConfiguredSettings();
+        $this->graphRequest('POST', '/' . rawurlencode((string) $settings['phone_number_id']) . '/messages', [
+            'messaging_product' => 'whatsapp',
+            'recipient_type' => 'individual',
+            'to' => (string) $contact['wa_id'],
+            'type' => 'reaction',
+            'reaction' => ['message_id' => (string) $message['wa_message_id'], 'emoji' => $reaction],
+        ], $settings);
+        $payload = json_decode((string) ($message['payload_json'] ?? ''), true);
+        if (!is_array($payload)) $payload = [];
+        $payload['reaction'] = $reaction;
+        $this->database->execute('UPDATE whatsapp_messages SET payload_json = :payload, updated_at = :updated WHERE id = :id', [
+            ':payload' => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            ':updated' => $this->database->nowUtc(), ':id' => $message['id'],
+        ]);
+        $message['payload_json'] = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        return $this->mapMessage($message);
+    }
+
+    /** @return array<string, mixed> */
     public function fetchWhatsAppTemplates(array $params = []): array
     {
         $this->currentUser();
@@ -762,6 +805,18 @@ final class WhatsAppApi extends BaseService
                 $row[$key] = $value;
             }
         }
+        $shared = $this->centralSharedSetting('metaMessaging');
+        if (is_array($shared)) {
+            foreach ([
+                'appId' => 'embedded_signup_app_id',
+                'whatsappConfigId' => 'embedded_signup_config_id',
+                'appSecret' => 'app_secret',
+                'verifyToken' => 'verify_token',
+                'graphVersion' => 'graph_version',
+            ] as $source => $column) {
+                if (trim((string) ($shared[$source] ?? '')) !== '') $row[$column] = $shared[$source];
+            }
+        }
         return $row;
     }
 
@@ -773,6 +828,7 @@ final class WhatsAppApi extends BaseService
         $configId = trim((string) ($row['embedded_signup_config_id'] ?? ''));
         $appSecret = trim((string) ($row['app_secret'] ?? ''));
         $verifyToken = trim((string) ($row['verify_token'] ?? ''));
+        $centralMetaConfig = $this->centralSharedSetting('metaMessaging') !== null;
         $webhookUrl = $this->webhookUrl($row);
         $webhookReady = $verifyToken !== '' && $appSecret !== '' && $this->isValidWebhookUrl($webhookUrl);
         $embeddedSignupMissing = [];
@@ -790,8 +846,8 @@ final class WhatsAppApi extends BaseService
             'accessToken' => '',
             'phoneNumberId' => (string) ($row['phone_number_id'] ?? ''),
             'businessAccountId' => (string) ($row['business_account_id'] ?? ''),
-            'verifyToken' => $includeSecrets ? $verifyToken : '',
-            'appSecret' => $includeSecrets ? $appSecret : '',
+            'verifyToken' => $includeSecrets && !$centralMetaConfig ? $verifyToken : '',
+            'appSecret' => $includeSecrets && !$centralMetaConfig ? $appSecret : '',
             'hasAccessToken' => trim((string) ($row['access_token'] ?? '')) !== '',
             'hasAppSecret' => $appSecret !== '',
             'hasVerifyToken' => $verifyToken !== '',
@@ -825,6 +881,12 @@ final class WhatsAppApi extends BaseService
     /** @param array<string, mixed>|null $settings */
     private function webhookUrl(?array $settings = null): string
     {
+        if (filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)) {
+            $frontendUrl = rtrim(trim((string) ($this->config->get('APP_FRONTEND_URL', '') ?? '')), '/');
+            $centralUrl = trim((string) $this->config->get('CENTRAL_WHATSAPP_WEBHOOK_URL', ''));
+            if ($centralUrl !== '') return $centralUrl;
+            if ($frontendUrl !== '') return $frontendUrl . '/api/whatsapp-webhook.php';
+        }
         $environmentUrl = trim((string) ($this->config->get('WHATSAPP_WEBHOOK_URL', '') ?? ''));
         if ($environmentUrl !== '') return $environmentUrl;
         $savedUrl = trim((string) (($settings ?? $this->settingsRow())['webhook_url'] ?? ''));
@@ -1282,7 +1344,8 @@ final class WhatsAppApi extends BaseService
     /** @return array<string, mixed> */
     private function mapMessage(array $row): array
     {
-        return ['id' => (string) ($row['id'] ?? ''), 'waMessageId' => (string) ($row['wa_message_id'] ?? ''), 'contactId' => (string) ($row['contact_id'] ?? ''), 'direction' => (string) ($row['direction'] ?? ''), 'type' => (string) ($row['message_type'] ?? 'text'), 'text' => (string) ($row['message_text'] ?? ''), 'caption' => (string) ($row['caption'] ?? ''), 'mediaId' => (string) ($row['media_id'] ?? ''), 'mediaUrl' => (string) ($row['media_url'] ?? ''), 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''), 'status' => (string) ($row['status'] ?? ''), 'errorCode' => (string) ($row['error_code'] ?? ''), 'errorMessage' => (string) ($row['error_message'] ?? ''), 'messageAt' => $this->toIso($row['message_at'] ?? null), 'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null)];
+        $payload = json_decode((string) ($row['payload_json'] ?? ''), true);
+        return ['id' => (string) ($row['id'] ?? ''), 'waMessageId' => (string) ($row['wa_message_id'] ?? ''), 'contactId' => (string) ($row['contact_id'] ?? ''), 'direction' => (string) ($row['direction'] ?? ''), 'type' => (string) ($row['message_type'] ?? 'text'), 'text' => (string) ($row['message_text'] ?? ''), 'caption' => (string) ($row['caption'] ?? ''), 'mediaId' => (string) ($row['media_id'] ?? ''), 'mediaUrl' => (string) ($row['media_url'] ?? ''), 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''), 'status' => (string) ($row['status'] ?? ''), 'errorCode' => (string) ($row['error_code'] ?? ''), 'errorMessage' => (string) ($row['error_message'] ?? ''), 'reaction' => is_array($payload) ? (string) ($payload['reaction'] ?? '') : '', 'messageAt' => $this->toIso($row['message_at'] ?? null), 'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null)];
     }
 
     private function preview(string $text): string

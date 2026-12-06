@@ -322,6 +322,23 @@ abstract class BaseService
         return (new CentralPlatformSettings($this->config))->get($key);
     }
 
+    protected function registerCentralMetaAsset(string $provider, string $assetId, bool $connected): void
+    {
+        if (TenantContext::tenantId() === null || !filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)) return;
+        $assetId = trim($assetId);
+        if ($assetId === '') return;
+        $platform = new PlatformDatabase($this->config);
+        $tenantId = (string) TenantContext::tenantId();
+        $connection = $platform->fetchOne('SELECT id FROM meta_connections WHERE tenant_id = :tenant AND provider = :provider ORDER BY updated_at DESC LIMIT 1', [':tenant' => $tenantId, ':provider' => $provider]);
+        $connectionId = is_array($connection) ? (string) $connection['id'] : bin2hex(random_bytes(16));
+        if (is_array($connection)) {
+            $platform->execute('UPDATE meta_connections SET status = :status, health_status = :health, updated_at = UTC_TIMESTAMP() WHERE id = :id', [':status' => $connected ? 'connected' : 'disconnected', ':health' => $connected ? 'ok' : 'unknown', ':id' => $connectionId]);
+        } else {
+            $platform->execute('INSERT INTO meta_connections (id, tenant_id, provider, status, health_status, created_at, updated_at) VALUES (:id, :tenant, :provider, :status, :health, UTC_TIMESTAMP(), UTC_TIMESTAMP())', [':id' => $connectionId, ':tenant' => $tenantId, ':provider' => $provider, ':status' => $connected ? 'connected' : 'disconnected', ':health' => $connected ? 'ok' : 'unknown']);
+        }
+        $platform->execute('INSERT INTO meta_asset_mappings (id, connection_id, tenant_id, asset_type, asset_id, status, created_at) VALUES (:id, :connection, :tenant, :provider, :asset, :status, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE connection_id = VALUES(connection_id), tenant_id = VALUES(tenant_id), status = VALUES(status)', [':id' => bin2hex(random_bytes(16)), ':connection' => $connectionId, ':tenant' => $tenantId, ':provider' => $provider, ':asset' => $assetId, ':status' => $connected ? 'active' : 'inactive']);
+    }
+
     protected function paymentGatewaySettingsRow(): array
     {
         $row = $this->database->fetchOne('SELECT * FROM payment_gateway_settings LIMIT 1') ?? [];

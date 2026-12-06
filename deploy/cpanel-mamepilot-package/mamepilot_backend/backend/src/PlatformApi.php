@@ -55,7 +55,14 @@ final class PlatformApi
     public function fetchPlatformSharedSettings(array $payload = []): array
     {
         $this->authorize('platform.settings.manage');
-        return ['settings' => (new CentralPlatformSettings($this->config))->all()];
+        $settings = (new CentralPlatformSettings($this->config))->all();
+        if (isset($settings['metaMessaging'])) {
+            $settings['metaMessaging']['hasAppSecret'] = trim((string) ($settings['metaMessaging']['appSecret'] ?? '')) !== '';
+            $settings['metaMessaging']['hasVerifyToken'] = trim((string) ($settings['metaMessaging']['verifyToken'] ?? '')) !== '';
+            $settings['metaMessaging']['appSecret'] = '';
+            $settings['metaMessaging']['verifyToken'] = '';
+        }
+        return ['settings' => $settings];
     }
 
     public function savePlatformSharedSetting(array $payload): array
@@ -63,7 +70,7 @@ final class PlatformApi
         $admin = $this->authorize('platform.settings.manage');
         $key = trim((string) ($payload['key'] ?? ''));
         $value = $payload['value'] ?? null;
-        if (!in_array($key, ['maintenance', 'paymentGateway', 'fraudChecker', 'email', 'llmSettings'], true) || !is_array($value)) {
+        if (!in_array($key, ['maintenance', 'paymentGateway', 'fraudChecker', 'email', 'llmSettings', 'metaMessaging'], true) || !is_array($value)) {
             throw new RuntimeException('Choose a supported shared setting and provide its values.');
         }
         $fields = [
@@ -72,6 +79,7 @@ final class PlatformApi
             'fraudChecker' => ['provider', 'apiKey', 'fraudspyApiKey'],
             'email' => ['recipientEmail', 'smtpHost', 'smtpPort', 'smtpUsername', 'smtpPassword', 'smtpEncryption', 'senderEmail', 'senderName'],
             'llmSettings' => ['configurations', 'assignments', 'multimodalConfigurations', 'multimodalAssignment'],
+            'metaMessaging' => ['appId', 'appSecret', 'messengerConfigId', 'whatsappConfigId', 'verifyToken', 'graphVersion'],
         ];
         $value = array_intersect_key($value, array_fill_keys($fields[$key], true));
         if ($key === 'maintenance') {
@@ -85,6 +93,21 @@ final class PlatformApi
         if ($key === 'email') {
             if (isset($value['smtpEncryption']) && !in_array($value['smtpEncryption'], ['tls', 'ssl', 'none'], true)) throw new RuntimeException('Email encryption must be tls, ssl, or none.');
             if (isset($value['smtpPort'])) $value['smtpPort'] = max(1, min(65535, (int) $value['smtpPort']));
+        }
+        if ($key === 'metaMessaging') {
+            $shared = new CentralPlatformSettings($this->config);
+            $previous = $shared->get('metaMessaging') ?? [];
+            foreach (['appId', 'appSecret', 'messengerConfigId', 'whatsappConfigId', 'verifyToken', 'graphVersion'] as $field) {
+                $submitted = trim((string) ($value[$field] ?? ''));
+                if ($submitted !== '') $value[$field] = $submitted;
+                elseif (isset($previous[$field])) $value[$field] = $previous[$field];
+                else unset($value[$field]);
+            }
+            foreach (['appId', 'messengerConfigId', 'whatsappConfigId'] as $field) {
+                if (isset($value[$field]) && preg_match('/^\d{5,32}$/', (string) $value[$field]) !== 1) throw new RuntimeException('Meta App ID and product configuration IDs must be numeric IDs.');
+            }
+            if (isset($value['verifyToken']) && strlen((string) $value['verifyToken']) > 255) throw new RuntimeException('Webhook verify token is too long.');
+            $value['graphVersion'] = preg_match('/^v\d+\.\d+$/', (string) ($value['graphVersion'] ?? '')) ? $value['graphVersion'] : 'v26.0';
         }
         (new CentralPlatformSettings($this->config))->save($key, $value, (string) $admin['id']);
         $this->audit('save_platform_shared_setting', '', ['setting' => $key]);

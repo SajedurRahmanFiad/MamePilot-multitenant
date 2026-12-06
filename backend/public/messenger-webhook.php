@@ -9,6 +9,7 @@ use App\MessengerApi;
 use App\CentralMetaWebhookRouter;
 use App\PlatformDatabase;
 use App\TenantContext;
+use App\CentralPlatformSettings;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 
@@ -23,7 +24,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
         $mode = trim((string) ($_GET['hub_mode'] ?? $_GET['hub.mode'] ?? ''));
         $token = trim((string) ($_GET['hub_verify_token'] ?? $_GET['hub.verify_token'] ?? ''));
         $challenge = trim((string) ($_GET['hub_challenge'] ?? $_GET['hub.challenge'] ?? ''));
-        $expected = trim((string) $config->get('CENTRAL_MESSENGER_VERIFY_TOKEN', $config->get('MESSENGER_VERIFY_TOKEN', '')));
+        $shared = (new CentralPlatformSettings($config))->get('metaMessaging') ?? [];
+        $expected = trim((string) ($shared['verifyToken'] ?? $config->get('CENTRAL_MESSENGER_VERIFY_TOKEN', $config->get('MESSENGER_VERIFY_TOKEN', ''))));
         if ($mode === 'subscribe' && $token !== '' && $challenge !== '' && $expected !== '' && hash_equals($expected, $token)) {
             http_response_code(200); header('Content-Type: text/plain; charset=utf-8'); echo $challenge; exit;
         }
@@ -57,7 +59,8 @@ try {
     $payload = json_decode((string) $rawBody, true);
     $result = null;
     if ($centralMode) {
-        $secret = trim((string) $config->get('CENTRAL_MESSENGER_APP_SECRET', $config->get('MESSENGER_APP_SECRET', '')));
+        $shared = (new CentralPlatformSettings($config))->get('metaMessaging') ?? [];
+        $secret = trim((string) ($shared['appSecret'] ?? $config->get('CENTRAL_MESSENGER_APP_SECRET', $config->get('MESSENGER_APP_SECRET', ''))));
         $signature = trim((string) ($_SERVER['HTTP_X_HUB_SIGNATURE_256'] ?? ''));
         if ($secret === '' || $signature === '' || !hash_equals('sha256=' . hash_hmac('sha256', (string) $rawBody, $secret), $signature)) {
             throw new RuntimeException('Invalid Messenger webhook signature.');

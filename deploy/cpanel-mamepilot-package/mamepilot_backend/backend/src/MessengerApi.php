@@ -53,6 +53,64 @@ final class MessengerApi extends BaseService
         return $this->settingsResponse($this->settingsRow());
     }
 
+    public function completeMessengerBusinessLogin(array $params): array
+    {
+        $this->requireAdmin();
+        $this->ensureTables();
+        $code = trim((string) ($params['code'] ?? ''));
+        if ($code === '' || strlen($code) > 4096) throw new RuntimeException('Meta did not return a valid Messenger login code. Try connecting again.');
+        $shared = $this->centralSharedSetting('metaMessaging') ?? [];
+        $appId = trim((string) ($shared['appId'] ?? ''));
+        $appSecret = trim((string) ($shared['appSecret'] ?? ''));
+        if ($appId === '' || $appSecret === '' || trim((string) ($shared['messengerConfigId'] ?? '')) === '') {
+            throw new RuntimeException('Messenger Login for Business is not configured by the platform administrator yet.');
+        }
+        $graphVersion = $this->normalizeGraphVersion($shared['graphVersion'] ?? self::DEFAULT_GRAPH_VERSION);
+        $redirectUri = trim((string) ($params['redirectUri'] ?? ''));
+        $requestHost = strtolower(trim((string) ($_SERVER['HTTP_HOST'] ?? '')));
+        if ($redirectUri === '' || filter_var($redirectUri, FILTER_VALIDATE_URL) === false || strtolower((string) parse_url($redirectUri, PHP_URL_SCHEME)) !== 'https' || $requestHost === '' || strtolower((string) parse_url($redirectUri, PHP_URL_HOST)) !== strtolower((string) preg_replace('/:\d+$/', '', $requestHost))) {
+            throw new RuntimeException('Messenger login returned an invalid redirect address.');
+        }
+        $tokenResponse = $this->graphRequestWithToken('GET', '/oauth/access_token', null, null, $graphVersion, [
+            'client_id' => $appId, 'client_secret' => $appSecret, 'code' => $code, 'redirect_uri' => $redirectUri,
+        ]);
+        $userToken = trim((string) ($tokenResponse['access_token'] ?? ''));
+        if ($userToken === '') throw new RuntimeException('Meta could not exchange the Messenger login code. Try connecting again.');
+        $pages = $this->graphRequestWithToken('GET', '/me/accounts', null, $userToken, $graphVersion, ['fields' => 'id,name,access_token', 'limit' => 100]);
+        $items = array_values(array_filter($pages['data'] ?? [], static fn($page) => is_array($page) && trim((string) ($page['id'] ?? '')) !== '' && trim((string) ($page['access_token'] ?? '')) !== ''));
+        if ($items === []) throw new RuntimeException('Meta did not return a Facebook Page with Messenger access. Check the Login for Business asset configuration and permissions.');
+        if (count($items) > 1) throw new RuntimeException('More than one Page was shared. Configure the Messenger Login for Business flow to share the intended Page only, then connect again.');
+        $page = $items[0];
+        $previous = $this->settingsRow() ?? [];
+        if (trim((string) ($previous['page_id'] ?? '')) !== '') $this->registerCentralMetaAsset('messenger', (string) $previous['page_id'], false);
+        $this->upsertSettings([
+            'page_access_token' => (string) $page['access_token'],
+            'page_id' => (string) $page['id'],
+            'graph_version' => $graphVersion,
+            'page_name' => trim((string) ($page['name'] ?? '')),
+        ]);
+        $settings = $this->requireConfiguredSettings(true);
+        $this->graphRequest('POST', '/' . rawurlencode((string) $page['id']) . '/subscribed_apps', null, $settings, ['subscribed_fields' => implode(',', self::SUBSCRIBED_FIELDS)]);
+        $subscription = $this->subscriptionState($settings);
+        $this->database->execute('UPDATE messenger_settings SET subscribed = :subscribed, subscribed_fields = :fields, updated_at = :updated WHERE id = :id', [
+            ':subscribed' => $subscription['subscribed'] ? 1 : 0,
+            ':fields' => $this->jsonEncode($subscription['fields']),
+            ':updated' => $this->database->nowUtc(), ':id' => self::SETTINGS_ID,
+        ]);
+        $this->registerCentralMetaAsset('messenger', (string) $page['id'], true);
+        return $this->settingsResponse($this->settingsRow());
+    }
+
+    public function disconnectMessengerAccount(array $params = []): array
+    {
+        $this->requireAdmin();
+        $this->ensureTables();
+        $previous = $this->settingsRow() ?? [];
+        $this->registerCentralMetaAsset('messenger', (string) ($previous['page_id'] ?? ''), false);
+        $this->upsertSettings(['page_access_token' => null, 'page_id' => null, 'page_name' => null, 'page_username' => null, 'page_picture_url' => null, 'subscribed' => 0]);
+        return $this->settingsResponse($this->settingsRow());
+    }
+
     public function fetchMessengerPushSettings(array $params = []): array
     {
         $user = $this->currentUser();
@@ -666,19 +724,33 @@ final class MessengerApi extends BaseService
         foreach ($fallbacks as $key => $value) {
             if (trim((string) ($row[$key] ?? '')) === '' && trim((string) ($value ?? '')) !== '') $row[$key] = $value;
         }
+        $shared = $this->centralSharedSetting('metaMessaging');
+        if (is_array($shared)) {
+            foreach (['appSecret' => 'app_secret', 'verifyToken' => 'verify_token', 'graphVersion' => 'graph_version'] as $source => $column) {
+                if (trim((string) ($shared[$source] ?? '')) !== '') $row[$column] = $shared[$source];
+            }
+        }
         return $row;
     }
 
     private function settingsResponse(?array $row): array
     {
         $settings = $this->settingsWithEnvironment($row);
-        $webhookUrl = trim((string) ($this->config->get('MESSENGER_WEBHOOK_URL', '') ?? '')) ?: $this->inferredWebhookUrl();
+        $central = filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN);
+        $frontendUrl = rtrim(trim((string) ($this->config->get('APP_FRONTEND_URL', '') ?? '')), '/');
+        $webhookUrl = $central && $frontendUrl !== ''
+            ? (trim((string) $this->config->get('CENTRAL_MESSENGER_WEBHOOK_URL', '')) ?: $frontendUrl . '/api/messenger-webhook.php')
+            : (trim((string) ($this->config->get('MESSENGER_WEBHOOK_URL', '') ?? '')) ?: $this->inferredWebhookUrl());
         return [
-            'pageAccessToken' => (string) ($settings['page_access_token'] ?? ''),
+            'pageAccessToken' => '',
             'pageId' => (string) ($settings['page_id'] ?? ''),
-            'verifyToken' => (string) ($settings['verify_token'] ?? ''),
-            'appSecret' => (string) ($settings['app_secret'] ?? ''),
+            'verifyToken' => '',
+            'appSecret' => '',
+            'hasPageAccessToken' => trim((string) ($settings['page_access_token'] ?? '')) !== '',
+            'hasMetaSecrets' => trim((string) ($settings['verify_token'] ?? '')) !== '' && trim((string) ($settings['app_secret'] ?? '')) !== '',
             'graphVersion' => $this->normalizeGraphVersion($settings['graph_version'] ?? self::DEFAULT_GRAPH_VERSION),
+            'loginAppId' => (string) (($this->centralSharedSetting('metaMessaging')['appId'] ?? '') ?: ''),
+            'loginConfigId' => (string) (($this->centralSharedSetting('metaMessaging')['messengerConfigId'] ?? '') ?: ''),
             'pageName' => (string) ($settings['page_name'] ?? ''),
             'pageUsername' => (string) ($settings['page_username'] ?? ''),
             'pagePictureUrl' => (string) ($settings['page_picture_url'] ?? ''),

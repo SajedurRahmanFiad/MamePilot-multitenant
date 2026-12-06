@@ -2061,6 +2061,7 @@ export interface WhatsAppMessage {
   mimeType: string;
   fileName: string;
   status: string;
+  reaction: string;
   errorCode: string;
   errorMessage: string;
   messageAt: string | null;
@@ -2074,6 +2075,8 @@ export interface MessengerSettings {
   verifyToken: string;
   appSecret: string;
   graphVersion: string;
+  loginAppId?: string;
+  loginConfigId?: string;
   pageName: string;
   pageUsername: string;
   pagePictureUrl: string;
