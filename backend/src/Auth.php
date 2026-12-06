@@ -86,7 +86,8 @@ final class Auth
 
         $tenantId = TenantContext::tenantId();
         $tokenTenantId = (string) ($decodedPayload['tid'] ?? '');
-        if ($tenantId !== null && ($tokenTenantId === '' || !hash_equals($tenantId, $tokenTenantId))) {
+        if (($tenantId === null && $tokenTenantId !== '')
+            || ($tenantId !== null && ($tokenTenantId === '' || !hash_equals($tenantId, $tokenTenantId)))) {
             $this->resolvedToken = $token;
             $this->resolvedUser = null;
             $this->hasResolvedToken = true;

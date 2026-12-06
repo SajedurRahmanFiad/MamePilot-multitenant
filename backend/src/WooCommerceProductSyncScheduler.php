@@ -42,7 +42,7 @@ final class WooCommerceProductSyncScheduler
         $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
         $marker = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR)
             . DIRECTORY_SEPARATOR
-            . 'mamepilot-woocommerce-product-sync-' . substr(hash('sha256', $databaseName), 0, 24) . '.lock';
+            . 'mamepilot-woocommerce-product-sync-' . TenantContext::scopeKey($databaseName) . '.lock';
         $handle = @fopen($marker, 'c+');
         if (!is_resource($handle)) return true;
         if (!@flock($handle, LOCK_EX | LOCK_NB)) {

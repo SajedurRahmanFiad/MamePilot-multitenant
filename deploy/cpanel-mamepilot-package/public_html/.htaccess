@@ -7,6 +7,9 @@ DirectoryIndex index.html
   # Avoid Apache's directory-slash redirect for /api so POST bodies are preserved.
   RewriteRule ^api/?$ api/index.php [QSA,L]
 
+  # Route tenant uploads through PHP so one tenant hostname cannot read another tenant's files.
+  RewriteRule ^uploads/tenants/([a-f0-9]{24})/([A-Za-z0-9_-]+)/([A-Za-z0-9_.-]+)$ api/index.php?action=serveTenantUpload&path=/uploads/tenants/$1/$2/$3 [QSA,L]
+
   RewriteCond %{REQUEST_FILENAME} -f [OR]
   RewriteCond %{REQUEST_FILENAME} -d
   RewriteRule ^ - [L]

@@ -28,6 +28,7 @@ final class Http
      */
     public static function respond(int $status, $data): void
     {
+        $data = self::filterForeignTenantUploads($data);
         http_response_code($status);
         header('Content-Type: application/json; charset=utf-8');
         header('Access-Control-Allow-Origin: *');
@@ -46,6 +47,26 @@ final class Http
             (int) $metrics['count']
         ));
         echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    /** Prevent a tenant API response from exposing another tenant's namespaced upload URL. */
+    private static function filterForeignTenantUploads($value)
+    {
+        if (is_array($value)) {
+            foreach ($value as $key => $item) {
+                $value[$key] = self::filterForeignTenantUploads($item);
+            }
+            return $value;
+        }
+        if (!is_string($value)) return $value;
+        if (preg_match('~^data:[^;]+;base64,~i', $value) === 1) return '';
+        if (!TenantContext::hasTenant()) return $value;
+        $path = parse_url($value, PHP_URL_PATH);
+        if (!is_string($path) || !preg_match('~^/uploads/tenants/([a-f0-9]{24})/~', $path, $matches)) return $value;
+        if (!hash_equals(TenantContext::scopeKey(), $matches[1])) return '';
+        $filename = basename($path);
+        $category = basename(dirname($path));
+        return '/api/?action=serveTenantUpload&path=' . rawurlencode('/uploads/tenants/' . $matches[1] . '/' . $category . '/' . $filename);
     }
 
     public static function requestId(): string

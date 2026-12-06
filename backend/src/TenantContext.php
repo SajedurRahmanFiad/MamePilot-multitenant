@@ -37,6 +37,13 @@ final class TenantContext
         return is_string($slug) && $slug !== '' ? $slug : null;
     }
 
+    public static function scopeKey(string $standaloneDatabase = ''): string
+    {
+        $tenantId = self::tenantId();
+        $scope = $tenantId !== null ? 'tenant:' . $tenantId : 'database:' . $standaloneDatabase;
+        return substr(hash('sha256', $scope), 0, 24);
+    }
+
     public static function clear(): void
     {
         self::$tenant = null;

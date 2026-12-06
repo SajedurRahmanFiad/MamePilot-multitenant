@@ -4,6 +4,18 @@ This guide describes how to deploy the **MamePilot** frontend and backend to a c
 
 It also supports automated updates for many deployments. See [docs/AUTOMATIC_DEPLOYMENTS.md](docs/AUTOMATIC_DEPLOYMENTS.md) for the simple workflow: bump version, commit/push once, and let each server update itself.
 
+## Central multi-tenant deployment
+
+For the platform-console SaaS setup, deploy the application once. Point the platform domain and tenant wildcard subdomains at the same application document root, and keep one private backend `.env` for the shared deployment. Do not make a code copy or `.env` file for each tenant.
+
+Set `CENTRAL_MODE_ENABLED=true`, the central database values, `PLATFORM_ROOT_DOMAIN`, and the shared signing/encryption secrets in that one `.env`. If MySQL grants the app enough privileges to create databases and users, configure `DB_PROVISION_USER` and `DB_PROVISION_PASS`. On ordinary cPanel shared hosting, configure `CPANEL_API_URL`, `CPANEL_ACCOUNT_USERNAME`, and a private `CPANEL_API_TOKEN` with MySQL database-management access. The platform then creates a uniquely named database and login for each tenant, installs the schema and migrations, applies defaults, and stores the generated database password encrypted in the central registry.
+
+In cPanel's PHP INI settings, allow at least `post_max_size=64M` and `memory_limit=128M` for the JSON API's file uploads (the app accepts up to 30 MB per general upload). Keep your web application firewall or proxy request-size limit consistent with those values.
+
+After this one-time server setup, create each business from the Platform Console. The business owner completes the first Admin account setup on the new tenant's onboarding page. DNS, wildcard web-server routing, HTTPS, and shared provider app configuration still need their one-time platform setup. Each business's own integration credentials, when needed, are saved in that tenant's Settings and do not go into `.env`.
+
+The remaining database setup instructions below describe a standalone single-tenant deployment. Use them only if you intentionally deploy an isolated app instance outside the central platform.
+
 ---
 
 ## 1. Directory Structure Mapping

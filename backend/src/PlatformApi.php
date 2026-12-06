@@ -68,7 +68,7 @@ final class PlatformApi
         }
         $fields = [
             'maintenance' => ['maintenanceEnabled', 'enabled', 'imageUrl', 'imageName', 'caption', 'subtitle', 'explanation', 'endsAt'],
-            'paymentGateway' => ['piprapayBaseUrl', 'piprapayApiKey', 'piprapayMerchantId', 'piprapayIpnSecret', 'piprapayWebhookUrl', 'piprapayReturnUrl'],
+            'paymentGateway' => ['piprapayBaseUrl', 'piprapayApiKey', 'piprapayMerchantId', 'piprapayIpnSecret'],
             'fraudChecker' => ['provider', 'apiKey', 'fraudspyApiKey'],
             'email' => ['recipientEmail', 'smtpHost', 'smtpPort', 'smtpUsername', 'smtpPassword', 'smtpEncryption', 'senderEmail', 'senderName'],
             'llmSettings' => ['configurations', 'assignments', 'multimodalConfigurations', 'multimodalAssignment'],
@@ -237,14 +237,18 @@ final class PlatformApi
     private function storePlatformMaintenanceImage(string $value, string $originalName): string
     {
         $value = trim($value);
-        if (!preg_match('/^data:image\/(jpeg|png|gif|webp);base64,([A-Za-z0-9+\/=\r\n]+)$/i', $value, $matches)) return $value;
+        if ($value === '') return '';
+        if (!str_starts_with(strtolower($value), 'data:')) return $value;
+        if (!preg_match('/^data:image\/(jpeg|png|gif|webp);base64,([A-Za-z0-9+\/=\r\n]+)$/i', $value, $matches)) {
+            throw new RuntimeException('Upload a valid JPEG, PNG, GIF, or WebP image.');
+        }
         $data = base64_decode(preg_replace('/\s+/', '', $matches[2]), true);
         if ($data === false || strlen($data) > 8 * 1024 * 1024 || @getimagesizefromstring($data) === false) {
             throw new RuntimeException('The maintenance image is invalid or exceeds the 8 MB upload limit.');
         }
         $mime = strtolower((string) (new \finfo(FILEINFO_MIME_TYPE))->buffer($data));
         $extensions = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/gif' => 'gif', 'image/webp' => 'webp'];
-        if (!isset($extensions[$mime])) throw new RuntimeException('Upload a JPEG, PNG, GIF, or WebP image.');
+        if (!isset($extensions[$mime]) || !in_array($mime, [$matches[1] === 'jpeg' ? 'image/jpeg' : 'image/' . strtolower($matches[1])], true)) throw new RuntimeException('Upload a JPEG, PNG, GIF, or WebP image whose contents match its file type.');
         $projectRoot = dirname(dirname(__DIR__));
         $publicRoot = trim((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
         if (PHP_SAPI === 'cli' || PHP_SAPI === 'cli-server' || $publicRoot === '' || !is_dir($publicRoot)) $publicRoot = $projectRoot . DIRECTORY_SEPARATOR . 'public';
@@ -255,6 +259,7 @@ final class PlatformApi
         $stem = preg_replace('/[^a-zA-Z0-9_-]+/', '-', pathinfo($originalName, PATHINFO_FILENAME)) ?: 'maintenance-image';
         $filename = trim($stem, '-_') . '-' . bin2hex(random_bytes(8)) . '.' . $extensions[$mime];
         if (file_put_contents($directory . DIRECTORY_SEPARATOR . $filename, $data, LOCK_EX) === false) throw new RuntimeException('Could not save the maintenance image.');
+        @chmod($directory . DIRECTORY_SEPARATOR . $filename, 0644);
         return '/uploads/maintenance/' . $filename;
     }
 

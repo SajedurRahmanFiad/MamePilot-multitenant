@@ -1069,7 +1069,7 @@ final class MessengerApi extends BaseService
         if ($ensuredForRequest) return;
         $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
         $marker = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR
-            . 'mamepilot-messenger-schema-' . substr(hash('sha256', $databaseName), 0, 24) . '.lock';
+            . 'mamepilot-messenger-schema-' . TenantContext::scopeKey($databaseName) . '.lock';
         $interval = max(60, (int) ($this->config->get('MESSAGING_SCHEMA_CHECK_SECONDS', '300') ?? '300'));
         if (is_file($marker) && (int) @filemtime($marker) >= time() - $interval) {
             $ensuredForRequest = true;

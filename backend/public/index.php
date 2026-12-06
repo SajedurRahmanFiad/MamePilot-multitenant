@@ -115,6 +115,9 @@ try {
                 exit;
             }
             TenantContext::set($resolved['tenant'], $resolved['domain']);
+            if ($action === 'serveTenantUpload') {
+                \App\TenantUploadResponse::serve((string) ($payload['path'] ?? ''));
+            }
             $database = new Database($config);
             $database->useTenantConnection([
                 'host' => (string) $resolved['infrastructure']['host'],
@@ -184,11 +187,12 @@ try {
             $project = dirname(__DIR__, 2);
             $public = trim((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
             if ($public === '' || !is_dir($public)) $public = $project . DIRECTORY_SEPARATOR . 'public';
-            $directory = rtrim($public, '/\\') . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'profiles';
+            $tenantUploadScope = substr(hash('sha256', $tenantId), 0, 24);
+            $directory = rtrim($public, '/\\') . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'tenants' . DIRECTORY_SEPARATOR . $tenantUploadScope . DIRECTORY_SEPARATOR . 'profiles';
             if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) throw new RuntimeException('Could not create the profile photo folder.');
             $filename = bin2hex(random_bytes(16)) . '.' . $extension;
             if (file_put_contents($directory . DIRECTORY_SEPARATOR . $filename, $bytes, LOCK_EX) === false) throw new RuntimeException('Could not save the profile photo.');
-            $image = '/uploads/profiles/' . $filename;
+            $image = '/uploads/tenants/' . $tenantUploadScope . '/profiles/' . $filename;
         }
         $pdo = $database->connect();
         $lockName = 'mamepilot-onboarding-' . substr(hash('sha256', $tenantId), 0, 40);

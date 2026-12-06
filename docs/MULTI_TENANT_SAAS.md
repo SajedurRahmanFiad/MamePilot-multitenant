@@ -11,7 +11,7 @@ This guide covers the current local testable SaaS foundation and its production 
 - Hostname-based tenant resolution and a separate database login per tenant.
 - Tenant-specific JWT claims; a token issued for one tenant is rejected on another.
 - Tenant database schema and current migrations are installed during provisioning.
-- Tenant-safe seed data and an initial administrator account.
+- Tenant-safe default settings and tenant owner self-onboarding.
 - Central schema installation is repeatable and does not drop existing platform data.
 
 Provisioning currently runs synchronously during the create request. The job and step states are persisted and failed runs can be retried, but the workflow is not yet a durable queue worker.
@@ -62,9 +62,9 @@ If recreating the environment on another Windows machine:
 
 1. Open `http://localhost:3000/#/platform`.
 2. Sign in with the platform administrator phone number and password supplied to `platform_install.php`.
-3. Create a test tenant. Choose a unique slug, owner details, and an owner password of at least 12 characters.
+3. Create a test tenant. Choose the business name, slug, business mode, and subscription plan. The platform provisions the database, isolated login, schema, migrations, default settings, and subscription automatically. The business owner creates their first Admin login on that tenant's onboarding page.
 4. Wait for the synchronous provisioning request to finish. Confirm the tenant and provisioning status show `active` and `completed`.
-5. Open `http://<slug>.localhost:3000/#/login`, then sign in using the owner phone number and password entered during creation.
+5. Open `http://<slug>.localhost:3000/` and complete the first-owner setup on the tenant onboarding page.
 6. Repeat with a second tenant. A bearer token from the first tenant must not authenticate against the second.
 
 Tenant smoke-test hostnames are created when you provision tenants, for example `<slug>.localhost`. The tenant owner login is the phone number and password entered during provisioning.
@@ -93,9 +93,9 @@ For the central platform database, run `backend/bin/platform_install.php` after 
 
 ## Configuration and security
 
-Required central variables are documented in `.env.example`: `CENTRAL_MODE_ENABLED`, `CENTRAL_DB_*`, `PLATFORM_JWT_SECRET`, `PLATFORM_CREDENTIALS_KEY`, `PLATFORM_ROOT_DOMAIN`, `PLATFORM_HOSTNAMES`, and database provisioning credentials.
+There is one platform `.env` for the shared application deployment. The platform does not create a separate `.env` file for every tenant. It stores each tenant's generated database name, username, host and port in `tenant_infrastructure`, and encrypts that tenant's database password with AES-256-GCM using `PLATFORM_CREDENTIALS_KEY`. Tenant-specific business integrations are stored in that tenant's own database settings. A new tenant therefore does not need a separate code deployment or manual environment file.
 
-Provisioning uses the distinct `DB_PROVISION_USER` account to create a database and a restricted database user for each tenant. The generated tenant password is encrypted with AES-256-GCM using `PLATFORM_CREDENTIALS_KEY`. Losing or changing that key without rotating tenant credentials makes existing tenant database credentials unreadable.
+For a database server that permits SQL provisioning, configure `DB_PROVISION_USER` and `DB_PROVISION_PASS` with permission to create databases/users and grant access. On cPanel shared hosting, configure `CPANEL_API_URL`, `CPANEL_ACCOUNT_USERNAME`, and one private `CPANEL_API_TOKEN` with MySQL database-management permission; the app uses cPanel UAPI to create a random prefixed database/user pair and its database password. Configure that once for the platform, not once per tenant. Keep `PLATFORM_CREDENTIALS_KEY` unchanged: losing or changing it without rotating tenant credentials makes existing tenant database credentials unreadable.
 
 Never use a global database administrator as the application account in production. Configure least-privileged provisioning credentials and use HTTPS in production.
 
@@ -106,7 +106,7 @@ The platform UI provides tenant, domain, plan, provisioning, and shared-settings
 
 After updating an existing platform installation, run `php backend/bin/platform_install.php` without administrator arguments to apply the idempotent central schema update. `PLATFORM_CREDENTIALS_KEY` must be configured before saving shared settings. Use the Shared settings page to enter the common gateway, fraud checker, email, and maintenance values; tenant-local copies are deliberately ignored in central mode.
 
-The current implementation also does not automate wildcard DNS, custom-domain verification, certificate issuance, cPanel/UAPI provisioning, durable queue workers, tenant backup/restore, or complete shared-resource isolation for every cache/storage/queue integration. In central mode, Meta webhook verification and signatures use `CENTRAL_WHATSAPP_*` / `CENTRAL_MESSENGER_*` credentials (falling back to the existing integration secrets); configure those values with the matching Meta apps. Webhook business processing currently runs synchronously after signature verification and tenant routing, so this path needs a durable inbox/worker before high-volume production use.
+The platform does not automate wildcard DNS, custom-domain verification, certificate issuance, durable queue workers, tenant backup/restore, or every external integration's provider setup. In central mode, Meta webhook verification and signatures use `CENTRAL_WHATSAPP_*` / `CENTRAL_MESSENGER_*` credentials (falling back to the existing integration secrets); configure those values once with the matching Meta apps. Webhook business processing currently runs synchronously after signature verification and tenant routing, so this path needs a durable inbox/worker before high-volume production use.
 
 The central domain and deployment settings are still environment/configuration based. Tenant provisioning currently runs synchronously during the create request. Do not treat the current local smoke checks as evidence of production DNS, HTTPS, independent hosting database grants, backup recovery, queue durability, or Meta provider readiness.
 

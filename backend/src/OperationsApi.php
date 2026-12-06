@@ -14419,6 +14419,23 @@ SQL;
 
     private function mapBatch(array $row): array
     {
+        $batchImage = (string) ($row['image'] ?? '/uploads/Empty_product.png');
+        if (preg_match('~^data:[^;]+;base64,~i', $batchImage) === 1) {
+            try {
+                $migratedImage = $this->normalizeUploadedFileValue($batchImage, 'batch-images', (string) ($row['name'] ?? 'batch-image')) ?? '';
+                if ($migratedImage !== '') {
+                    $this->database->execute('UPDATE batches SET image = :image WHERE id = :id AND image = :legacy_image', [
+                        ':image' => $migratedImage,
+                        ':id' => (string) ($row['id'] ?? ''),
+                        ':legacy_image' => $batchImage,
+                    ]);
+                    $batchImage = $migratedImage;
+                }
+            } catch (\Throwable) {
+                // A malformed legacy value is never returned as a large data URL.
+                $batchImage = '';
+            }
+        }
         return [
             'id' => (string) $row['id'],
             'name' => (string) ($row['name'] ?? ''),
@@ -14426,7 +14443,7 @@ SQL;
             'sku' => $this->nullableString($row['sku'] ?? null),
             'categoryId' => (string) ($row['category_id'] ?? ''),
             'categoryName' => $this->nullableString($row['category_name'] ?? null),
-            'image' => $this->ensurePublicUploadedFileValue((string) ($row['image'] ?? '/uploads/Empty_product.png')),
+            'image' => $this->ensurePublicUploadedFileValue($batchImage),
             'population' => (int) ($row['population'] ?? 0),
             'averageAgeDays' => (int) ($row['average_age_days'] ?? 0),
             'salePrice' => (float) ($row['sale_price'] ?? 0),
@@ -14611,7 +14628,7 @@ SQL;
                 ':slug' => $slug !== '' ? $slug : null,
                 ':sku' => $this->nullableString($params['sku'] ?? null),
                 ':category_id' => trim((string) ($params['categoryId'] ?? '')),
-                ':image' => trim((string) ($params['image'] ?? '/uploads/Empty_product.png')),
+                ':image' => $this->normalizeUploadedFileValue($params['image'] ?? '/uploads/Empty_product.png', 'batch-images', isset($params['imageName']) ? trim((string) $params['imageName']) : null),
                 ':population' => max(0, (int) ($params['population'] ?? 0)),
                 ':average_age_days' => max(0, (int) ($params['averageAgeDays'] ?? 0)),
                 ':sale_price' => max(0, (float) ($params['salePrice'] ?? 0)),
@@ -14636,7 +14653,7 @@ SQL;
         if (array_key_exists('slug', $updates)) $payload['slug'] = trim((string) $updates['slug']);
         if (array_key_exists('sku', $updates)) $payload['sku'] = $this->nullableString($updates['sku']);
         if (array_key_exists('categoryId', $updates)) $payload['category_id'] = trim((string) $updates['categoryId']);
-        if (array_key_exists('image', $updates)) $payload['image'] = trim((string) $updates['image']);
+        if (array_key_exists('image', $updates)) $payload['image'] = $this->normalizeUploadedFileValue($updates['image'] ?? null, 'batch-images', isset($updates['imageName']) ? trim((string) $updates['imageName']) : null);
         if (array_key_exists('population', $updates)) $payload['population'] = max(0, (int) $updates['population']);
         if (array_key_exists('averageAgeDays', $updates)) $payload['average_age_days'] = max(0, (int) $updates['averageAgeDays']);
         if (array_key_exists('salePrice', $updates)) $payload['sale_price'] = max(0, (float) $updates['salePrice']);

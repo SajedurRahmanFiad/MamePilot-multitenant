@@ -1892,7 +1892,7 @@ const SettingsPage: React.FC = () => {
                               : 'border-gray-300 bg-white text-transparent'
                           }`}
                         >
-                          âœ“
+                          ✓
                         </div>
                         <div className="flex-1">
                           <p className="text-sm font-black text-gray-900">{getStatusDisplayName(status, capabilitySettings?.businessMode)}</p>

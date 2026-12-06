@@ -54,7 +54,7 @@ final class CentralMetaWebhookRouter
                 ':status' => 'active',
             ]
         );
-        if (!is_array($mapping) || in_array((string) ($mapping['tenant_status'] ?? ''), ['deleted', 'deleting', 'archived'], true)) {
+        if (!is_array($mapping) || (string) ($mapping['tenant_status'] ?? '') !== 'active') {
             return null;
         }
 
@@ -72,9 +72,10 @@ final class CentralMetaWebhookRouter
         }
 
         $domain = $this->platform->fetchOne(
-            'SELECT * FROM tenant_domains WHERE tenant_id = :tenant_id AND is_primary = 1 LIMIT 1',
-            [':tenant_id' => (string) $mapping['tenant_id']]
+            'SELECT * FROM tenant_domains WHERE tenant_id = :tenant_id AND is_primary = 1 AND status = :status LIMIT 1',
+            [':tenant_id' => (string) $mapping['tenant_id'], ':status' => 'active']
         );
+        if (!is_array($domain)) return null;
 
         $password = $this->decryptPassword((string) ($infrastructure['credentials_encrypted'] ?? ''));
         if ($password === '') {

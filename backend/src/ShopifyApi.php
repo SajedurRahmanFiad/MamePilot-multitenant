@@ -352,7 +352,8 @@ GRAPHQL, ['first' => 50, 'after' => $cursor]);
         $dedupeKey = $this->orderDedupeKey($phone, $order);
         $existing = $this->database->fetchOne('SELECT order_id, status FROM shopify_order_links WHERE store_id = :store_id AND shopify_order_id = :remote_id LIMIT 1', [':store_id' => $store['id'], ':remote_id' => $remoteId]);
         if ($existing !== null && trim((string) ($existing['order_id'] ?? '')) !== '' && in_array((string) ($existing['status'] ?? ''), ['imported', 'matched'], true)) return ['skipped' => true, 'orderId' => (string) $existing['order_id'], 'shopifyOrderId' => $remoteId];
-        $lockName = 'mpshopifyorder:' . sha1($dedupeKey);
+        $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
+        $lockName = 'mpshopify:' . substr(TenantContext::scopeKey($databaseName), 0, 12) . ':' . sha1($dedupeKey);
         $lock = $this->database->fetchOne('SELECT GET_LOCK(:lock_name, 10) AS acquired', [':lock_name' => $lockName]);
         if ((int) ($lock['acquired'] ?? 0) !== 1) throw new RuntimeException('This Shopify order is being imported by another request. Shopify can retry it shortly.');
         try {
@@ -949,7 +950,9 @@ GRAPHQL, ['id' => $remoteId]);
             'id' => (string) $row['id'], 'storeName' => (string) ($row['store_name'] ?? ''), 'storeUrl' => (string) ($row['store_url'] ?? ''),
             'accessToken' => '', 'apiSecret' => '', 'accessTokenConfigured' => trim((string) ($row['access_token'] ?? '')) !== '',
             'apiSecretConfigured' => trim((string) ($row['api_secret'] ?? ($row['webhook_secret'] ?? ''))) !== '',
-            'webhookBaseUrl' => trim((string) ($row['webhook_base_url'] ?? '')) !== '' ? rtrim((string) $row['webhook_base_url'], '/') : $this->inferredWebhookBaseUrl(),
+            'webhookBaseUrl' => TenantContext::tenantId() !== null
+                ? $this->inferredWebhookBaseUrl()
+                : (trim((string) ($row['webhook_base_url'] ?? '')) !== '' ? rtrim((string) $row['webhook_base_url'], '/') : $this->inferredWebhookBaseUrl()),
             'webhookId' => $row['webhook_id'] ?? null, 'webhookUrl' => $this->webhookUrl((string) $row['id'], (string) ($row['webhook_base_url'] ?? '')),
             'webhookSubscriptions' => array_map(static fn(array $subscription): array => ['topic' => (string) $subscription['topic'], 'id' => (string) $subscription['remote_id']], $subscriptions),
             'companyPageId' => (string) ($row['company_page_id'] ?? ''), 'enabled' => !empty($row['enabled']),
@@ -962,13 +965,17 @@ GRAPHQL, ['id' => $remoteId]);
 
     private function webhookUrl(string $storeId, string $configuredBaseUrl = ''): string
     {
-        $base = $this->normalizeWebhookBaseUrl($configuredBaseUrl);
+        $base = TenantContext::tenantId() !== null
+            ? $this->inferredWebhookBaseUrl()
+            : $this->normalizeWebhookBaseUrl($configuredBaseUrl);
         if ($base === '') $base = $this->inferredWebhookBaseUrl();
         return rtrim($base, '/') . '/shopify-webhook.php?store=' . rawurlencode($storeId);
     }
 
     private function inferredWebhookBaseUrl(): string
     {
+        $tenantHost = trim((string) (TenantContext::domain()['hostname'] ?? ''));
+        if ($tenantHost !== '') return 'https://' . $tenantHost . '/api';
         $frontendUrl = rtrim(trim((string) ($this->config->get('APP_FRONTEND_URL', '') ?? '')), '/');
         if ($frontendUrl !== '') {
             $path = trim((string) parse_url($frontendUrl, PHP_URL_PATH), '/');

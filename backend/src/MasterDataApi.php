@@ -3491,11 +3491,11 @@ $payload = [
             'domain' => $host,
         ];
         $configuredWebhookUrl = trim((string) ($gateway['piprapay_webhook_url'] ?? ''));
-        if ($centralPlan !== null || $configuredWebhookUrl === '') {
+        if ($this->isCentralTenantRequest() || $configuredWebhookUrl === '') {
             $configuredWebhookUrl = $returnBase . '/api/?action=handlePipraPayIpn';
         }
         $configuredReturnUrl = trim((string) ($gateway['piprapay_return_url'] ?? ''));
-        if ($centralPlan !== null || $configuredReturnUrl === '') {
+        if ($this->isCentralTenantRequest() || $configuredReturnUrl === '') {
             $configuredReturnUrl = $returnBase . '/#/subscriptions';
         } elseif (strpos($configuredReturnUrl, '#') === false) {
             $configuredReturnUrl = preg_replace('#(/subscriptions/?)(\?.*)?$#', '/#\1$2', $configuredReturnUrl);
@@ -4504,16 +4504,26 @@ $payload = [
         }
     }
 
+    private function notificationBroadcastDirectory(): string
+    {
+        $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
+        return rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR)
+            . DIRECTORY_SEPARATOR . 'mamepilot_notification_broadcasts'
+            . DIRECTORY_SEPARATOR . TenantContext::scopeKey($databaseName);
+    }
+
     private function globalBrandingCacheKey(): string
     {
-        return 'mamepilot:global-branding:' . hash('sha256', __DIR__);
+        $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
+        return 'mamepilot:global-branding:' . hash('sha256', __DIR__) . ':' . TenantContext::scopeKey($databaseName);
     }
 
     private function globalBrandingCachePath(): string
     {
+        $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
         return rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR)
             . DIRECTORY_SEPARATOR
-            . 'mamepilot_global_branding_' . hash('sha256', __DIR__) . '.json';
+            . 'mamepilot_global_branding_' . hash('sha256', __DIR__) . '_' . TenantContext::scopeKey($databaseName) . '.json';
     }
 
     private function purgeGlobalBrandingCache(): void
@@ -5914,9 +5924,9 @@ PROMPT;
      */
     private function broadcastNotificationEvent(array $notification): void
     {
-        $broadcastDir = sys_get_temp_dir() . '/mamepilot_notification_broadcasts';
+        $broadcastDir = $this->notificationBroadcastDirectory();
         if (!is_dir($broadcastDir)) {
-            @mkdir($broadcastDir, 0777, true);
+            @mkdir($broadcastDir, 0700, true);
         }
 
         // Use microtime for unique filenames to avoid overwrites
@@ -5969,7 +5979,7 @@ PROMPT;
         header('Connection: keep-alive');
         header('X-Accel-Buffering: no');
 
-        $broadcastDir = sys_get_temp_dir() . '/mamepilot_notification_broadcasts';
+        $broadcastDir = $this->notificationBroadcastDirectory();
         $lastEventTime = 0.0;
         $heartbeatInterval = 30; // seconds
         $lastHeartbeat = time();

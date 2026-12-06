@@ -1266,7 +1266,7 @@ final class WhatsAppApi extends BaseService
             $handle = curl_init($url); curl_setopt_array($handle, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60, CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $settings['access_token']]]); $bytes = curl_exec($handle); $status = (int) curl_getinfo($handle, CURLINFO_HTTP_CODE); curl_close($handle);
             if ($bytes === false || $status < 200 || $status >= 300 || !is_string($bytes)) return null;
             $urlPath = $this->uploadPublicPath('whatsapp'); if (!is_dir($urlPath)) @mkdir($urlPath, 0755, true); $file = $urlPath . DIRECTORY_SEPARATOR . $this->uniqueUploadFilename($this->extensionFromMimeType($mime, $fileName), $fileName); if (file_put_contents($file, $bytes) === false) return null;
-            return '/uploads/whatsapp/' . basename($file);
+            return '/uploads/' . $this->uploadRelativePath('whatsapp') . '/' . basename($file);
         } catch (\Throwable $exception) { return null; }
     }
 
@@ -1303,7 +1303,7 @@ final class WhatsAppApi extends BaseService
         if ($ensuredForRequest) return;
         $databaseName = trim((string) ($this->config->get('DB_NAME', 'mamepilot') ?? 'mamepilot'));
         $marker = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR
-            . 'mamepilot-whatsapp-schema-' . substr(hash('sha256', $databaseName), 0, 24) . '.lock';
+            . 'mamepilot-whatsapp-schema-' . TenantContext::scopeKey($databaseName) . '.lock';
         $interval = max(60, (int) ($this->config->get('MESSAGING_SCHEMA_CHECK_SECONDS', '300') ?? '300'));
         if (is_file($marker) && (int) @filemtime($marker) >= time() - $interval) {
             $ensuredForRequest = true;
