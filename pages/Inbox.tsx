@@ -159,7 +159,16 @@ const Inbox: React.FC = () => {
       const analyser = context.createAnalyser(); analyser.fftSize = 256;
       context.createMediaStreamSource(stream).connect(analyser);
       audioContextRef.current = context;
-      const recorder = new MediaRecorder(stream);
+      const supportedTypes = selected?.channel === 'whatsapp'
+        ? ['audio/ogg;codecs=opus', 'audio/mp4']
+        : ['audio/ogg;codecs=opus', 'audio/mp4', 'audio/webm;codecs=opus'];
+      const mimeType = supportedTypes.find((type) => MediaRecorder.isTypeSupported(type));
+      if (selected?.channel === 'whatsapp' && !mimeType) {
+        stream.getTracks().forEach((track) => track.stop());
+        void context.close(); audioContextRef.current = null;
+        throw new Error('This browser cannot record an audio format accepted by WhatsApp. Try a browser that supports OGG or MP4 audio.');
+      }
+      const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
       recorderRef.current = recorder;
       const chunks: BlobPart[] = [];
       recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
@@ -187,7 +196,7 @@ const Inbox: React.FC = () => {
         spectrumFrameRef.current = requestAnimationFrame(draw);
       };
       spectrumFrameRef.current = requestAnimationFrame(draw);
-    } catch { setSendError('Allow microphone access to record a voice message.'); }
+    } catch (error) { setSendError(error instanceof Error ? error.message : 'Allow microphone access to record a voice message.'); }
   };
   const stopRecording = () => { if (recorderRef.current?.state === 'recording') recorderRef.current.stop(); cancelAnimationFrame(spectrumFrameRef.current); };
   const setReaction = async (message: InboxMessage, reaction: string) => {
