@@ -8,6 +8,7 @@ use Throwable;
 
 final class MasterDataApi extends BaseService
 {
+    private ?PlatformDatabase $platformDatabase;
     private bool $capabilitySettingsRuntimeSchemaChecked = false;
     private bool $centralTenantPriceOverrideSchemaChecked = false;
     private ?bool $batchesTableExists = null;
@@ -32,6 +33,17 @@ final class MasterDataApi extends BaseService
         'undoer' => 'recycle_bin_undoer',
         'batch_management' => 'inventory',
     ];
+
+    public function __construct(Database $database, Auth $auth, Config $config, ?PlatformDatabase $platformDatabase = null)
+    {
+        parent::__construct($database, $auth, $config);
+        $this->platformDatabase = $platformDatabase;
+    }
+
+    private function platformDatabase(): PlatformDatabase
+    {
+        return $this->platformDatabase ??= new PlatformDatabase($this->config);
+    }
 
     private function appendEncodedTextFilter(
         string &$where,
@@ -94,7 +106,7 @@ final class MasterDataApi extends BaseService
 
         try {
             if ($this->sharedDeveloperAccounts === null) {
-                $this->sharedDeveloperAccounts = (new PlatformDatabase($this->config))->fetchAll(
+                $this->sharedDeveloperAccounts = $this->platformDatabase()->fetchAll(
                     'SELECT id, name, phone, email FROM platform_administrators WHERE deleted_at IS NULL AND role = :role',
                     [':role' => 'super_admin']
                 );
@@ -123,36 +135,47 @@ final class MasterDataApi extends BaseService
         }
 
         $row = null;
+        $tenantUser = null;
+        $sharedAdminFound = false;
         $centralMode = TenantContext::tenantId() !== null && filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN);
         if ($centralMode) {
-            $platform = new PlatformDatabase($this->config);
-            $shared = $platform->fetchOne(
-                'SELECT id, name, phone, email, password_hash, status, role FROM platform_administrators WHERE phone = :phone AND deleted_at IS NULL LIMIT 1',
+            $tenantUser = $this->database->fetchOne(
+                'SELECT * FROM users WHERE phone = :phone AND deleted_at IS NULL LIMIT 1',
                 [':phone' => $phone]
             );
-            if (is_array($shared)) {
-                if ((string) ($shared['status'] ?? '') !== 'active' || (string) ($shared['role'] ?? '') !== 'super_admin' || !password_verify($password, (string) $shared['password_hash'])) {
-                    return ['user' => null, 'error' => 'Invalid password'];
+            if (is_array($tenantUser) && password_verify($password, (string) ($tenantUser['password_hash'] ?? ''))) {
+                $row = $tenantUser;
+            } else {
+                $platform = $this->platformDatabase();
+                $shared = $platform->fetchOne(
+                    'SELECT id, name, phone, email, password_hash, status, role FROM platform_administrators WHERE phone = :phone AND deleted_at IS NULL LIMIT 1',
+                    [':phone' => $phone]
+                );
+                $sharedAdminFound = is_array($shared);
+                if (is_array($shared)
+                    && (string) ($shared['status'] ?? '') === 'active'
+                    && (string) ($shared['role'] ?? '') === 'super_admin'
+                    && password_verify($password, (string) $shared['password_hash'])) {
+                    $sharedUserId = 'platform-dev-' . substr(hash('sha256', (string) $shared['id']), 0, 48);
+                    $sharedPhone = 'platform-' . substr(hash('sha256', (string) $shared['id']), 0, 48);
+                    $existing = $this->database->fetchOne('SELECT id FROM users WHERE id = :id LIMIT 1', [':id' => $sharedUserId]);
+                    if ($existing === null) {
+                        $this->database->execute(
+                            'INSERT INTO users (id, name, phone, role, email, password_hash, is_system)
+                             VALUES (:id, :name, :phone, :role, :email, :hash, 1)',
+                            [':id' => $sharedUserId, ':name' => (string) $shared['name'], ':phone' => $sharedPhone, ':role' => 'Developer', ':email' => (string) $shared['email'], ':hash' => (string) $shared['password_hash']]
+                        );
+                    } else {
+                        $this->database->execute(
+                            'UPDATE users SET name = :name, phone = :phone, role = :role, email = :email, password_hash = :hash, deleted_at = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id',
+                            [':id' => $sharedUserId, ':name' => (string) $shared['name'], ':phone' => $sharedPhone, ':role' => 'Developer', ':email' => (string) $shared['email'], ':hash' => (string) $shared['password_hash']]
+                        );
+                    }
+                    $row = $this->database->fetchOne('SELECT * FROM users WHERE id = :id LIMIT 1', [':id' => $sharedUserId]);
                 }
-                $sharedUserId = 'platform-dev-' . substr(hash('sha256', (string) $shared['id']), 0, 48);
-                $sharedPhone = 'platform-' . substr(hash('sha256', (string) $shared['id']), 0, 48);
-                $existing = $this->database->fetchOne('SELECT id FROM users WHERE id = :id LIMIT 1', [':id' => $sharedUserId]);
-                if ($existing === null) {
-                    $this->database->execute(
-                        'INSERT INTO users (id, name, phone, role, email, password_hash, is_system)
-                         VALUES (:id, :name, :phone, :role, :email, :hash, 1)',
-                        [':id' => $sharedUserId, ':name' => (string) $shared['name'], ':phone' => $sharedPhone, ':role' => 'Developer', ':email' => (string) $shared['email'], ':hash' => (string) $shared['password_hash']]
-                    );
-                } else {
-                    $this->database->execute(
-                        'UPDATE users SET name = :name, phone = :phone, role = :role, email = :email, password_hash = :hash, deleted_at = NULL, updated_at = UTC_TIMESTAMP() WHERE id = :id',
-                        [':id' => $sharedUserId, ':name' => (string) $shared['name'], ':phone' => $sharedPhone, ':role' => 'Developer', ':email' => (string) $shared['email'], ':hash' => (string) $shared['password_hash']]
-                    );
-                }
-                $row = $this->database->fetchOne('SELECT * FROM users WHERE id = :id LIMIT 1', [':id' => $sharedUserId]);
             }
         }
-        if ($row === null) {
+        if ($row === null && !$centralMode) {
             $row = $this->database->fetchOne(
                 'SELECT * FROM users WHERE phone = :phone AND deleted_at IS NULL LIMIT 1',
                 [':phone' => $phone]
@@ -160,7 +183,7 @@ final class MasterDataApi extends BaseService
         }
 
         if ($row === null) {
-            return ['user' => null, 'error' => 'User not found'];
+            return ['user' => null, 'error' => $tenantUser !== null || $sharedAdminFound ? 'Invalid password' : 'User not found'];
         }
 
         $hash = (string) ($row['password_hash'] ?? '');

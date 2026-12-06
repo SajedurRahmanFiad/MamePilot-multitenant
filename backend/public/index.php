@@ -140,15 +140,13 @@ try {
     if ($centralMode && in_array($action, ['tenantOnboardingStatus', 'createFirstTenantAdmin'], true)) {
         $tenantId = TenantContext::tenantId();
         if ($tenantId === null) throw new RuntimeException('Tenant onboarding is only available on a tenant domain.');
-        $userCount = (int) ($database->fetchOne("SELECT COUNT(*) AS count FROM users WHERE deleted_at IS NULL AND COALESCE(is_system, 0) = 0 AND role <> 'Developer'")['count'] ?? 0);
         if ($action === 'tenantOnboardingStatus') {
             $lockName = 'mamepilot-onboarding-' . substr(hash('sha256', $tenantId), 0, 40);
             $lock = $database->fetchOne('SELECT GET_LOCK(:name, 10) AS acquired', [':name' => $lockName]);
             if ((int) ($lock['acquired'] ?? 0) !== 1) throw new RuntimeException('Workspace setup is busy. Please try again.');
-            $setupRequired = false;
             try {
-                $userCount = (int) ($database->fetchOne("SELECT COUNT(*) AS count FROM users WHERE deleted_at IS NULL AND COALESCE(is_system, 0) = 0 AND role <> 'Developer'")['count'] ?? 0);
-                if ($userCount === 0) {
+                $setupRequired = TenantOnboardingPolicy::setupRequired($database);
+                if ($setupRequired) {
                     // Retire the hidden bootstrap Admin created by older provisioning.
                     $legacyAdmins = $database->fetchAll("SELECT id FROM users WHERE deleted_at IS NULL AND COALESCE(is_system, 0) = 1 AND role = 'Admin'");
                     foreach ($legacyAdmins as $legacyAdmin) {
@@ -159,14 +157,13 @@ try {
                         ]);
                     }
                 }
-                $setupRequired = $userCount === 0;
             } finally {
                 $database->fetchOne('SELECT RELEASE_LOCK(:name)', [':name' => $lockName]);
             }
             Http::ok(['setupRequired' => $setupRequired]);
             exit;
         }
-        if ($userCount !== 0) throw new RuntimeException('This workspace has already been set up. Please sign in.');
+        if (!TenantOnboardingPolicy::setupRequired($database)) throw new RuntimeException('This workspace has already been set up. Please sign in.');
         $name = trim((string) ($payload['name'] ?? ''));
         $phone = trim((string) ($payload['phone'] ?? ''));
         $password = (string) ($payload['password'] ?? '');
@@ -200,7 +197,7 @@ try {
         if ((int) ($lock['acquired'] ?? 0) !== 1) throw new RuntimeException('Workspace setup is busy. Please try again.');
         $onboardingResponse = null;
         try {
-            if ((int) ($database->fetchOne("SELECT COUNT(*) AS count FROM users WHERE deleted_at IS NULL AND COALESCE(is_system, 0) = 0 AND role <> 'Developer'")['count'] ?? 0) !== 0) throw new RuntimeException('This workspace has already been set up. Please sign in.');
+            if (!TenantOnboardingPolicy::setupRequired($database)) throw new RuntimeException('This workspace has already been set up. Please sign in.');
             // Older provisioning created a hidden system Admin before onboarding existed.
             // Retire those bootstrap accounts so the workspace owner can establish their own login.
             $legacyAdmins = $database->fetchAll("SELECT id FROM users WHERE deleted_at IS NULL AND COALESCE(is_system, 0) = 1 AND role = 'Admin'");
