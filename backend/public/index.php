@@ -32,6 +32,7 @@ use App\PlatformApi;
 use App\TenantResolver;
 use App\TenantContext;
 use App\TenantProvisioningService;
+use App\TenantOnboardingPolicy;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 
