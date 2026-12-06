@@ -60,7 +60,7 @@ final class Http
         }
         if (!is_string($value)) return $value;
         if (preg_match('~^data:[^;]+;base64,~i', $value) === 1) return '';
-        if (!TenantContext::hasTenant()) return $value;
+        if (TenantContext::tenantId() === null) return $value;
         $path = parse_url($value, PHP_URL_PATH);
         if (!is_string($path) || !preg_match('~^/uploads/tenants/([a-f0-9]{24})/~', $path, $matches)) return $value;
         if (!hash_equals(TenantContext::scopeKey(), $matches[1])) return '';

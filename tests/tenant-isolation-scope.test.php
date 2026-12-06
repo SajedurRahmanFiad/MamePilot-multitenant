@@ -9,6 +9,7 @@ use App\Auth;
 use App\Config;
 use App\Database;
 use App\BaseService;
+use App\Http;
 
 $domain = ['hostname' => 'tenant-a.example.test'];
 TenantContext::set(['id' => 'tenant-a-id', 'slug' => 'tenant-a'], $domain);
@@ -49,6 +50,21 @@ TenantContext::clear();
 $standalone = TenantContext::scopeKey('legacy-db');
 if ($standalone === $tenantA || $standalone === $tenantB) {
     throw new RuntimeException('Standalone data must not share a tenant scope key.');
+}
+
+ob_start();
+Http::ok(['admin' => null, 'error' => 'Invalid credentials']);
+$loginError = json_decode((string) ob_get_clean(), true);
+if (($loginError['error'] ?? null) !== 'Invalid credentials') {
+    throw new RuntimeException('Standalone platform responses with string values must be serialized.');
+}
+
+TenantContext::set(['id' => 'tenant-a-id', 'slug' => 'tenant-a'], $domain);
+ob_start();
+Http::ok(['image' => $tenantBAsset]);
+$tenantResponse = json_decode((string) ob_get_clean(), true);
+if (($tenantResponse['image'] ?? null) !== '') {
+    throw new RuntimeException('Tenant responses must still filter another tenant\'s upload path.');
 }
 
 echo "Tenant isolation scope checks passed.\n";
