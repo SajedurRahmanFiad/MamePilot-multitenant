@@ -29,7 +29,6 @@ export function useGitUpdateDispatcher(enabled: boolean): void {
         return;
       }
 
-      console.debug('[Git Update] Requesting an authenticated background update check.');
       try {
         const response = await triggerGitUpdate();
         if (stopped) {
@@ -37,25 +36,15 @@ export function useGitUpdateDispatcher(enabled: boolean): void {
         }
 
         if (response.status === 'cron_only' || response.mode === 'package') {
-          console.info('[Git Update] Package update mode detected. Browser dispatch is off; the server cron owns ZIP updates.');
           stopped = true;
           clearTimer();
           return;
         }
 
         if (response.status === 'disabled' || !response.enabled) {
-          console.info('[Git Update] Git auto-update is not active:', response.message);
           stopped = true;
           clearTimer();
           return;
-        }
-
-        if (response.status === 'dispatched') {
-          console.info('[Git Update] Git auto-update is active. Detached PHP updater dispatched.');
-        } else if (response.status === 'cooldown') {
-          console.info('[Git Update] Git auto-update is active. Another authenticated session dispatched it recently.');
-        } else {
-          console.warn('[Git Update] Git auto-update could not be dispatched:', response.message);
         }
 
         schedule(normalizedDelay(response));
@@ -63,7 +52,6 @@ export function useGitUpdateDispatcher(enabled: boolean): void {
         if (stopped) {
           return;
         }
-        console.warn('[Git Update] Authenticated dispatcher request failed. It will retry.', error);
         schedule(DEFAULT_INTERVAL_SECONDS);
       }
     };
@@ -83,20 +71,17 @@ export function useGitUpdateDispatcher(enabled: boolean): void {
           return;
         }
 
-        console.debug(`[Git Update] Next detached PHP updater dispatch in ${secondsRemaining} seconds.`);
         timerId = window.setTimeout(tick, 1000);
       };
 
       tick();
     };
 
-    console.info('[Git Update] Authenticated Git auto-update monitor started.');
     void dispatch();
 
     return () => {
       stopped = true;
       clearTimer();
-      console.debug('[Git Update] Authenticated Git auto-update monitor stopped.');
     };
   }, [enabled]);
 }

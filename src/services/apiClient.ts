@@ -36,6 +36,43 @@ function normalizeApiBaseUrl(value: string): string {
 
 const API_BASE_URL = normalizeApiBaseUrl(RAW_API_BASE_URL);
 const SERVICE_ERROR_CODES = new Set(['SERVICE_EXPIRED', 'SERVICE_RENEWAL_PENDING']);
+const EXPECTED_FEATURE_DENIAL_CODES = new Set(['FEATURE_LOCKED', 'FEATURE_NOT_ENABLED', 'CAPABILITY_NOT_ENABLED']);
+
+export function isExpectedFeatureDenial(error: unknown): boolean {
+  const code = String((error as any)?.code || '').toUpperCase();
+  if (EXPECTED_FEATURE_DENIAL_CODES.has(code)) return true;
+  const message = typeof (error as any)?.error === 'string' ? (error as any).error : '';
+  return /(?:feature|capability|courier|integration)\b.*\bnot enabled\b/i.test(message);
+}
+
+function actionFailureMessage(action: string): string {
+  const words = action.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[^a-zA-Z0-9 ]/g, ' ').trim().toLowerCase();
+  const match = words.match(/^(get|fetch|load|list|create|add|save|update|edit|delete|remove|archive|restore|duplicate|send|upload|download|sync|refresh|confirm|complete|cancel|assign|review|approve|reject|record|process|generate|start|stop|connect|disconnect|verify|search|export|import|submit|mark)\s+(.+)$/);
+  if (!match) return 'The server could not complete this request. Please try again.';
+  const verbs: Record<string, string> = {
+    get: 'load', fetch: 'load', list: 'load', load: 'load', create: 'create', add: 'add', save: 'save',
+    update: 'update', edit: 'update', delete: 'delete', remove: 'delete', archive: 'archive', restore: 'restore',
+    duplicate: 'duplicate', send: 'send', upload: 'upload', download: 'download', sync: 'sync', refresh: 'refresh',
+    confirm: 'confirm', complete: 'complete', cancel: 'cancel', assign: 'assign', review: 'review', approve: 'approve',
+    reject: 'reject', record: 'record', process: 'process', generate: 'generate', start: 'start', stop: 'stop',
+    connect: 'connect', disconnect: 'disconnect', verify: 'verify', search: 'search', export: 'export', import: 'import',
+    submit: 'submit', mark: 'update',
+  };
+  const subject = match[2].replace(/\b(data|details|info|information|record)\b/g, '').replace(/\s+/g, ' ').trim();
+  if (!subject) return 'The server could not complete this request. Please try again.';
+  return `The server could not ${verbs[match[1]]} ${subject}. Please try again.`;
+}
+
+function apiErrorFallback(action: string, status: number): string {
+  return status >= 500 ? actionFailureMessage(action) : 'We could not complete this request. Please try again.';
+}
+
+function restErrorFallback(path: string, method: string, status: number): string {
+  if (status < 500) return 'We could not complete this request. Please try again.';
+  const resource = path.split('/').filter(Boolean)[0]?.replace(/[-_]/g, ' ').toLowerCase();
+  const verb = method === 'GET' ? 'load' : method === 'DELETE' ? 'delete' : 'save';
+  return resource ? `The server could not ${verb} ${resource}. Please try again.` : GENERIC_ACTION_ERROR;
+}
 
 type PlatformTenantProxy = {
   action: (action: string, payload?: unknown, options?: ApiActionOptions) => Promise<unknown>;
@@ -92,7 +129,6 @@ export async function apiAction<T>(action: string, payload?: unknown, options?: 
       cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
-        'X-MamePilot-Debug': '1',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify(payload ?? {}),
@@ -125,10 +161,12 @@ export async function apiAction<T>(action: string, payload?: unknown, options?: 
 
   const rawText = await response.text();
   let parsed: any = null;
+  let validJson = true;
   if (rawText) {
     try {
       parsed = JSON.parse(rawText);
     } catch {
+      validJson = false;
       parsed = { error: rawText };
     }
   }
@@ -147,15 +185,15 @@ export async function apiAction<T>(action: string, payload?: unknown, options?: 
       }));
     }
 
-    const rawMessage = parsed?.error || `Request failed with status ${response.status}`;
-    const fallback = response.status >= 500 ? GENERIC_ACTION_ERROR : 'We could not complete this request. Please try again.';
+    const fallback = apiErrorFallback(action, response.status);
+    const rawMessage = validJson ? (parsed?.error || `Request failed with status ${response.status}`) : fallback;
     const error = new ApiError(userFacingErrorMessage(rawMessage, fallback), {
       status: response.status,
       code: parsed?.code || 'HTTP_ERROR',
     });
     (error as any).raw = parsed;
 
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && !isExpectedFeatureDenial(parsed)) {
       console.warn(`[api:${action}] HTTP ${response.status} failed`, {
         url: apiActionUrl(action),
         response: parsed,
@@ -211,17 +249,19 @@ export async function apiRest<T>(path: string, options: ApiRestOptions = {}): Pr
 
   const rawText = await response.text();
   let parsed: any = null;
+  let validJson = true;
   if (rawText) {
     try {
       parsed = JSON.parse(rawText);
     } catch {
+      validJson = false;
       parsed = { error: rawText };
     }
   }
 
   if (!response.ok) {
-    const rawMessage = parsed?.error || `Request failed with status ${response.status}`;
-    const fallback = response.status >= 500 ? GENERIC_ACTION_ERROR : 'We could not complete this request. Please try again.';
+    const fallback = restErrorFallback(path, method, response.status);
+    const rawMessage = validJson ? (parsed?.error || `Request failed with status ${response.status}`) : fallback;
     const error = new ApiError(userFacingErrorMessage(rawMessage, fallback), {
       status: response.status,
       code: parsed?.code || 'HTTP_ERROR',

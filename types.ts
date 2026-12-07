@@ -1307,6 +1307,8 @@ export interface DashboardOrderMetrics {
   draft: number;
   onHold: number;
   processing: number;
+  cuttingAndSewing: number;
+  ready: number;
   courierAssigned: number;
   picked: number;
   completed: number;
@@ -1376,6 +1378,7 @@ export interface DashboardAdminSnapshot {
   otherExpenses: number;
   totalProfit: number;
   orderCounts: DashboardOrderMetrics;
+  orderProgressCounts: DashboardOrderMetrics;
   orderTotals: DashboardOrderMetrics;
   paymentCounts: DashboardPaymentMetrics;
   paymentTotals: DashboardPaymentMetrics;

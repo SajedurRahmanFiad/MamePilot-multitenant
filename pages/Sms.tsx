@@ -73,7 +73,7 @@ const Sms: React.FC = () => {
     <div className="mx-auto max-w-7xl space-y-6">
       <div className="flex items-center justify-between">
         <div><h1 className="text-2xl font-black text-gray-900">SMS</h1><p className="text-sm text-gray-500">Campaign and automatic confirmation messages.</p></div>
-        <div className="flex gap-2"><Button variant="outline" onClick={() => setShowRechargeModal(true)}>Recharge</Button><Button onClick={() => { setPendingSelected(selected); setOpen(true); }} icon={ICONS.Plus}>Initiate SMS</Button></div>
+        <div className="flex gap-2"><Button variant="outline" onClick={() => setShowRechargeModal(true)}>Recharge</Button><Button onClick={() => { setPendingSelected(selected); setOpen(true); }} icon={ICONS.Plus} mobileFabLabel="Initiate SMS">Initiate SMS</Button></div>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{[['Balance', balance.data?.success ? `৳${balance.data.balance.toFixed(2)}` : '—'], ['Total SMS', summary.data?.totalSms ?? 0], ['Pending SMS', summary.data?.pendingSms ?? 0], ['Last Recharge', summary.data?.lastRecharge ? new Date(summary.data.lastRecharge).toLocaleDateString() : '—']].map(([label, value]) => <div className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm" key={label}><p className="text-[10px] font-black uppercase tracking-widest text-gray-400">{label}</p><p className="mt-2 text-2xl font-bold text-gray-900">{value}</p></div>)}</div>

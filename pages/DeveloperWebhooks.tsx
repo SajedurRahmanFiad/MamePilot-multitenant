@@ -402,7 +402,15 @@ const DeveloperWebhooks: React.FC<{ tenantHostname?: string }> = ({ tenantHostna
         emptyMessage="No webhook events stored yet"
         onRowClick={(item: CourierWebhookEvent) => setSelectedEventId(item.id)}
       />
-      <Pagination page={effectivePage} totalPages={totalPages} onPageChange={(p) => setPage(p)} disabled={isFetching} />
+      <Pagination
+        page={effectivePage}
+        totalPages={totalPages}
+        pageSize={pageSize}
+        totalItems={total}
+        itemLabel="webhook events"
+        onPageChange={(p) => setPage(p)}
+        disabled={isFetching}
+      />
 
       <Modal
         isOpen={!!selectedEventId}

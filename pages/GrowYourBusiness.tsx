@@ -124,7 +124,7 @@ const GrowYourBusiness: React.FC = () => {
           onClick={handleRefresh}
           variant="primary"
           disabled={refreshMutation.isPending}
-          className="flex items-center gap-2"
+          className="hidden items-center gap-2 sm:inline-flex"
         >
           <RefreshCw size={16} className={refreshMutation.isPending ? 'animate-spin' : ''} />
           {refreshMutation.isPending ? 'Generating...' : 'Refresh'}

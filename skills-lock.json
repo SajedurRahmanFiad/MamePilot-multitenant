@@ -1,11 +1,193 @@
 {
   "version": 1,
   "skills": {
+    "a11y-audit": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/a11y-audit/SKILL.md",
+      "computedHash": "48671908d921d8a0e06cf7b39cb83d259ccf565fe325d4179d3ce0a9914965c3",
+      "installMode": "copy"
+    },
+    "apply-aesthetic": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/apply-aesthetic/SKILL.md",
+      "computedHash": "1237afdeaeb84511e5ebebf8715b4d92b3b4b3baccc9612037bbaac3b0287ee0",
+      "installMode": "copy"
+    },
+    "brandkit": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/brandkit/SKILL.md",
+      "computedHash": "3de6a62b9db03bf015de23784ce862aef1ac938fd1b88c0dd5cf8e0da19eb50f",
+      "installMode": "copy"
+    },
+    "critique": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/critique/SKILL.md",
+      "computedHash": "d3925fef2a3e1d89c83e027e2b62cae8cc9c5b24127d75ad0c5d158ac6a20397",
+      "installMode": "copy"
+    },
+    "data-dashboard": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/data-dashboard/SKILL.md",
+      "computedHash": "91d643985790ed024773007253a5b1833a3792bbc7d0f3ed413cedb5db049f7d",
+      "installMode": "copy"
+    },
+    "design-code": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/design-code/SKILL.md",
+      "computedHash": "834e2aeb22e57386ab6d4398ca9b6fff53c9212118dcd911a6b9f5fe0e1d7751",
+      "installMode": "copy"
+    },
+    "design-component": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/design-component/SKILL.md",
+      "computedHash": "16bfd2c0bb41d21f5a0ef0ce216a9bd583286174fc38641bc81cb942ba4b45f3",
+      "installMode": "copy"
+    },
+    "design-doctrine": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/design-doctrine/SKILL.md",
+      "computedHash": "b8095dc2664ae434b3126bb745eed9413573b31309eb63c8b834702fea7f09f0",
+      "installMode": "copy"
+    },
+    "design-qa": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/design-qa/SKILL.md",
+      "computedHash": "069bdea17ba271b780fdd47a0825eb13e0d383176350b98c6eb0df7bfbad757c",
+      "installMode": "copy"
+    },
+    "design-review": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/design-review/SKILL.md",
+      "computedHash": "8c8c2f4711e0478642207114333d25fc56618d429bb803eb86fedf733e1d3c4b",
+      "installMode": "copy"
+    },
+    "design-screen": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/design-screen/SKILL.md",
+      "computedHash": "1f63331e8941854ff82ebb917306f55c8aa01498c03e505f5c78d0d834b09d2e",
+      "installMode": "copy"
+    },
+    "design-tokens": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/design-tokens/SKILL.md",
+      "computedHash": "f6d3525f2b7adf78d4c15904c68a38c782eff44697738eedee44505a9092c5b0",
+      "installMode": "copy"
+    },
+    "figma-integration": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/figma-integration/SKILL.md",
+      "computedHash": "448373eba04c97bca8e7e2803d5f45ccf9dfd393374c9d18ff9881f00ee2f439",
+      "installMode": "copy"
+    },
+    "gate": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/gate/SKILL.md",
+      "computedHash": "cdf8836dead0c90c2fb19b05294172fe11c0683c55875a978c9716051e348c69",
+      "installMode": "copy"
+    },
+    "governance": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/governance/SKILL.md",
+      "computedHash": "d190f539b326d8f78eabe6b07752f755746313a16aee009adca9707c64e8be82",
+      "installMode": "copy"
+    },
+    "grill-me": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/grill-me/SKILL.md",
+      "computedHash": "a9f0619942ade72d756cea2aec821bc31d13ae27daea9fc6cc02241b89a63434",
+      "installMode": "copy"
+    },
+    "image-to-code": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/image-to-code/SKILL.md",
+      "computedHash": "c7e28b705a02f11fd4062f052836caae8f71bf1bae79eb8e2dd48e5122c84361",
+      "installMode": "copy"
+    },
+    "migrate-design-system": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/migrate-design-system/SKILL.md",
+      "computedHash": "7ea9c4180514af9650f4403ab9dd823a7e32fd92ef7cde512e25ea6a4931570f",
+      "installMode": "copy"
+    },
+    "observe": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/observe/SKILL.md",
+      "computedHash": "50bf48b6f5c1643b1cc3b53c1fafd340194db484dada61a21e0b07bbadc891c1",
+      "installMode": "copy"
+    },
     "oil-ui": {
       "source": "oil-oil/oil-ui",
       "sourceType": "github",
       "skillPath": "SKILL.md",
       "computedHash": "15c8ebad30035150d2e01e18409c15a4688178d882157352fb676138e36fcff4"
+    },
+    "performance": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/performance/SKILL.md",
+      "computedHash": "a4fb1664d75ea26a4c63a3e9c1c12561a75ed1e46a084e70b3a224b84f0641af",
+      "installMode": "copy"
+    },
+    "prototype": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/prototype/SKILL.md",
+      "computedHash": "75a92f5a70ddedbe61568e4889715cfd02a524023497f6bd7e2802a44c3023e4",
+      "installMode": "copy"
+    },
+    "redesign": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/redesign/SKILL.md",
+      "computedHash": "3b7a7f0de99b7b62c8b346d2901205b174858aff64c6b707aba36a910488210d",
+      "installMode": "copy"
+    },
+    "scaffold-project": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/scaffold-project/SKILL.md",
+      "computedHash": "3effdd7800dc25cdc0857baba2af24b67f1b94b0e643c38853bc0f65c89f2178",
+      "installMode": "copy"
+    },
+    "ship": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/ship/SKILL.md",
+      "computedHash": "c5b994ec517f2b48908532fe028329006f0d12fcc6ce8ce3655cb07a3dc20297",
+      "installMode": "copy"
+    },
+    "token-build": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/token-build/SKILL.md",
+      "computedHash": "8bbc9227ccd4f7619dda96373af35c633ca835ad3111382f1ab5c1feae459548",
+      "installMode": "copy"
+    },
+    "ux-writing": {
+      "source": "plugin87/ux-ui-agent-skills",
+      "sourceType": "github",
+      "skillPath": ".claude/skills/ux-writing/SKILL.md",
+      "computedHash": "6a6cf6f97f368098da7bf90fe22363e718d31537e379b30c2bbba140afa4c94b",
+      "installMode": "copy"
     }
   }
 }

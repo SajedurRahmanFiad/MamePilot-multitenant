@@ -383,8 +383,10 @@ const NotificationCenterButton: React.FC = () => {
         </>
       )}
       <button
+        type="button"
+        aria-label="Notifications"
         onClick={() => setIsOpen((current) => !current)}
-        className={`relative z-10 flex h-10 w-10 items-center justify-center rounded-xl border bg-white transition-all hover:bg-[#ebf4ff] hover:text-[#0f2f57] ${
+        className={`relative z-10 flex h-9 w-9 items-center justify-center rounded-xl border bg-white transition-all hover:bg-[#ebf4ff] hover:text-[#0f2f57] focus:ring-2 focus:ring-offset-2 focus:ring-[var(--primary-medium,#3c5a82)] sm:h-10 sm:w-10 ${
           showAttentionCue
             ? 'border-[#c7dff5] text-[#0f2f57] shadow-[0_12px_30px_rgba(15,47,87,0.16)]'
             : 'border-gray-100 text-gray-600'

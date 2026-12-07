@@ -53,14 +53,15 @@ abstract class BaseService
         'employee.availableBalance' => 'employee',
     ];
     protected const DASHBOARD_WIDGET_SCOPES = [
+        'admin.orderProgress' => 'admin',
+        'admin.lowStockProducts' => 'admin',
+        'admin.actionRequired' => 'admin',
         'admin.cashFlow' => 'admin',
         'admin.topSoldProducts' => 'admin',
-        'admin.topSoldBatches' => 'admin',
-        'admin.lowStockProducts' => 'admin',
         'admin.topCustomers' => 'admin',
         'admin.profitLoss' => 'admin',
         'admin.expensesByCategory' => 'admin',
-        'admin.actionRequired' => 'admin',
+        'admin.topSoldBatches' => 'admin',
         'employee.ordersByStatus' => 'employee',
         'employee.performanceOverview' => 'employee',
         'employee.orderActivity' => 'employee',
@@ -71,21 +72,17 @@ abstract class BaseService
         'admin.otherExpenses',
         'admin.totalProfit',
         'admin.totalOrders',
-        'admin.draftOrders',
-        'admin.processingOrders',
-        'admin.pickedOrders',
-        'admin.deliveredOrders',
-        'admin.cancelledOrders',
     ];
     protected const ADMIN_DEFAULT_DASHBOARD_WIDGETS = [
+        'admin.orderProgress',
+        'admin.lowStockProducts',
+        'admin.actionRequired',
         'admin.cashFlow',
         'admin.topSoldProducts',
-        'admin.topSoldBatches',
-        'admin.lowStockProducts',
         'admin.topCustomers',
         'admin.profitLoss',
         'admin.expensesByCategory',
-        'admin.actionRequired',
+        'admin.topSoldBatches',
     ];
     protected const EMPLOYEE_DEFAULT_DASHBOARD_KPIS = [
         'employee.allTimeOrders',
@@ -1208,6 +1205,20 @@ abstract class BaseService
     {
         if ($updates === []) {
             return;
+        }
+
+        if (
+            $table === 'orders'
+            && array_key_exists('status', $updates)
+            && !array_key_exists('status_changed_at', $updates)
+        ) {
+            $existingOrder = $this->database->fetchOne(
+                'SELECT status FROM orders WHERE id = :id LIMIT 1',
+                [':id' => $id]
+            );
+            if ($existingOrder !== null && (string) ($existingOrder['status'] ?? '') !== (string) $updates['status']) {
+                $updates['status_changed_at'] = $this->database->nowUtc();
+            }
         }
 
         $updates = $this->filterExistingColumns($table, $updates);

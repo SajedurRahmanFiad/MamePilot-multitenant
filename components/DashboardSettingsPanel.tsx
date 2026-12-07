@@ -252,7 +252,7 @@ const DashboardSettingsPanel: React.FC<DashboardSettingsPanelProps> = ({ value, 
 
             <OrderedChecklist
               title="KPI Cards"
-              description="Enabled cards are rendered first in this exact order. Draft Orders is enabled by default; On Hold Orders can be turned on here when needed."
+              description="Enabled cards are rendered first in this exact order. Enable the order KPI cards you want to include."
               items={selectedDashboard.kpiCards}
               definitions={dashboardKpiDefinitions}
               onChange={(items) => updateSelected((dashboard) => ({ ...dashboard, kpiCards: items }))}

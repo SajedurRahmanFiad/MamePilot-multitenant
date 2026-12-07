@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { hasAdminAccess, OrderStatus } from '../types';
 import { formatCurrency, ICONS, getStatusDisplayName } from '../constants';
+import { CheckCircle2, ChevronRight, FileText, Package, RotateCcw, Scissors, Truck, X } from 'lucide-react';
 import { StatCard } from '../components/Card';
 import { FilterBar } from '../components';
 import type { FilterRange } from '../utils';
@@ -43,6 +44,50 @@ const roundDashboardValue = (value: number): number => {
 const formatDashboardInteger = (value: number): string => roundDashboardValue(value).toLocaleString('en-BD');
 const CASH_FLOW_LABELS: Record<string, string> = { income: 'Income', expense: 'Expense', profit: 'Profit' };
 const EXPENSE_COLORS = ['#10B981', '#3B82F6', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4', '#84CC16'];
+const ORDER_PROGRESS_STATUS_STYLES = {
+  draft: {
+    icon: 'bg-blue-100 text-blue-700 group-hover:bg-blue-200',
+    card: 'hover:border-blue-300 hover:bg-blue-50',
+    text: 'group-hover:text-blue-800',
+    chevron: 'group-hover:text-blue-700',
+  },
+  processing: {
+    icon: 'bg-cyan-100 text-cyan-700 group-hover:bg-cyan-200',
+    card: 'hover:border-cyan-300 hover:bg-cyan-50',
+    text: 'group-hover:text-cyan-800',
+    chevron: 'group-hover:text-cyan-700',
+  },
+  production: {
+    icon: 'bg-amber-100 text-amber-700 group-hover:bg-amber-200',
+    card: 'hover:border-amber-300 hover:bg-amber-50',
+    text: 'group-hover:text-amber-800',
+    chevron: 'group-hover:text-amber-700',
+  },
+  ready: {
+    icon: 'bg-emerald-100 text-emerald-700 group-hover:bg-emerald-200',
+    card: 'hover:border-emerald-300 hover:bg-emerald-50',
+    text: 'group-hover:text-emerald-800',
+    chevron: 'group-hover:text-emerald-700',
+  },
+  courier: {
+    icon: 'bg-sky-100 text-sky-700 group-hover:bg-sky-200',
+    card: 'hover:border-sky-300 hover:bg-sky-50',
+    text: 'group-hover:text-sky-800',
+    chevron: 'group-hover:text-sky-700',
+  },
+  picked: {
+    icon: 'bg-violet-100 text-violet-700 group-hover:bg-violet-200',
+    card: 'hover:border-violet-300 hover:bg-violet-50',
+    text: 'group-hover:text-violet-800',
+    chevron: 'group-hover:text-violet-700',
+  },
+  delivered: {
+    icon: 'bg-emerald-100 text-emerald-700 group-hover:bg-emerald-200',
+    card: 'hover:border-emerald-300 hover:bg-emerald-50',
+    text: 'group-hover:text-emerald-800',
+    chevron: 'group-hover:text-emerald-700',
+  },
+};
 
 const EMPLOYEE_STATUS_STYLES: Record<OrderStatus, { valueClass: string; barClass: string; trackClass: string }> = {
   [OrderStatus.CREATED]: { valueClass: 'text-gray-500', barClass: 'bg-gray-500', trackClass: 'bg-gray-100' },
@@ -172,7 +217,7 @@ const Dashboard: React.FC = () => {
   const terminology = getBusinessTerminology(capabilitySettings?.businessMode);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
   const [isDesktop, setIsDesktop] = useState(window.innerWidth >= 1024);
-  const [filterRange, setFilterRange] = useState<FilterRange>('All Time');
+  const [filterRange, setFilterRange] = useState<FilterRange>('Today');
   const [customDates, setCustomDates] = useState({ from: '', to: '' });
   const [includeTime, setIncludeTime] = useState(false);
 
@@ -221,6 +266,25 @@ const Dashboard: React.FC = () => {
     if (customDates.to) params.set('to', customDates.to);
     if (includeTime) params.set('includeTime', 'true');
     navigate(`/orders?${params.toString()}`);
+  };
+  const buildOrderProgressFilters = () => {
+    const params = new URLSearchParams();
+    if (filterRange !== 'All Time') params.set('range', filterRange);
+    if (filterRange === 'Custom') {
+      if (customDates.from) params.set('from', customDates.from);
+      if (customDates.to) params.set('to', customDates.to);
+      if (includeTime) params.set('includeTime', 'true');
+    }
+    return params;
+  };
+  const handleOpenOrderProgressByStatus = (status: OrderStatus | string) => {
+    const params = buildOrderProgressFilters();
+    params.set('status', status);
+    navigate(`/orders?${params.toString()}`);
+  };
+  const handleViewAllOrderProgress = () => {
+    const query = buildOrderProgressFilters().toString();
+    navigate(query ? `/orders?${query}` : '/orders');
   };
   const handleOpenOrdersByPaymentStatus = (paymentStatus: string) => {
     const params = new URLSearchParams({ paymentStatus });
@@ -315,9 +379,107 @@ const Dashboard: React.FC = () => {
 
   const renderWidget = (key: string): React.ReactNode => {
     switch (key) {
+      case 'admin.orderProgress': {
+        type StageTone = keyof typeof ORDER_PROGRESS_STATUS_STYLES;
+        const stages: Array<{ label: string; description: string; countKey: keyof NonNullable<typeof adminSnapshot>['orderProgressCounts']; status: string; icon: React.ReactNode; tone: StageTone }> = [
+          { label: 'Draft', description: 'Needs confirmation', countKey: 'draft', status: OrderStatus.DRAFT, icon: <FileText size={16} />, tone: 'draft' },
+          { label: 'Processing', description: 'Being prepared', countKey: 'processing', status: OrderStatus.PROCESSING, icon: <Package size={16} />, tone: 'processing' },
+          ...(capabilitySettings?.businessMode === 'sofa_cover'
+            ? [
+              { label: 'Cutting and Sewing', description: 'In production', countKey: 'cuttingAndSewing' as const, status: OrderStatus.CUTTING_AND_SEWING, icon: <Scissors size={16} />, tone: 'production' as const },
+              { label: 'Ready', description: 'Ready to ship', countKey: 'ready' as const, status: OrderStatus.READY, icon: <CheckCircle2 size={16} />, tone: 'ready' as const },
+            ]
+            : []),
+          { label: 'Courier assigned', description: 'Awaiting pickup', countKey: 'courierAssigned', status: OrderStatus.COURIER_ASSIGNED, icon: <Truck size={16} />, tone: 'courier' },
+          { label: 'Picked', description: 'Collected by courier', countKey: 'picked', status: OrderStatus.PICKED, icon: <Package size={16} />, tone: 'picked' },
+          { label: 'Delivered', description: 'Completed', countKey: 'completed', status: OrderStatus.COMPLETED, icon: <CheckCircle2 size={16} />, tone: 'delivered' },
+        ];
+        const exceptions: Array<{ label: string; countKey: keyof NonNullable<typeof adminSnapshot>['orderCounts']; status: string; icon: React.ReactNode; className: string; iconClassName: string; countClassName: string }> = [
+          { label: 'Returned', countKey: 'returned', status: OrderStatus.RETURNED, icon: <RotateCcw size={18} />, className: 'border-amber-200 hover:border-amber-300 hover:bg-amber-50', iconClassName: 'bg-amber-100 text-amber-700', countClassName: 'bg-amber-100 text-amber-800' },
+          { label: 'Partially delivered', countKey: 'partiallyDelivered', status: `${OrderStatus.PARTIALLY_DELIVERED},${OrderStatus.PENDING_PARTIAL}`, icon: <Package size={18} />, className: 'border-orange-200 hover:border-orange-300 hover:bg-orange-50', iconClassName: 'bg-orange-100 text-orange-700', countClassName: 'bg-orange-100 text-orange-800' },
+          { label: 'Cancelled', countKey: 'cancelled', status: OrderStatus.CANCELLED, icon: <X size={18} />, className: 'border-rose-200 hover:border-rose-300 hover:bg-rose-50', iconClassName: 'bg-rose-100 text-rose-700', countClassName: 'bg-rose-100 text-rose-800' },
+        ];
+        return (
+          <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm">
+            <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <h3 className="text-lg font-bold text-gray-900">Order progress</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleViewAllOrderProgress}
+                  disabled={!canViewOrders}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--primary-medium,#3c5a82)] px-3 text-xs font-semibold text-[var(--primary-color,#0f2f57)] transition hover:bg-[var(--primary-soft,#ebf4ff)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 disabled:cursor-default disabled:opacity-60 motion-reduce:transition-none"
+                >
+                  View all orders
+                  <ChevronRight size={16} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            {!adminSnapshot ? (
+              <SectionState text={error ? 'Order progress could not be loaded.' : 'Loading...'} minHeight="min-h-[140px]" />
+            ) : (
+              <>
+                <div className="overflow-x-auto pb-3">
+                  <ol aria-label="Order stages" className="flex min-w-max items-stretch xl:min-w-0">
+                  {stages.map((stage, index) => (
+                    <li key={stage.countKey} className="relative flex w-[168px] flex-none items-center pr-6 last:pr-0 xl:min-w-[132px] xl:flex-1 xl:w-auto 2xl:min-w-0">
+                      <button
+                        type="button"
+                        disabled={!canViewOrders}
+                        onClick={canViewOrders ? () => handleOpenOrderProgressByStatus(stage.status) : undefined}
+                        aria-label={`${stage.label}: ${adminSnapshot.orderProgressCounts[stage.countKey]} orders`}
+                        className={`group relative z-10 flex w-full flex-col rounded-lg border border-gray-200 bg-white p-3 text-left transition-colors ${ORDER_PROGRESS_STATUS_STYLES[stage.tone].card} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 disabled:cursor-default disabled:opacity-70 disabled:hover:border-gray-200 disabled:hover:bg-white motion-reduce:transition-none`}
+                      >
+                        <span className="flex w-full items-center gap-2">
+                          <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md transition-colors ${ORDER_PROGRESS_STATUS_STYLES[stage.tone].icon}`}>
+                            {stage.icon}
+                          </span>
+                          <span className={`min-w-0 flex-1 text-xs font-semibold leading-4 text-gray-900 ${ORDER_PROGRESS_STATUS_STYLES[stage.tone].text}`}>{stage.label}</span>
+                          <ChevronRight size={14} aria-hidden="true" className={`shrink-0 text-gray-400 transition-colors ${ORDER_PROGRESS_STATUS_STYLES[stage.tone].chevron}`} />
+                        </span>
+                        <span className="mt-2 block text-2xl font-semibold leading-none text-gray-900">{adminSnapshot.orderProgressCounts[stage.countKey].toLocaleString('en-BD')}</span>
+                        <span className="mt-1 block text-[11px] font-medium text-gray-500">{stage.description}</span>
+                      </button>
+                      {index < stages.length - 1 && (
+                        <>
+                          <span aria-hidden="true" className="absolute right-1 top-1/2 z-0 hidden w-5 -translate-y-1/2 border-t border-gray-300 xl:block" />
+                          <span aria-hidden="true" className="absolute right-2.5 top-1/2 z-0 hidden h-2 w-2 -translate-y-1/2 rounded-full border border-gray-300 bg-white xl:block" />
+                        </>
+                      )}
+                    </li>
+                  ))}
+                  </ol>
+                </div>
+                <div className="mt-4 border-t border-gray-100 pt-3">
+                  <h4 className="mb-2 text-sm font-semibold text-gray-900">Exceptions</h4>
+                  <div className="grid gap-3 sm:max-w-3xl sm:grid-cols-3">
+                    {exceptions.map((exception) => (
+                      <button
+                        key={exception.countKey}
+                        type="button"
+                        disabled={!canViewOrders}
+                        onClick={canViewOrders ? () => handleOpenOrderProgressByStatus(exception.status) : undefined}
+                        aria-label={`${exception.label}: ${adminSnapshot.orderProgressCounts[exception.countKey]} orders`}
+                        className={`grid min-h-[52px] grid-cols-[minmax(0,1fr)_2.25rem_1rem] items-center gap-2 rounded-lg border bg-white px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 disabled:cursor-default disabled:opacity-70 motion-reduce:transition-none ${exception.className}`}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${exception.iconClassName}`}>{exception.icon}</span>
+                          <span className="min-w-0 text-xs font-semibold text-gray-900">{exception.label}</span>
+                        </span>
+                        <span className={`flex h-7 w-9 items-center justify-center rounded px-1 text-center text-sm font-semibold tabular-nums ${exception.countClassName}`}>{adminSnapshot.orderProgressCounts[exception.countKey].toLocaleString('en-BD')}</span>
+                        <ChevronRight size={14} aria-hidden="true" className="justify-self-end text-gray-500" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        );
+      }
       case 'admin.cashFlow': return (
-        <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm md:p-8">
-          <div className="mb-8 flex items-center justify-between"><h3 className="text-xl font-bold text-gray-900">Cash Flow</h3><div className="flex gap-4"><span className="flex items-center gap-2 text-xs font-bold uppercase text-gray-500"><i className="h-3 w-3 rounded-full bg-[#059669]" />Income</span><span className="flex items-center gap-2 text-xs font-bold uppercase text-gray-500"><i className="h-3 w-3 rounded-full bg-red-500" />Expense</span><span className="flex items-center gap-2 text-xs font-bold uppercase text-gray-500"><i className="h-3 w-3 rounded-full bg-[#8B5CF6]" />Profit</span></div></div>
+        <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm">
+          <div className="mb-8 flex items-center justify-between"><h3 className="text-lg font-bold text-gray-900">Cash Flow</h3><div className="flex gap-4"><span className="flex items-center gap-2 text-xs font-bold uppercase text-gray-500"><i className="h-3 w-3 rounded-full bg-[#059669]" />Income</span><span className="flex items-center gap-2 text-xs font-bold uppercase text-gray-500"><i className="h-3 w-3 rounded-full bg-red-500" />Expense</span><span className="flex items-center gap-2 text-xs font-bold uppercase text-gray-500"><i className="h-3 w-3 rounded-full bg-[#8B5CF6]" />Profit</span></div></div>
           <div className="h-[250px]">{!adminSnapshot ? <SectionState text={sectionPlaceholder} /> : <ResponsiveContainer width="100%" height="100%"><ComposedChart data={adminSnapshot.monthlyData} margin={isMobile ? { top: 10, right: 0, left: -20, bottom: 0 } : undefined}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" /><XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 12, fontWeight: 600, fill: '#94a3b8' }} /><YAxis axisLine={false} tickLine={false} tick={{ fontSize: 12, fontWeight: 600, fill: '#94a3b8' }} tickFormatter={(value) => formatDashboardInteger(Number(value))} /><Tooltip contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 20px 25px -5px rgb(0 0 0 / 0.1)' }} cursor={{ fill: '#f8fafc' }} formatter={((value: any, name: any) => [formatCurrency(Math.abs(roundDashboardValue(Number(value || 0)))), CASH_FLOW_LABELS[String(name || '')] || String(name || '')]) as any} /><Bar dataKey="income" fill="#059669" radius={[4, 4, 0, 0]} barSize={40} /><Bar dataKey="expense" fill="#EF4444" radius={[4, 4, 0, 0]} barSize={40} /><Line type="monotone" dataKey="profit" stroke="#8B5CF6" strokeWidth={4} dot={{ r: 6, fill: '#8B5CF6', strokeWidth: 2, stroke: '#fff' }} /></ComposedChart></ResponsiveContainer>}</div>
         </div>
       );
@@ -334,17 +496,16 @@ const Dashboard: React.FC = () => {
         <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm"><div className="mb-4 flex items-center justify-between"><h3 className="text-lg font-bold text-gray-900">Top 5 {terminology.customers}</h3><span className="text-[10px] font-black uppercase tracking-widest text-gray-400">By Sales</span></div>{!adminSnapshot ? <SectionState text={sectionPlaceholder} minHeight="min-h-[140px]" /> : <div className="space-y-3">{adminSnapshot.topCustomers.length === 0 ? <p className="text-sm italic text-gray-400">No completed sales in this period.</p> : adminSnapshot.topCustomers.map((customer, index) => <div key={`${customer.name}-${index}`} className="flex items-center justify-between border-b border-gray-50 pb-2 last:border-b-0"><div className="flex min-w-0 items-center gap-3"><img src={customer.image || '/uploads/Empty_avatar.png'} alt={customer.name} className="h-9 w-9 shrink-0 rounded-full object-cover" /><div className="min-w-0"><span className="block truncate text-sm font-bold text-gray-900">{customer.name}</span><span className="text-[10px] font-bold uppercase tracking-widest text-gray-400">{customer.orders} orders</span></div></div><span className="text-sm font-black text-emerald-600">{formatCurrency(customer.amount)}</span></div>)}</div>}</div>
       );
       case 'admin.profitLoss': return (
-        <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm md:p-8"><h3 className="mb-8 text-xl font-bold text-gray-900">Profit & Loss Summary</h3><div className="space-y-6"><div className="flex items-center justify-between rounded-lg border border-gray-100 p-4"><span className="text-sm font-bold text-gray-600">Total Incomes</span><span className="text-sm font-black text-gray-900">{adminSnapshot ? formatCurrency(adminSnapshot.totalSales) : inlinePlaceholder}</span></div><div className="flex items-center justify-between rounded-lg border border-gray-100 p-4"><span className="text-sm font-bold text-gray-600">Total Expenses</span><span className="text-sm font-black text-gray-900">{adminSnapshot ? formatCurrency(adminSnapshot.totalPurchases + adminSnapshot.otherExpenses) : inlinePlaceholder}</span></div><div className={`flex items-center justify-between rounded-xl p-6 text-white shadow-xl ${adminSnapshot && adminSnapshot.totalProfit < 0 ? 'bg-red-600' : 'bg-emerald-600'}`}><span className="text-sm font-black uppercase tracking-widest">Net Profit</span><span className="text-sm font-black">{adminSnapshot ? formatCurrency(adminSnapshot.totalProfit) : inlinePlaceholder}</span></div></div></div>
+        <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm"><h3 className="mb-8 text-lg font-bold text-gray-900">Profit & Loss Summary</h3><div className="space-y-6"><div className="flex items-center justify-between rounded-lg border border-gray-100 p-4"><span className="text-sm font-bold text-gray-600">Total Incomes</span><span className="text-sm font-black text-gray-900">{adminSnapshot ? formatCurrency(adminSnapshot.totalSales) : inlinePlaceholder}</span></div><div className="flex items-center justify-between rounded-lg border border-gray-100 p-4"><span className="text-sm font-bold text-gray-600">Total Expenses</span><span className="text-sm font-black text-gray-900">{adminSnapshot ? formatCurrency(adminSnapshot.totalPurchases + adminSnapshot.otherExpenses) : inlinePlaceholder}</span></div><div className={`flex items-center justify-between rounded-xl p-6 text-white shadow-xl ${adminSnapshot && adminSnapshot.totalProfit < 0 ? 'bg-red-600' : 'bg-emerald-600'}`}><span className="text-sm font-black uppercase tracking-widest">Net Profit</span><span className="text-sm font-black">{adminSnapshot ? formatCurrency(adminSnapshot.totalProfit) : inlinePlaceholder}</span></div></div></div>
       );
       case 'admin.expensesByCategory': return (
-        <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm md:p-8"><h3 className="mb-8 text-xl font-bold text-gray-900">Expenses by Category</h3><div className="h-[300px]">{!adminSnapshot ? <SectionState text={sectionPlaceholder} /> : <ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={expenseByCategory} innerRadius={0} outerRadius={100} dataKey="value">{expenseByCategory.map((entry, index) => <Cell key={`cell-${index}`} fill={entry.color} />)}</Pie><Tooltip formatter={((value: any) => formatCurrency(roundDashboardValue(Number(value || 0)))) as any} /><Legend verticalAlign={isMobile ? 'bottom' : 'middle'} align={isMobile ? 'center' : 'right'} layout={isMobile ? 'horizontal' : 'vertical'} /></PieChart></ResponsiveContainer>}</div></div>
+        <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm"><h3 className="mb-8 text-lg font-bold text-gray-900">Expenses by Category</h3><div className="h-[300px]">{!adminSnapshot ? <SectionState text={sectionPlaceholder} /> : <ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={expenseByCategory} innerRadius={0} outerRadius={100} dataKey="value">{expenseByCategory.map((entry, index) => <Cell key={`cell-${index}`} fill={entry.color} />)}</Pie><Tooltip formatter={((value: any) => formatCurrency(roundDashboardValue(Number(value || 0)))) as any} /><Legend verticalAlign={isMobile ? 'bottom' : 'middle'} align={isMobile ? 'center' : 'right'} layout={isMobile ? 'horizontal' : 'vertical'} /></PieChart></ResponsiveContainer>}</div></div>
       );
       case 'admin.actionRequired': return (
-        <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm md:p-8">
+        <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm">
           <div className="mb-6 flex items-center justify-between">
             <div>
-              <h3 className="text-xl font-bold text-gray-900">Action Required</h3>
-              <p className="mt-1 text-sm font-medium text-gray-500">Orders awaiting partial delivery or delivery confirmation.</p>
+              <h3 className="text-lg font-bold text-gray-900">Action Required</h3>
             </div>
             {canViewOrders && (
               <button type="button" onClick={() => navigate('/orders?status=pending_partial')} className="rounded-xl border border-gray-200 bg-white px-3 py-2 text-xs font-black text-gray-700 hover:bg-gray-50">View all</button>
@@ -377,13 +538,13 @@ const Dashboard: React.FC = () => {
         </div>
       );
       case 'employee.ordersByStatus': return (
-        <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm md:p-7"><div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between"><div><h3 className="text-xl font-black text-gray-900">My Orders by Status</h3><p className="mt-1.5 text-sm font-medium text-gray-500">A clickable breakdown for the selected date range.</p></div><div className="rounded-full bg-[#eef5fb] px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.16em] text-[#0f2f57]">{employeeSnapshot ? `${employeeStatusTotal.toLocaleString('en-BD')} tracked orders` : inlinePlaceholder}</div></div>{!employeeSnapshot ? <SectionState text={sectionPlaceholder} minHeight="min-h-[180px]" /> : <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{employeeSnapshot.employeeStatusSnapshot.map((entry) => { const styles = EMPLOYEE_STATUS_STYLES[entry.status]; return <EmployeeStatusCard key={entry.status} title={getStatusDisplayName(entry.status, capabilitySettings?.businessMode)} value={entry.value} total={Math.max(employeeStatusTotal, 1)} {...styles} onClick={canViewOrders ? () => handleOpenMyOrders(entry.status) : undefined} />; })}</div>}</section>
+        <section className="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm"><div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between"><div><h3 className="text-lg font-black text-gray-900">My Orders by Status</h3></div><div className="rounded-full bg-[#eef5fb] px-3 py-1.5 text-[10px] font-black uppercase tracking-[0.16em] text-[#0f2f57]">{employeeSnapshot ? `${employeeStatusTotal.toLocaleString('en-BD')} tracked orders` : inlinePlaceholder}</div></div>{!employeeSnapshot ? <SectionState text={sectionPlaceholder} minHeight="min-h-[180px]" /> : <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{employeeSnapshot.employeeStatusSnapshot.map((entry) => { const styles = EMPLOYEE_STATUS_STYLES[entry.status]; return <EmployeeStatusCard key={entry.status} title={getStatusDisplayName(entry.status, capabilitySettings?.businessMode)} value={entry.value} total={Math.max(employeeStatusTotal, 1)} {...styles} onClick={canViewOrders ? () => handleOpenMyOrders(entry.status) : undefined} />; })}</div>}</section>
       );
       case 'employee.performanceOverview': return (
-        <aside className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm md:p-7"><p className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-400">Performance overview</p><h3 className="mt-2 text-xl font-black text-gray-900">Understand this view</h3><p className="mt-1.5 text-sm font-medium leading-6 text-gray-500">These indicators use the same date filter as the status cards.</p><div className="mt-6 space-y-3"><EmployeeInsight label="Completion rate" value={employeeSnapshot ? `${employeeCompletionRate}%` : inlinePlaceholder} detail={`${employeeCompletedOrders.toLocaleString('en-BD')} delivered orders`} valueClassName="text-emerald-600" /><EmployeeInsight label="Active workflow" value={employeeSnapshot ? employeeActiveOrders.toLocaleString('en-BD') : inlinePlaceholder} detail="Orders still moving through fulfilment" valueClassName="text-sky-600" /><EmployeeInsight label="Exception rate" value={employeeSnapshot ? `${employeeExceptionRate}%` : inlinePlaceholder} detail={`${employeeExceptionOrders.toLocaleString('en-BD')} returned or cancelled`} valueClassName={employeeExceptionRate > 20 ? 'text-rose-600' : 'text-amber-600'} /><EmployeeInsight label="Today" value={employeeSnapshot ? employeeSnapshot.myCreatedToday.toLocaleString('en-BD') : inlinePlaceholder} detail="Orders created since midnight" valueClassName="text-[#0f2f57]" /></div></aside>
+        <aside className="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm"><h3 className="text-lg font-black text-gray-900">Performance overview</h3><div className="mt-6 space-y-3"><EmployeeInsight label="Completion rate" value={employeeSnapshot ? `${employeeCompletionRate}%` : inlinePlaceholder} detail={`${employeeCompletedOrders.toLocaleString('en-BD')} delivered orders`} valueClassName="text-emerald-600" /><EmployeeInsight label="Active workflow" value={employeeSnapshot ? employeeActiveOrders.toLocaleString('en-BD') : inlinePlaceholder} detail="Orders still moving through fulfilment" valueClassName="text-sky-600" /><EmployeeInsight label="Exception rate" value={employeeSnapshot ? `${employeeExceptionRate}%` : inlinePlaceholder} detail={`${employeeExceptionOrders.toLocaleString('en-BD')} returned or cancelled`} valueClassName={employeeExceptionRate > 20 ? 'text-rose-600' : 'text-amber-600'} /><EmployeeInsight label="Today" value={employeeSnapshot ? employeeSnapshot.myCreatedToday.toLocaleString('en-BD') : inlinePlaceholder} detail="Orders created since midnight" valueClassName="text-[#0f2f57]" /></div></aside>
       );
       case 'employee.orderActivity': return (
-        <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm md:p-7"><div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between"><div><p className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-400">Team context</p><h3 className="mt-2 text-xl font-black text-gray-900">Order activity</h3><p className="mt-1.5 text-sm font-medium text-gray-500">Top performers plus your position for the selected date range.</p></div>{currentEmployeeRow && <div className="rounded-xl border border-[#d6e3f0] bg-[#f8fbff] px-4 py-3 text-sm font-bold text-[#0f2f57]">Your position: <span className="font-black">#{currentEmployeeRow.rank} of {rankedEmployeeRows.length}</span></div>}</div>{!employeeSnapshot ? <SectionState text={sectionPlaceholder} minHeight="min-h-[180px]" /> : employeeComparisonRows.length === 0 ? <div className="mt-6 rounded-[22px] border border-dashed border-gray-200 bg-gray-50 px-6 py-14 text-center text-xs font-medium text-gray-400">No employee order activity matched the selected date range.</div> : <div className="mt-6 space-y-4">{visibleEmployeeRows.map((entry) => <EmployeeComparisonRow key={entry.userId} rank={entry.rank} name={entry.name} role={entry.role} orderCount={entry.orderCount} maxCount={employeeComparisonMax} isCurrentUser={entry.isCurrentUser} />)}</div>}</section>
+        <section className="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm"><div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between"><div><h3 className="text-lg font-black text-gray-900">Order activity</h3></div>{currentEmployeeRow && <div className="rounded-xl border border-[#d6e3f0] bg-[#f8fbff] px-4 py-3 text-sm font-bold text-[#0f2f57]">Your position: <span className="font-black">#{currentEmployeeRow.rank} of {rankedEmployeeRows.length}</span></div>}</div>{!employeeSnapshot ? <SectionState text={sectionPlaceholder} minHeight="min-h-[180px]" /> : employeeComparisonRows.length === 0 ? <div className="mt-6 rounded-[22px] border border-dashed border-gray-200 bg-gray-50 px-6 py-14 text-center text-xs font-medium text-gray-400">No employee order activity matched the selected date range.</div> : <div className="mt-6 space-y-4">{visibleEmployeeRows.map((entry) => <EmployeeComparisonRow key={entry.userId} rank={entry.rank} name={entry.name} role={entry.role} orderCount={entry.orderCount} maxCount={employeeComparisonMax} isCurrentUser={entry.isCurrentUser} />)}</div>}</section>
       );
       default: return null;
     }

@@ -517,7 +517,14 @@ const AutoCalling: React.FC = () => {
         {/* Pagination */}
         {tableTab === 'history' && totalPages > 1 && (
           <div className="px-5 py-3 border-t border-gray-100">
-            <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
+            <Pagination
+              page={page}
+              totalPages={totalPages}
+              pageSize={PAGE_SIZE}
+              totalItems={historyData?.pagination?.total ?? 0}
+              itemLabel="call records"
+              onPageChange={setPage}
+            />
           </div>
         )}
       </div>

@@ -1,6 +1,14 @@
 import React, { ReactNode } from 'react';
 import { theme } from '../theme';
+import MobileTableEmptyState from './MobileTableEmptyState';
 import TableLoadingSkeleton from './TableLoadingSkeleton';
+
+interface MobileEmptyStateConfig {
+  entityName: string;
+  entityPlural: string;
+  onCreate?: () => void;
+  disabled?: boolean;
+}
 
 /**
  * Column definition for tables
@@ -21,6 +29,7 @@ interface TableProps {
   columns: TableColumn[];
   data: Array<Record<string, any>>;
   emptyMessage?: string;
+  mobileEmptyState?: MobileEmptyStateConfig;
   onRowClick?: (item: any, index: number) => void;
   onRowHover?: (item: any, index: number) => void;
   rowClassName?: (item: any, index: number) => string;
@@ -35,6 +44,7 @@ export const Table: React.FC<TableProps> = ({
   columns,
   data,
   emptyMessage = 'No data found',
+  mobileEmptyState,
   onRowClick,
   onRowHover,
   rowClassName,
@@ -53,10 +63,20 @@ export const Table: React.FC<TableProps> = ({
 
   const rowHoverClass = hover ? 'hover:bg-[#ebf4ff]/50 cursor-pointer transition-all' : '';
   const stripedClass = striped ? 'odd:bg-gray-50' : '';
+  const showMobileEmptyState = !showLoading && data.length === 0 && mobileEmptyState;
 
   return (
     <div className={`${theme.card.base} overflow-visible`}>
-      <div className="overflow-x-auto">
+      {showMobileEmptyState && (
+        <MobileTableEmptyState
+          className="sm:hidden"
+          entityName={mobileEmptyState.entityName}
+          entityPlural={mobileEmptyState.entityPlural}
+          onCreate={mobileEmptyState.onCreate}
+          disabled={mobileEmptyState.disabled}
+        />
+      )}
+      <div className={`${showMobileEmptyState ? 'hidden sm:block' : ''} overflow-x-auto`}>
         <table className="w-full whitespace-nowrap text-left">
           <thead>
             <tr className={theme.table.header}>

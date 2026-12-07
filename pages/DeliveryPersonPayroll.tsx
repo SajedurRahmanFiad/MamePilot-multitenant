@@ -287,7 +287,7 @@ const DeliveryPersonPayroll: React.FC = () => {
           </div>
           <div className="flex flex-wrap gap-2">
             {canManage && (
-              <Button type="button" variant="primary" onClick={() => setIsCreditModalOpen(true)}>
+              <Button type="button" variant="primary" mobileFabLabel="Credit amount" onClick={() => setIsCreditModalOpen(true)}>
                 <Plus size={16} className="mr-1" />
                 Credit amount
               </Button>
@@ -351,7 +351,15 @@ const DeliveryPersonPayroll: React.FC = () => {
                 emptyMessage="No additional credits have been recorded."
               />
             </div>
-            <Pagination page={creditPage} totalPages={creditTotalPages} onPageChange={setCreditPage} disabled={creditsLoading} />
+            <Pagination
+              page={creditPage}
+              totalPages={creditTotalPages}
+              pageSize={pageSize}
+              totalItems={creditsPage?.count ?? 0}
+              itemLabel="credit records"
+              onPageChange={setCreditPage}
+              disabled={creditsLoading}
+            />
           </>
         )}
       </section>
@@ -378,7 +386,15 @@ const DeliveryPersonPayroll: React.FC = () => {
                 emptyMessage="No delivery person payroll payments have been recorded."
               />
             </div>
-            <Pagination page={paymentPage} totalPages={paymentTotalPages} onPageChange={setPaymentPage} disabled={paymentsLoading} />
+            <Pagination
+              page={paymentPage}
+              totalPages={paymentTotalPages}
+              pageSize={pageSize}
+              totalItems={paymentsPage?.count ?? 0}
+              itemLabel="payments"
+              onPageChange={setPaymentPage}
+              disabled={paymentsLoading}
+            />
           </>
         )}
       </section>

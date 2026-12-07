@@ -394,7 +394,15 @@ const BatchEventHistory: React.FC = () => {
         loading={!canLoad || isFetching}
         emptyMessage="No batch events found"
       />
-      <Pagination page={effectivePage} totalPages={totalPages} onPageChange={(p) => setPage(p)} disabled={isFetching} />
+      <Pagination
+        page={effectivePage}
+        totalPages={totalPages}
+        pageSize={pageSize}
+        totalItems={total}
+        itemLabel="events"
+        onPageChange={(p) => setPage(p)}
+        disabled={isFetching}
+      />
     </div>
   );
 };

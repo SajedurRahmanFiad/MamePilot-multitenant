@@ -180,7 +180,7 @@ const OrderForm: React.FC = () => {
   const navigate = useNavigate();
   const { user, isLoading: authLoading } = useAuth();
   const { can, canAccessRecord, isAdminAccessUser } = useRolePermissions();
-  const { hasCapability } = useCapabilities();
+  const { capabilities, settings: capabilitySettings, hasCapability } = useCapabilities(Boolean(user));
   const hasMarketing = hasCapability('marketing');
   const isEdit = Boolean(id);
 
@@ -217,7 +217,6 @@ const OrderForm: React.FC = () => {
   const allProductsRef = React.useRef<Map<string, any>>(new Map());
 
   // Be Smart: order customer selection
-  const { capabilities, settings: capabilitySettings } = useCapabilities(Boolean(user));
   const terminology = getBusinessTerminology(capabilitySettings?.businessMode);
   const isVaccineCenter = capabilitySettings?.businessMode === 'vaccine_center';
   const isSofaCover = capabilitySettings?.businessMode === 'sofa_cover';
@@ -319,7 +318,7 @@ const OrderForm: React.FC = () => {
     const t = setTimeout(() => setDebouncedSourceAdSearch(sourceAdSearchTerm.trim()), 300);
     return () => clearTimeout(t);
   }, [sourceAdSearchTerm]);
-  const { data: metaAdsData } = useMetaAdOptions(true, {
+  const { data: metaAdsData } = useMetaAdOptions(hasMarketing, {
     search: debouncedSourceAdSearch || undefined,
     activeOnly: true,
     limit: 100,

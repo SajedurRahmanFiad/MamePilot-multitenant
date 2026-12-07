@@ -27,5 +27,8 @@ dist-ssr
 .env.production
 .env
 **/uploads/logos/*.webp
+**/uploads/**
+.playwright-mcp/
+.ds-receipts/
 !/deploy/cpanel-template/public_html/.env.example
 !/deploy/cpanel-mamepilot-package/public_html/.env.example

@@ -88,9 +88,10 @@ const SettingsPage: React.FC = () => {
   const walletLoading = canUsePayroll && walletPending;
   const { data: permissionsSettingsData, isPending: permissionsLoading } = usePermissionsSettings();
   const { data: dashboardSettingsData, isPending: dashboardSettingsLoading } = useDashboardSettings(hasAdminAccess(user?.role));
-  const { data: metaAdsStatus, isPending: metaAdsLoading, refetch: refetchMetaAdsConnectionStatus } = useMetaAdsConnectionStatus(activeTab === 'meta-ads');
-  const { data: metaAdsSettingsData, isPending: metaAdsSettingsLoading } = useMetaAdsSettings(activeTab === 'meta-ads');
-  const { data: metaAdsSyncStatus, refetch: refetchMetaAdsSyncStatus } = useMetaAdsSyncStatus(activeTab === 'meta-ads');
+  const shouldLoadMetaAdsSettings = activeTab === 'meta-ads' && hasCapability('marketing');
+  const { data: metaAdsStatus, isPending: metaAdsLoading, refetch: refetchMetaAdsConnectionStatus } = useMetaAdsConnectionStatus(shouldLoadMetaAdsSettings);
+  const { data: metaAdsSettingsData, isPending: metaAdsSettingsLoading } = useMetaAdsSettings(shouldLoadMetaAdsSettings);
+  const { data: metaAdsSyncStatus, refetch: refetchMetaAdsSyncStatus } = useMetaAdsSyncStatus(shouldLoadMetaAdsSettings);
   const shouldLoadVoiceSurveySettings = activeTab === 'voice-survey' || (activeTab === 'sms' && hasCapability('auto_calling'));
   const { data: voiceSurveySettingsData, isPending: voiceSurveyLoading } = useVoiceSurveySettings(shouldLoadVoiceSurveySettings);
   const { data: smsSettingsData, isPending: smsLoading, isFetching: smsSettingsFetching } = useSmsSettings(activeTab === 'sms');

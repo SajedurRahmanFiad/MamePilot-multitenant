@@ -9,6 +9,7 @@ import { formatCurrency, ICONS, getPaymentStatusLabel, getStatusColor } from '..
 import FilterBar, { FilterRange } from '../components/FilterBar';
 import DynamicFilterBar, { formatDateDisplay } from '../components/DynamicFilterBar';
 import { Button, TableLoadingSkeleton } from '../components';
+import MobileTableEmptyState from '../components/MobileTableEmptyState';
 import { theme } from '../theme';
 import { useBillsPage, useUsersMini, useSystemDefaults, useBillFilterOptions } from '../src/hooks/useQueries';
 import Pagination from '../src/components/Pagination';
@@ -596,6 +597,7 @@ const Bills: React.FC = () => {
             variant="primary"
             size="md"
             icon={ICONS.Plus}
+            mobileFabLabel="New bill"
           >
             New Bill
           </Button>
@@ -682,7 +684,15 @@ const Bills: React.FC = () => {
       />
 
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-visible">
-        <div className="overflow-x-auto overflow-y-visible">
+        {!showBillsTableLoading && filteredBills.length === 0 && (
+          <MobileTableEmptyState
+            className="sm:hidden"
+            entityName="bill"
+            entityPlural="bills"
+            onCreate={canCreateBills ? () => navigate('/bills/new') : undefined}
+          />
+        )}
+        <div className={`${!showBillsTableLoading && filteredBills.length === 0 ? 'hidden sm:block' : ''} overflow-x-auto overflow-y-visible`}>
           <table className="w-full whitespace-nowrap text-left">
             <thead>
               <tr className="bg-gray-50 border-b border-gray-100">
@@ -818,7 +828,15 @@ const Bills: React.FC = () => {
           </table>
         </div>
       </div>
-      <Pagination page={effectivePage} totalPages={totalPages} onPageChange={(p) => setPage(p)} disabled={billsLoading} />
+      <Pagination
+        page={effectivePage}
+        totalPages={totalPages}
+        pageSize={pageSize}
+        totalItems={total}
+        itemLabel="bills"
+        onPageChange={(p) => setPage(p)}
+        disabled={billsLoading}
+      />
     </div>
   );
 };

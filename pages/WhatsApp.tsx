@@ -366,7 +366,7 @@ const WhatsApp: React.FC = () => {
         <div className="mb-3 flex items-center justify-between">
           <div><h1 className="text-lg font-black">WhatsApp</h1><p className="text-[11px] font-medium text-emerald-100">{terminology.customers} conversations</p></div>
           <div className="flex items-center gap-1">
-            <button onClick={() => contactsQuery.refetch()} className="rounded-full p-2 hover:bg-emerald-600" aria-label="Refresh chats"><RefreshCw size={18} className={contactsQuery.isFetching ? 'animate-spin' : ''} /></button>
+            <button onClick={() => contactsQuery.refetch()} className="hidden rounded-full p-2 hover:bg-emerald-600 sm:inline-flex" aria-label="Refresh chats"><RefreshCw size={18} className={contactsQuery.isFetching ? 'animate-spin' : ''} /></button>
             <button onClick={() => setShowNewChat(true)} className="rounded-full p-2 hover:bg-emerald-600" aria-label="New chat"><Plus size={20} /></button>
           </div>
         </div>

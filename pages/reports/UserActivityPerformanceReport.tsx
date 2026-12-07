@@ -1234,6 +1234,9 @@ const UserActivityPerformanceReport: React.FC = () => {
               <Pagination
                 page={currentPage}
                 totalPages={totalPages}
+                pageSize={usersPerPage}
+                totalItems={totalUsers}
+                itemLabel="users"
                 onPageChange={setCurrentPage}
               />
             </div>

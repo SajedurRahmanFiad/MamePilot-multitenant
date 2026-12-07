@@ -11,6 +11,8 @@ import DeveloperWebhooks from './DeveloperWebhooks';
 import { CAPABILITY_KEYS, CAPABILITY_LABELS, CAPABILITY_DESCRIPTIONS, getSubCapabilities, SUB_CAPABILITY_LABELS, normalizeCapabilities, normalizeSubCapabilities } from '../src/utils/capabilities';
 import type { AppCapabilityKey, SubCapabilityKey, SubCapabilityMap } from '../types';
 import { compressImage } from '../utils';
+import MobileActionFab from '../components/MobileActionFab';
+import MobileTableEmptyState from '../components/MobileTableEmptyState';
 import LlmSettingsPanel from '../components/LlmSettingsPanel';
 import type { LlmConfiguration, LlmSettings } from '../types';
 
@@ -225,13 +227,79 @@ export default function SuperAdmin() {
         <div className="flex h-[72px] items-center gap-3 border-b border-slate-100 px-6"><img src="/uploads/Avatar.png" alt="" className="h-9 w-9 rounded-xl object-cover shadow-sm" onError={(e) => { e.currentTarget.style.display = 'none'; }} /><div><div className="font-bold tracking-tight text-slate-900">MamePilot</div><div className="text-[11px] font-medium text-slate-500">Platform console</div></div></div>
         <nav className="flex-1 space-y-1.5 px-3 py-5" aria-label="Platform navigation">{nav.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => setSection(id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition duration-200 focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-100 ${section === id ? 'bg-blue-50 font-semibold text-blue-800 shadow-sm shadow-blue-950/5' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'}`}><Icon className="h-[18px] w-[18px]" />{label}{section === id && <ChevronRight className="ml-auto h-4 w-4" />}</button>)}</nav>
       </aside>
-      <header className="sticky top-0 z-10 flex h-[72px] items-center justify-between border-b border-slate-200/80 bg-white/95 px-4 shadow-sm shadow-slate-900/[0.02] backdrop-blur sm:px-7 lg:ml-64"><div className="flex items-center gap-3"><img src="/uploads/Avatar.png" alt="" className="h-8 w-8 rounded-lg object-cover lg:hidden" /><div><div className="text-xs font-medium text-slate-500">Platform <span className="px-1 text-slate-300">/</span> {title[section]}</div><h1 className="text-lg font-semibold tracking-tight text-slate-900">{title[section]}</h1></div></div><div className="flex items-center gap-3"><button onClick={() => load()} disabled={loading} aria-label="Refresh page" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-100 disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${loading || tenants.length === 0 ? 'animate-spin' : ''}`} /><span className="hidden sm:inline">Refresh</span></button><div className="relative"><button onClick={() => setProfileMenuOpen((open) => !open)} aria-haspopup="menu" aria-expanded={profileMenuOpen} className="flex items-center gap-2 rounded-full p-1.5 pr-2 transition hover:bg-slate-100 focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-100"><img src="/uploads/Empty_avatar.png" alt="" className="h-9 w-9 rounded-full border border-slate-200 object-cover" /><span className="hidden text-left sm:block"><span className="block max-w-36 truncate text-sm font-semibold text-slate-800">{admin?.name || 'Developer'}</span><span className="block text-xs text-slate-500">{admin?.phone}</span></span><ChevronDown className="h-4 w-4 text-slate-500" /></button>{profileMenuOpen && <div role="menu" className="absolute right-0 top-full z-30 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-xl"><div className="border-b border-slate-100 px-3 py-2"><p className="truncate text-sm font-semibold text-slate-900">{admin?.name}</p><p className="truncate text-xs text-slate-500">{admin?.phone}</p></div><button role="menuitem" onClick={() => { setSection('profile'); setProfileMenuOpen(false); }} className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"><UserRound className="h-4 w-4" />Profile</button><button role="menuitem" onClick={logout} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-rose-700 hover:bg-rose-50"><LogOut className="h-4 w-4" />Logout</button></div>}</div></div></header>
+      <header className="sticky top-0 z-10 flex h-[72px] items-center justify-between border-b border-slate-200/80 bg-white/95 px-4 shadow-sm shadow-slate-900/[0.02] backdrop-blur sm:px-7 lg:ml-64"><div className="flex items-center gap-3"><img src="/uploads/Avatar.png" alt="" className="h-8 w-8 rounded-lg object-cover lg:hidden" /><div><div className="text-xs font-medium text-slate-500">Platform <span className="px-1 text-slate-300">/</span> {title[section]}</div><h1 className="text-lg font-semibold tracking-tight text-slate-900">{title[section]}</h1></div></div><div className="flex items-center gap-3"><button onClick={() => load()} disabled={loading} aria-label="Refresh page" className="hidden items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-100 disabled:opacity-50 sm:inline-flex"><RefreshCw className={`h-4 w-4 ${loading || tenants.length === 0 ? 'animate-spin' : ''}`} /><span className="hidden sm:inline">Refresh</span></button><div className="relative"><button onClick={() => setProfileMenuOpen((open) => !open)} aria-haspopup="menu" aria-expanded={profileMenuOpen} className="flex items-center gap-2 rounded-full p-1.5 pr-2 transition hover:bg-slate-100 focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-100"><img src="/uploads/Empty_avatar.png" alt="" className="h-9 w-9 rounded-full border border-slate-200 object-cover" /><span className="hidden text-left sm:block"><span className="block max-w-36 truncate text-sm font-semibold text-slate-800">{admin?.name || 'Developer'}</span><span className="block text-xs text-slate-500">{admin?.phone}</span></span><ChevronDown className="h-4 w-4 text-slate-500" /></button>{profileMenuOpen && <div role="menu" className="absolute right-0 top-full z-30 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-xl"><div className="border-b border-slate-100 px-3 py-2"><p className="truncate text-sm font-semibold text-slate-900">{admin?.name}</p><p className="truncate text-xs text-slate-500">{admin?.phone}</p></div><button role="menuitem" onClick={() => { setSection('profile'); setProfileMenuOpen(false); }} className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"><UserRound className="h-4 w-4" />Profile</button><button role="menuitem" onClick={logout} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-rose-700 hover:bg-rose-50"><LogOut className="h-4 w-4" />Logout</button></div>}</div></div></header>
       <nav className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-white px-3 py-2 lg:hidden">{nav.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => setSection(id)} className={`flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-sm ${section === id ? 'bg-blue-50 font-semibold text-blue-700' : 'text-slate-600'}`}><Icon className="h-4 w-4" />{label}</button>)}</nav>
       <main className="mx-auto max-w-[1560px] p-4 sm:p-7 lg:ml-64">
         {error && <div role="alert" className="mb-5 flex items-start justify-between rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"><span>{error}</span><button onClick={() => setError('')} aria-label="Dismiss error"><X className="h-4 w-4" /></button></div>}
         {notice && <div role="status" className="mb-5 flex items-start justify-between rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800"><span>{notice}</span><button onClick={() => setNotice('')} aria-label="Dismiss message"><X className="h-4 w-4" /></button></div>}
-        {section === 'overview' && <><div className="mb-6 flex flex-wrap items-end justify-between gap-4"><div><p className="text-sm text-slate-500">A live view of businesses running on the central platform.</p><p className="mt-1 text-xs text-slate-400">Counts are read directly from the platform database.</p></div><button onClick={() => { setSection('tenants'); setShowCreate(true); }} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"><Plus className="h-4 w-4" />Create tenant</button></div><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">{metricCards.map(([label, value, hint, Icon]) => <section key={label} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-center justify-between"><span className="text-sm font-medium text-slate-500">{label}</span><Icon className="h-5 w-5 text-blue-600" /></div><div className="mt-4 text-3xl font-semibold tracking-tight text-slate-900">{loading || tenants.length === 0 ? '—' : value}</div><div className="mt-1 text-xs text-slate-400">{hint}</div></section>)}</div><section className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><div className="flex items-center justify-between border-b border-slate-100 px-5 py-4"><div><h2 className="font-semibold text-slate-900">Recently added tenants</h2><p className="mt-1 text-xs text-slate-500">Most recently registered businesses</p></div><button onClick={() => setSection('tenants')} className="text-sm font-medium text-blue-700 hover:text-blue-900">View all</button></div><TenantTable tenants={tenants.slice(0, 6)} onStatus={setTenantStatus} onRetry={retryProvisioning} onDelete={setDeleteTenant} onDeveloper={(tenant) => navigate(`/platform/tenant-developer/${encodeURIComponent(tenant.id)}`)} busy={busy} /></section></>}
-        {section === 'tenants' && <><div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div className="relative w-full max-w-md"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') load(); }} placeholder="Search business, slug or domain" className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-3 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100" /></div><button onClick={() => setShowCreate(true)} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"><Plus className="h-4 w-4" />Create tenant</button></div><section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><TenantTable tenants={tenants} onStatus={setTenantStatus} onRetry={retryProvisioning} onDelete={setDeleteTenant} onDeveloper={(tenant) => navigate(`/platform/tenant-developer/${encodeURIComponent(tenant.id)}`)} busy={busy} /></section></>}
+        {section === 'overview' && (
+          <>
+            <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="text-sm text-slate-500">A live view of businesses running on the central platform.</p>
+                <p className="mt-1 text-xs text-slate-400">Counts are read directly from the platform database.</p>
+              </div>
+              <button onClick={() => { setSection('tenants'); setShowCreate(true); }} className="hidden items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 sm:inline-flex"><Plus className="h-4 w-4" />Create tenant</button>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+              {metricCards.map(([label, value, hint, Icon]) => (
+                <section key={label} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-medium text-slate-500">{label}</span>
+                    <Icon className="h-5 w-5 text-blue-600" />
+                  </div>
+                  <div className="mt-4 text-3xl font-semibold tracking-tight text-slate-900">{loading || tenants.length === 0 ? '—' : value}</div>
+                  <div className="mt-1 text-xs text-slate-400">{hint}</div>
+                </section>
+              ))}
+            </div>
+            <section className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+                <div>
+                  <h2 className="font-semibold text-slate-900">Recently added tenants</h2>
+                  <p className="mt-1 text-xs text-slate-500">Most recently registered businesses</p>
+                </div>
+                <button onClick={() => setSection('tenants')} className="text-sm font-medium text-blue-700 hover:text-blue-900">View all</button>
+              </div>
+              <TenantTable
+                tenants={tenants.slice(0, 6)}
+                onStatus={setTenantStatus}
+                onRetry={retryProvisioning}
+                onDelete={setDeleteTenant}
+                onDeveloper={(tenant) => navigate(`/platform/tenant-developer/${encodeURIComponent(tenant.id)}`)}
+                onCreate={() => {
+                  setSection('tenants');
+                  setShowCreate(true);
+                }}
+                loading={loading}
+                busy={busy}
+              />
+            </section>
+          </>
+        )}
+        {section === 'tenants' && (
+          <>
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="relative w-full max-w-md">
+                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') load(); }} placeholder="Search business, slug or domain" className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-9 pr-3 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100" />
+              </div>
+              <button onClick={() => setShowCreate(true)} className="hidden items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 sm:inline-flex"><Plus className="h-4 w-4" />Create tenant</button>
+            </div>
+            <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+              <TenantTable
+                tenants={tenants}
+                onStatus={setTenantStatus}
+                onRetry={retryProvisioning}
+                onDelete={setDeleteTenant}
+                onDeveloper={(tenant) => navigate(`/platform/tenant-developer/${encodeURIComponent(tenant.id)}`)}
+                onCreate={() => setShowCreate(true)}
+                loading={loading}
+                busy={busy}
+              />
+            </section>
+          </>
+        )}
         {section === 'domains' && <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><div className="border-b border-slate-100 px-5 py-4"><h2 className="font-semibold">Registered tenant domains</h2><p className="mt-1 text-xs text-slate-500">Domain and verification status from the central registry.</p></div><div className="overflow-x-auto"><table className="w-full min-w-[720px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>{['Domain', 'Tenant', 'Type', 'Verification', 'Status'].map((x) => <th key={x} className="px-5 py-3 font-semibold">{x}</th>)}</tr></thead><tbody>{domains.map((d) => <tr key={d.id} className="border-t border-slate-100"><td className="px-5 py-4 font-medium text-slate-900">{d.hostname}{!!d.is_primary && <span className="ml-2 rounded bg-blue-50 px-2 py-0.5 text-[11px] text-blue-700">Primary</span>}</td><td>{d.tenant_name}<div className="text-xs text-slate-400">{d.slug}</div></td><td className="capitalize text-slate-600">{d.domain_type}</td><td><StatusPill status={d.verification_status || 'pending'} /></td><td><StatusPill status={d.status} /></td></tr>)}</tbody></table>{domains.length === 0 && <Empty label="No registered domains found." />}</div></section>}
         {section === 'plans' && <PlanManagementPanel plans={plans} onSaved={() => load()} />}
         {section === 'notifications' && <PlatformNotificationsPanel tenants={tenants} notificationId={pathNotificationId} onOpen={(id) => navigate(`/platform/notifications/${encodeURIComponent(id)}`)} onClose={() => navigate('/platform/notifications')} />}
@@ -239,6 +307,18 @@ export default function SuperAdmin() {
         {section === 'shared' && <SharedPlatformSettingsPanel />}
         {section === 'profile' && admin && <PlatformProfilePanel account={admin} onAccount={(account) => setAdmin(account)} />}
       </main>
+      {!showCreate && !deleteTenant && tenants.length > 0 && (section === 'overview' || section === 'tenants') && (
+        <MobileActionFab
+          label="Create tenant"
+          actions={[{
+            label: 'Create tenant',
+            onClick: () => {
+              if (section === 'overview') setSection('tenants');
+              setShowCreate(true);
+            },
+          }]}
+        />
+      )}
       {deleteTenant && <div className="fixed inset-0 z-40 grid place-items-center bg-slate-950/50 p-4"><form onSubmit={(event) => { event.preventDefault(); void permanentlyDeleteTenant(); }} className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl"><div className="flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-rose-50 text-rose-700"><X className="h-5 w-5" /></span><div><h2 className="text-lg font-semibold text-slate-900">Delete tenant permanently?</h2><p className="mt-1 text-sm leading-6 text-slate-600">This removes its database, user, subscription, and domain reservation. This cannot be undone.</p></div></div><label className="mt-5 block text-sm font-medium text-slate-700">Type <span className="font-bold">{deleteTenant.hostname}</span> to confirm<input autoFocus required value={deleteDomain} onChange={(event) => setDeleteDomain(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-300 px-3 py-2.5 font-mono text-sm focus:border-rose-500 focus:outline-none focus:ring-4 focus:ring-rose-100" placeholder={deleteTenant.hostname} /></label><div className="mt-6 flex justify-end gap-3"><button type="button" onClick={() => { setDeleteTenant(null); setDeleteDomain(''); }} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50">Cancel</button><button disabled={busy || deleteDomain !== deleteTenant.hostname} className="rounded-lg bg-rose-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-rose-800 disabled:cursor-not-allowed disabled:opacity-50">{busy ? 'Deleting…' : 'Delete tenant'}</button></div></form></div>}
       {showCreate && <div className="fixed inset-0 z-30 flex items-center justify-center overflow-y-auto bg-slate-950/40 p-4" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowCreate(false); }}><form onSubmit={createTenant} className="my-auto w-full max-w-2xl rounded-2xl bg-white p-6 shadow-2xl sm:p-8"><div className="mb-6 flex items-start justify-between"><div><h2 className="text-xl font-semibold text-slate-900">Create a tenant</h2><p className="mt-1 text-sm text-slate-500">Provision a business on the shared MamePilot platform.</p></div><button type="button" onClick={() => setShowCreate(false)} aria-label="Close dialog" className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X className="h-5 w-5" /></button></div><div className="grid gap-4 sm:grid-cols-2">{([['name','Business name'],['slug','Subdomain slug']] as const).map(([key,label]) => <label key={key} className="text-sm font-medium text-slate-700">{label}<input required type="text" value={form[key]} onChange={(e) => setForm((old) => ({ ...old, [key]: e.target.value, ...(key === 'name' && !old.slug ? { slug: e.target.value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') } : {}) }))} className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2.5 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100" /></label>)}<label className="text-sm font-medium text-slate-700 sm:col-span-2">Business mode<select value={form.businessMode} onChange={(e) => setForm((old) => ({ ...old, businessMode: e.target.value }))} className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 outline-none focus:border-blue-500"><option value="general_retail">General retail</option><option value="sofa_cover">Sofa cover</option></select></label><label className="text-sm font-medium text-slate-700 sm:col-span-2">Subscription tier<select required value={form.planId} onChange={(e) => setForm((old) => ({ ...old, planId: e.target.value }))} className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 outline-none focus:border-blue-500"><option value="">Select a tier</option>{plans.filter((plan) => plan.status === 'active').map((plan) => <option key={plan.id} value={plan.id}>{plan.name} ({plan.plan_key}) � {Number(plan.monthly_price || 0).toLocaleString()} monthly</option>)}</select>{form.planId && <span className="mt-1 block text-xs text-slate-500">Included capabilities: {planCapabilityNames(plans.find((plan) => plan.id === form.planId)).map((capability) => capability.replaceAll('_', ' ')).join(', ') || 'Default app capabilities'}</span>}{!plans.some((plan) => plan.status === 'active') && <span className="mt-1 block text-xs text-amber-700">No active tiers are configured. Add an active plan in Subscription plans before creating a tenant.</span>}</label><p className="text-sm text-emerald-700 sm:col-span-2">Every new tenant automatically starts with a 3-day free trial.</p></div><div className="mt-6 flex justify-end gap-3"><button type="button" onClick={() => setShowCreate(false)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50">Cancel</button><button disabled={busy || !plans.some((plan) => plan.status === 'active')} className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-60">{busy && <LoaderCircle className="h-4 w-4 animate-spin" />}{busy ? 'Provisioning…' : 'Create tenant'}</button></div></form></div>}
     </div>
@@ -519,6 +599,48 @@ function TenantOverview({ tenant }: { tenant: Tenant }) {
     {card('Subscription', [item('Plan', tenant.subscription_plan_name || tenant.subscription_plan_key), item('Status', tenant.subscription_status), item('Trial ends', date(tenant.trial_ends_at)), item('Subscription ends', date(tenant.ends_at))])}
   </div>;
 }
-function TenantTable({ tenants, onStatus, onRetry, onDeveloper, onDelete, busy, showProvisioning = false }: { tenants: Tenant[]; onStatus: (tenant: Tenant) => void; onRetry: (tenant: Tenant) => void; onDeveloper?: (tenant: Tenant) => void; onDelete?: (tenant: Tenant) => void; busy: boolean; showProvisioning?: boolean }) {
-  return <div className="overflow-x-auto"><table className="w-full min-w-[820px] text-left text-sm"><thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500"><tr>{['Business', 'Owner', 'Domain', 'Tenant status', ...(showProvisioning ? ['Provisioning'] : []), 'Created', ''].map((x, i) => <th key={`${x}-${i}`} className="px-5 py-3 font-semibold">{x}</th>)}</tr></thead><tbody>{tenants.map((tenant) => <tr key={tenant.id} className="border-t border-slate-100 hover:bg-slate-50/70"><td className="px-5 py-4"><div className="font-semibold text-slate-900">{tenant.name}</div><div className="mt-0.5 text-xs text-slate-500">{tenant.slug} · {tenant.business_mode || 'general_retail'}</div></td><td className="text-slate-600">{tenant.owner_name || '—'}<div className="text-xs text-slate-400">{tenant.owner_email || tenant.owner_phone || ''}</div></td><td className="text-slate-600">{tenant.hostname || '—'}</td><td><StatusPill status={tenant.status} /></td>{showProvisioning && <td><StatusPill status={tenant.provisioning_status} /></td>}<td className="text-slate-500">{date(tenant.created_at)}</td><td className="pr-5 text-right">{onDeveloper && <button type="button" onClick={() => onDeveloper(tenant)} className="mr-2 rounded-md px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">Developer controls</button>}{tenant.provisioning_status === 'failed' && <button disabled={busy} onClick={() => onRetry(tenant)} className="mr-2 rounded-md px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-40">Retry provisioning</button>}{tenant.status === 'suspended' && tenant.provisioning_status !== 'completed' ? <span className="text-xs text-slate-400">Provision first</span> : <button disabled={busy} onClick={() => onStatus(tenant)} className={`rounded-md px-3 py-1.5 text-xs font-semibold disabled:opacity-40 ${tenant.status === 'suspended' ? 'text-blue-700 hover:bg-blue-50' : 'text-rose-700 hover:bg-rose-50'}`}>{tenant.status === 'suspended' ? 'Reactivate' : 'Suspend'}</button>}{onDelete && <button disabled={busy} onClick={() => onDelete(tenant)} className="ml-2 rounded-md px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-40">Delete</button>}</td></tr>)}</tbody></table>{tenants.length === 0 && <Empty label="No tenants match this view." />}</div>;
+function TenantTable({ tenants, onStatus, onRetry, onDeveloper, onDelete, onCreate, loading = false, busy, showProvisioning = false }: { tenants: Tenant[]; onStatus: (tenant: Tenant) => void; onRetry: (tenant: Tenant) => void; onDeveloper?: (tenant: Tenant) => void; onDelete?: (tenant: Tenant) => void; onCreate?: () => void; loading?: boolean; busy: boolean; showProvisioning?: boolean }) {
+  const showMobileEmptyState = !loading && tenants.length === 0 && Boolean(onCreate);
+
+  return (
+    <>
+      {showMobileEmptyState && (
+        <MobileTableEmptyState
+          className="sm:hidden"
+          entityName="tenant"
+          entityPlural="tenants"
+          onCreate={onCreate}
+        />
+      )}
+      <div className={`${showMobileEmptyState ? 'hidden sm:block' : ''} overflow-x-auto`}>
+        <table className="w-full min-w-[820px] text-left text-sm">
+          <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+            <tr>{['Business', 'Owner', 'Domain', 'Tenant status', ...(showProvisioning ? ['Provisioning'] : []), 'Created', ''].map((x, i) => <th key={`${x}-${i}`} className="px-5 py-3 font-semibold">{x}</th>)}</tr>
+          </thead>
+          <tbody>
+            {tenants.map((tenant) => (
+              <tr key={tenant.id} className="border-t border-slate-100 hover:bg-slate-50/70">
+                <td className="px-5 py-4">
+                  <div className="font-semibold text-slate-900">{tenant.name}</div>
+                  <div className="mt-0.5 text-xs text-slate-500">{tenant.slug} · {tenant.business_mode || 'general_retail'}</div>
+                </td>
+                <td className="text-slate-600">{tenant.owner_name || '—'}<div className="text-xs text-slate-400">{tenant.owner_email || tenant.owner_phone || ''}</div></td>
+                <td className="text-slate-600">{tenant.hostname || '—'}</td>
+                <td><StatusPill status={tenant.status} /></td>
+                {showProvisioning && <td><StatusPill status={tenant.provisioning_status} /></td>}
+                <td className="text-slate-500">{date(tenant.created_at)}</td>
+                <td className="pr-5 text-right">
+                  {onDeveloper && <button type="button" onClick={() => onDeveloper(tenant)} className="mr-2 rounded-md px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50">Developer controls</button>}
+                  {tenant.provisioning_status === 'failed' && <button disabled={busy} onClick={() => onRetry(tenant)} className="mr-2 rounded-md px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-40">Retry provisioning</button>}
+                  {tenant.status === 'suspended' && tenant.provisioning_status !== 'completed' ? <span className="text-xs text-slate-400">Provision first</span> : <button disabled={busy} onClick={() => onStatus(tenant)} className={`rounded-md px-3 py-1.5 text-xs font-semibold disabled:opacity-40 ${tenant.status === 'suspended' ? 'text-blue-700 hover:bg-blue-50' : 'text-rose-700 hover:bg-rose-50'}`}>{tenant.status === 'suspended' ? 'Reactivate' : 'Suspend'}</button>}
+                  {onDelete && <button disabled={busy} onClick={() => onDelete(tenant)} className="ml-2 rounded-md px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-40">Delete</button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {tenants.length === 0 && <Empty label="No tenants match this view." />}
+      </div>
+    </>
+  );
 }

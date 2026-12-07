@@ -121,8 +121,9 @@ const SocialMediaAdsDashboard: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToastNotifications();
-  const { settings: capabilitySettings } = useCapabilities();
-  const { data: metaAdsSettings, isPending: settingsPending } = useMetaAdsSettings();
+  const { settings: capabilitySettings, hasCapability } = useCapabilities();
+  const canUseMarketing = hasCapability('marketing');
+  const { data: metaAdsSettings, isPending: settingsPending } = useMetaAdsSettings(canUseMarketing);
   const isMetaAdsConfigured = Boolean(metaAdsSettings?.appId);
   const [filterRange, setFilterRange] = useState<FilterRange>('Last 7 days');
   const [customDates, setCustomDates] = useState({ from: '', to: '' });
@@ -135,11 +136,11 @@ const SocialMediaAdsDashboard: React.FC = () => {
   };
 
   const { from, to } = useMemo(() => toRangeWindow(filterRange, customDates), [filterRange, customDates]);
-  const { data, isPending, isFetching, error, refetch } = useMarketingDashboard({ from, to });
+  const { data, isPending, isFetching, error, refetch } = useMarketingDashboard({ from, to }, canUseMarketing);
 
   // Sync Meta Ads mutation and status polling
   const syncMutation = useSyncMetaAds();
-  const { data: syncStatus, refetch: refetchSyncStatus } = useMetaAdsSyncStatus();
+  const { data: syncStatus, refetch: refetchSyncStatus } = useMetaAdsSyncStatus(canUseMarketing);
   const [cooldownRemaining, setCooldownRemaining] = useState(0);
   const cooldownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 

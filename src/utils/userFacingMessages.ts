@@ -5,6 +5,10 @@ const OPAQUE_VALUE_PATTERN = /^(?:\[object Object\]|undefined|null|false|true|\{
 
 function removeStackAndPaths(value: string): string {
   let message = value.replace(/\u0000/g, '').trim();
+  // API gateways and PHP warnings sometimes return an HTML error page. Toasts
+  // render plain text, so remove markup before it can be shown as message copy.
+  message = message.replace(/<(script|style|title|head)[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ');
+  message = message.replace(/<[^>]*>/g, ' ');
   message = message.split(/\s+\[(?=(?:[A-Za-z]:\\|\/home\/|\/var\/www\/))/i)[0];
   message = message.split(/(?:\r?\n|\s+)#0\s+/)[0];
   message = message.split(/\s+\|\s+#0\s+/)[0];
@@ -22,6 +26,7 @@ export function userFacingErrorMessage(value: unknown, fallback: string = GENERI
   let message = removeStackAndPaths(original);
 
   if (!message || OPAQUE_VALUE_PATTERN.test(message) || /^(?:unknown error|unknown action|missing action)\.?$/i.test(message) || /^request failed with status\s+\d+/i.test(message)) return fallback;
+  if (/^we could not complete this action\./i.test(message) || /^an unexpected server error occurred\.?$/i.test(message)) return fallback;
   if (/authentication required|session (?:has )?expired|invalid session/i.test(message)) return 'Your session has expired. Please sign in again.';
   if (/admin access required|developer access required|permission denied|not authorized|forbidden/i.test(message)) return 'You do not have permission to do this.';
   if (/request timed out|timeout|timed out/i.test(message)) return 'This is taking longer than expected. Please try again.';

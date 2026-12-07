@@ -1,5 +1,6 @@
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Filter } from 'lucide-react';
 import { ICONS } from '../constants';
 import { theme } from '../theme';
 import { toDateTimeLocalInputValue } from '../utils';
@@ -54,19 +55,53 @@ const FilterBar: React.FC<FilterBarProps> = ({
   , showOnMobile = false
 }) => {
   const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(false);
+  const [isMobileFilterMounted, setIsMobileFilterMounted] = useState(false);
+  const openAnimationFrameRef = useRef<number | null>(null);
   const ranges: FilterRange[] = rangesProp ?? ['All Time', 'Today', 'This Week', 'This Month', 'This Year', 'Custom'];
   const updateCustomDate = (field: 'from' | 'to', value: string) => {
     setCustomDates({ ...customDates, [field]: value });
   };
 
+  const openMobileFilter = () => {
+    setIsMobileFilterMounted(true);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setIsMobileFilterOpen(true);
+      return;
+    }
+
+    openAnimationFrameRef.current = window.requestAnimationFrame(() => {
+      openAnimationFrameRef.current = null;
+      setIsMobileFilterOpen(true);
+    });
+  };
+
+  const closeMobileFilter = () => {
+    const isOpening = openAnimationFrameRef.current !== null;
+    if (openAnimationFrameRef.current !== null) {
+      window.cancelAnimationFrame(openAnimationFrameRef.current);
+      openAnimationFrameRef.current = null;
+    }
+
+    setIsMobileFilterOpen(false);
+    if (isOpening || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setIsMobileFilterMounted(false);
+    }
+  };
+
   useEffect(() => {
-    if (!isMobileFilterOpen) return;
+    if (!isMobileFilterMounted) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prevOverflow || '';
     };
-  }, [isMobileFilterOpen]);
+  }, [isMobileFilterMounted]);
+
+  useEffect(() => () => {
+    if (openAnimationFrameRef.current !== null) {
+      window.cancelAnimationFrame(openAnimationFrameRef.current);
+    }
+  }, []);
 
   const mobileSummary = filterRange === 'Custom'
     ? `${customDates.from ? customDates.from.split('T')[0] : 'From'} → ${customDates.to ? customDates.to.split('T')[0] : 'To'}`
@@ -80,10 +115,11 @@ const FilterBar: React.FC<FilterBarProps> = ({
           <div className="flex items-center justify-between w-full sm:hidden gap-3">
             <button
               type="button"
-              onClick={() => setIsMobileFilterOpen(true)}
+              onClick={openMobileFilter}
               className="inline-flex items-center justify-center gap-2 rounded-2xl border border-gray-100 bg-white px-4 py-2 text-sm font-bold text-gray-700 shadow-sm transition hover:bg-gray-50"
             >
-              Filter
+              <Filter size={16} aria-hidden="true" />
+              <span>Filter</span>
             </button>
             <span className="text-xs font-semibold uppercase tracking-[0.22em] text-gray-400">{mobileSummary}</span>
           </div>
@@ -175,18 +211,32 @@ const FilterBar: React.FC<FilterBarProps> = ({
       </div>
 
       {/* Mobile filter drawer */}
-      {!showOnMobile && isMobileFilterOpen && (
+      {!showOnMobile && isMobileFilterMounted && (
         <>
-          <div className="fixed inset-0 z-[999] bg-black/40 backdrop-blur-sm" onClick={() => setIsMobileFilterOpen(false)} />
-          <div className="fixed inset-x-0 bottom-0 z-[1000] rounded-t-3xl border border-gray-100 bg-white p-4 shadow-2xl animate-in slide-in-from-bottom-4 duration-300">
+          <div
+            className={`fixed inset-0 z-[999] bg-black/40 backdrop-blur-sm transition-opacity duration-300 motion-reduce:transition-none ${isMobileFilterOpen ? 'opacity-100 ease-out' : 'opacity-0 ease-in'}`}
+            onClick={closeMobileFilter}
+          />
+          <div
+            className={`fixed inset-x-0 bottom-0 z-[1000] rounded-t-xl border border-gray-100 bg-white p-4 shadow-2xl transition-transform duration-300 motion-reduce:transition-none ${isMobileFilterOpen ? 'translate-y-0 ease-out' : 'translate-y-full ease-in'}`}
+            onTransitionEnd={(event) => {
+              if (event.target === event.currentTarget && event.propertyName === 'transform' && !isMobileFilterOpen) {
+                setIsMobileFilterMounted(false);
+              }
+            }}
+          >
             <div className="flex items-center justify-between gap-4 pb-4">
               <div>
-                <p className="text-sm font-bold text-gray-900">Filter</p>
+                <p className="flex items-center gap-2 text-sm font-bold text-gray-900">
+                  <Filter size={16} aria-hidden="true" />
+                  Filter
+                </p>
                 <p className="text-xs text-gray-500">Select a date range or custom date bounds.</p>
               </div>
               <button
                 type="button"
-                onClick={() => setIsMobileFilterOpen(false)}
+                aria-label="Close filters"
+                onClick={closeMobileFilter}
                 className="rounded-2xl p-2 text-gray-500 hover:bg-gray-100"
               >
                 {ICONS.Close}
@@ -265,16 +315,6 @@ const FilterBar: React.FC<FilterBarProps> = ({
                 </div>
               )}
 
-              {onRefresh && (
-                <button
-                  onClick={onRefresh}
-                  disabled={isRefreshing}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-gray-100 bg-white px-4 py-3 text-sm font-bold text-gray-700 shadow-sm hover:bg-gray-50 disabled:opacity-50"
-                >
-                  <svg className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
-                  Refresh
-                </button>
-              )}
             </div>
           </div>
         </>

@@ -7,6 +7,7 @@ import { formatCurrency, ICONS } from '../constants';
 import FilterBar, { FilterRange } from '../components/FilterBar';
 import DynamicFilterBar from '../components/DynamicFilterBar';
 import { Button, TableLoadingSkeleton } from '../components';
+import MobileActionFab from '../components/MobileActionFab';
 import { useTransactionsPage, useUsersMini, useCategories, useSystemDefaults, useTransactionFilterOptions } from '../src/hooks/useQueries';
 import Pagination from '../src/components/Pagination';
 import { useToastNotifications } from '../src/contexts/ToastContext';
@@ -667,8 +668,8 @@ const Transactions: React.FC = () => {
         </div>
         {canCreateTransactions && (
           <div className="flex flex-wrap gap-2">
-            <Button onClick={() => navigate('/transactions/new/income')} variant="primary" size="md" icon={ICONS.Plus}>Income</Button>
-            <Button onClick={() => navigate('/transactions/new/expense')} variant="danger" size="md" icon={ICONS.Minus}>Expense</Button>
+            <Button onClick={() => navigate('/transactions/new/income')} variant="primary" size="md" icon={ICONS.Plus} className="hidden sm:inline-flex">Income</Button>
+            <Button onClick={() => navigate('/transactions/new/expense')} variant="danger" size="md" icon={ICONS.Minus} className="hidden sm:inline-flex">Expense</Button>
           </div>
         )}
       </div>
@@ -1010,12 +1011,29 @@ const Transactions: React.FC = () => {
         </div>
       </section>
 
-      <div className="mt-4 flex items-center justify-between">
-        <div className="text-sm text-gray-600">
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="hidden text-sm text-gray-600 sm:block">
           {`Showing ${Math.min((effectivePage - 1) * pageSize + 1, totalTransactions || 0)} - ${Math.min(effectivePage * pageSize, totalTransactions || 0)} of ${totalTransactions} transactions`}
         </div>
-        <Pagination page={effectivePage} totalPages={totalPages} onPageChange={(nextPage) => setPage(nextPage)} disabled={transactionsLoading} />
+        <Pagination
+          page={effectivePage}
+          totalPages={totalPages}
+          pageSize={pageSize}
+          totalItems={totalTransactions}
+          itemLabel="transactions"
+          onPageChange={(nextPage) => setPage(nextPage)}
+          disabled={transactionsLoading}
+        />
       </div>
+      {canCreateTransactions && (
+        <MobileActionFab
+          label="Create transaction"
+          actions={[
+            { label: 'Income', onClick: () => navigate('/transactions/new/income'), icon: ICONS.Plus },
+            { label: 'Expense', onClick: () => navigate('/transactions/new/expense'), icon: ICONS.Minus, variant: 'danger' },
+          ]}
+        />
+      )}
     </div>
   );
 };

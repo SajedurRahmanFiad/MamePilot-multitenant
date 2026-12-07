@@ -10,6 +10,7 @@ import { useAuth } from './AuthProvider';
 import { ENABLE_CLIENT_COURIER_SYNC } from '../config/incidentMode';
 import { isDeveloperRole, type SubCapabilityKey, type CapabilitySettings } from '../../types';
 import { normalizeCapabilities, normalizeSubCapabilities, resolveSubCapability } from '../utils/capabilities';
+import { isExpectedFeatureDenial } from '../services/apiClient';
 
 interface RealtimeContextType {
   isConnected: boolean;
@@ -58,7 +59,7 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           (result) => result.status === 'fulfilled' && result.value.updated > 0,
         );
         const failures = results.filter(
-          (result): result is PromiseRejectedResult => result.status === 'rejected',
+          (result): result is PromiseRejectedResult => result.status === 'rejected' && !isExpectedFeatureDenial(result.reason),
         );
 
         if (failures.length > 0) {
@@ -72,7 +73,7 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           queryClient.invalidateQueries({ queryKey: ['payroll'], exact: false });
         }
       } catch (err) {
-        console.error('[Realtime] Courier sync failed:', err);
+        if (!isExpectedFeatureDenial(err)) console.error('[Realtime] Courier sync failed:', err);
       } finally {
         syncingRef.current = false;
       }

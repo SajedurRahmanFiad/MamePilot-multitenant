@@ -312,7 +312,7 @@ const Wallet: React.FC = () => {
 
         {(!walletActivityError || walletActivity.length > 0) && (
           <div className="mt-6 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <p className="text-sm font-medium text-gray-500">
+            <p className="hidden text-sm font-medium text-gray-500 sm:block">
               Showing {walletActivityTotal === 0 ? 0 : (historyPage - 1) * pageSize + 1}
               {' - '}
               {Math.min(historyPage * pageSize, walletActivityTotal)} of {walletActivityTotal} activity records
@@ -320,6 +320,9 @@ const Wallet: React.FC = () => {
             <Pagination
               page={historyPage}
               totalPages={walletActivityTotalPages}
+              pageSize={pageSize}
+              totalItems={walletActivityTotal}
+              itemLabel="activity records"
               onPageChange={setHistoryPage}
               disabled={walletActivityFetching}
             />

@@ -362,7 +362,7 @@ const Products: React.FC = () => {
         <button
           onClick={handleRefreshProducts}
           disabled={isRefreshing}
-          className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-sm font-bold text-gray-500 bg-white border border-gray-100 shadow-sm hover:bg-gray-50 transition-all disabled:opacity-50"
+          className="hidden items-center gap-1.5 rounded-xl border border-gray-100 bg-white px-3 py-2.5 text-sm font-bold text-gray-500 shadow-sm transition-all hover:bg-gray-50 disabled:opacity-50 sm:flex"
           title="Refresh"
         >
           <svg className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
@@ -374,6 +374,7 @@ const Products: React.FC = () => {
             variant="primary"
             size="md"
             icon={ICONS.Plus}
+            mobileFabLabel={`Add ${productLabel.toLowerCase()}`}
           >
             Add {productLabel}
           </Button>
@@ -385,7 +386,7 @@ const Products: React.FC = () => {
             key: 'name',
             label: 'Name',
             render: (_, product) => (
-              <div className="flex items-center gap-4">
+              <div className="flex items-center gap-4 pr-4 sm:pr-0">
                 <button
                   type="button"
                   onClick={(event) => {
@@ -506,8 +507,21 @@ const Products: React.FC = () => {
         data={filteredProducts}
         loading={!canLoadProducts || isFetching}
         emptyMessage={`No ${productPlural.toLowerCase()} found`}
+        mobileEmptyState={{
+          entityName: productLabel.toLowerCase(),
+          entityPlural: productPlural.toLowerCase(),
+          onCreate: canCreateProducts ? () => navigate('/products/new', { state: buildHistoryBackState(location) }) : undefined,
+        }}
       />
-      <Pagination page={effectivePage} totalPages={totalPages} onPageChange={(p) => setPage(p)} disabled={isFetching} />
+      <Pagination
+        page={effectivePage}
+        totalPages={totalPages}
+        pageSize={pageSize}
+        totalItems={total}
+        itemLabel={productPlural.toLowerCase()}
+        onPageChange={(p) => setPage(p)}
+        disabled={isFetching}
+      />
       {previewImage && (
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-3 sm:p-6"

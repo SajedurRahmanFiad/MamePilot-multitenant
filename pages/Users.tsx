@@ -361,7 +361,7 @@ const Users: React.FC = () => {
         <button
           onClick={handleRefreshUsers}
           disabled={loading}
-          className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-sm font-bold text-gray-500 bg-white border border-gray-100 shadow-sm hover:bg-gray-50 transition-all disabled:opacity-50"
+          className="hidden items-center gap-1.5 rounded-xl border border-gray-100 bg-white px-3 py-2.5 text-sm font-bold text-gray-500 shadow-sm transition-all hover:bg-gray-50 disabled:opacity-50 sm:flex"
           title="Refresh"
         >
           <svg className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
@@ -373,6 +373,7 @@ const Users: React.FC = () => {
             variant="primary"
             size="md"
             icon={ICONS.Plus}
+            mobileFabLabel="Add user"
           >
             Add User
           </Button>
@@ -439,13 +440,26 @@ const Users: React.FC = () => {
         }}
         onRowClick={(user) => navigate(`/users/${user.id}`, { state: buildHistoryBackState(location) })}
         emptyMessage="No users found"
+        mobileEmptyState={{
+          entityName: 'user',
+          entityPlural: 'users',
+          onCreate: canCreateUsers ? () => navigate('/users/new') : undefined,
+        }}
         loading={!canLoadUsers || loading}
       />
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-sm text-gray-500">
+        <p className="hidden text-sm text-gray-500 sm:block">
           {total === 0 ? 'Showing 0 users' : `Showing ${(effectivePage - 1) * pageSize + 1} - ${Math.min(effectivePage * pageSize, total)} of ${total} users`}
         </p>
-        <Pagination page={effectivePage} totalPages={totalPages} onPageChange={(nextPage) => setPage(nextPage)} disabled={loading} />
+        <Pagination
+          page={effectivePage}
+          totalPages={totalPages}
+          pageSize={pageSize}
+          totalItems={total}
+          itemLabel="users"
+          onPageChange={(nextPage) => setPage(nextPage)}
+          disabled={loading}
+        />
       </div>
     </div>
   );

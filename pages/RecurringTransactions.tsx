@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button, Modal, NumericInput, TableLoadingSkeleton } from '../components';
+import MobileTableEmptyState from '../components/MobileTableEmptyState';
 import { Dialog } from '../components/Modal';
 import DynamicFilterBar, { type CombinedFilter, type FilterDefinition } from '../components/DynamicFilterBar';
 import { formatCurrency, ICONS } from '../constants';
@@ -355,7 +356,7 @@ const RecurringTransactions: React.FC = () => {
           <p className="mt-1 text-sm font-medium text-gray-500">Automatically create scheduled income and expenses in the background.</p>
         </div>
         {canCreate && (
-          <Button onClick={initializeCreateForm} icon={ICONS.PlusCircle} disabled={optionsLoading}>
+          <Button onClick={initializeCreateForm} icon={ICONS.PlusCircle} mobileFabLabel="Add recurring transaction" disabled={optionsLoading}>
             Add Recurring Transaction
           </Button>
         )}
@@ -377,7 +378,16 @@ const RecurringTransactions: React.FC = () => {
       )}
 
       <div className="overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm">
-        <div className="overflow-x-auto">
+        {!isFetching && rows.length === 0 && (
+          <MobileTableEmptyState
+            className="sm:hidden"
+            entityName="recurring transaction"
+            entityPlural="recurring transactions"
+            onCreate={canCreate ? initializeCreateForm : undefined}
+            disabled={optionsLoading}
+          />
+        )}
+        <div className={`${!isFetching && rows.length === 0 ? 'hidden sm:block' : ''} overflow-x-auto`}>
           <table className="w-full whitespace-nowrap text-left">
             <thead>
               <tr className="border-b border-gray-100 bg-gray-50">
@@ -436,10 +446,18 @@ const RecurringTransactions: React.FC = () => {
       </div>
 
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-sm font-medium text-gray-500">
+        <p className="hidden text-sm font-medium text-gray-500 sm:block">
           Showing {count ? (page - 1) * pageSize + 1 : 0}–{Math.min(page * pageSize, count)} of {count}
         </p>
-        <Pagination page={page} totalPages={totalPages} onPageChange={setPage} disabled={isFetching} />
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          pageSize={pageSize}
+          totalItems={count}
+          itemLabel="recurring transactions"
+          onPageChange={setPage}
+          disabled={isFetching}
+        />
       </div>
 
       <Modal

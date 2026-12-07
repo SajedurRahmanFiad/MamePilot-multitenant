@@ -87,6 +87,7 @@ const DynamicFilterBar: React.FC<DynamicFilterBarProps> = ({ users = [], custome
   const [dateRange, setDateRange] = useState({ from: '', to: '' });
   const [filters, setFilters] = useState<CombinedFilter[]>(() => initialFilters ?? []);
   const [chipsWidth, setChipsWidth] = useState(0);
+  const hasActiveChips = filters.length > 0 || currentType !== null || currentOperator !== null;
   const inputRef = useRef<HTMLInputElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chipsRef = useRef<HTMLDivElement | null>(null);
@@ -672,27 +673,34 @@ const DynamicFilterBar: React.FC<DynamicFilterBarProps> = ({ users = [], custome
           ref={containerRef}
         >
           <div className="flex w-full items-center gap-2 px-3 py-2.5">
-            <div className="flex flex-1 items-center gap-2">
-              <div ref={chipsRef} className="flex flex-wrap items-center gap-2">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:flex-nowrap">
+              <div
+                ref={chipsRef}
+                className={`min-w-0 flex-wrap items-center gap-2 ${
+                  hasActiveChips
+                    ? 'flex w-full sm:w-auto'
+                    : 'hidden sm:flex'
+                }`}
+              >
                 {filters.map(f => (
-                  <div key={f.id} className="inline-flex items-center gap-2 bg-white px-3 py-1 rounded-full border border-gray-200 text-sm font-bold">
+                  <div key={f.id} className="inline-flex max-w-full shrink-0 items-center gap-2 bg-white px-3 py-1 rounded-full border border-gray-200 text-sm font-bold">
                     <span className="opacity-80">{f.type}</span>
                     <span>{f.operator}</span>
-                    <span className="font-normal">{f.display ?? filterValueLabels.get(`${f.type}\u0000${f.value}`) ?? findFilterDefinition(f.type)?.valueLabelFormatter?.(f.value) ?? f.value}</span>
+                    <span className="min-w-0 break-words font-normal">{f.display ?? filterValueLabels.get(`${f.type}\u0000${f.value}`) ?? findFilterDefinition(f.type)?.valueLabelFormatter?.(f.value) ?? f.value}</span>
                     <button type="button" onClick={() => handleRemoveFilter(f.id)} className="ml-2 text-gray-400">×</button>
                   </div>
                 ))}
 
                 {/* transient badges for in-progress filter parts */}
                 {currentType && (
-                  <div className="inline-flex items-center gap-2 bg-white border border-gray-200 px-3 py-1 rounded-full text-sm font-bold">
+                  <div className="inline-flex shrink-0 items-center gap-2 bg-white border border-gray-200 px-3 py-1 rounded-full text-sm font-bold">
                     <span className="opacity-90">{currentType}</span>
                     <button type="button" onClick={() => { setCurrentType(null); setStage(0); setCurrentOperator(null); setTimeout(() => inputRef.current?.focus(), 0); }} className="ml-2 text-gray-400">×</button>
                   </div>
                 )}
 
                 {currentOperator && currentDefinition?.operators && currentDefinition.operators.length > 1 && (
-                  <div className="inline-flex items-center gap-2 bg-white border border-gray-200 px-3 py-1 rounded-full text-sm font-bold">
+                  <div className="inline-flex shrink-0 items-center gap-2 bg-white border border-gray-200 px-3 py-1 rounded-full text-sm font-bold">
                     <span className="opacity-90">{currentOperator}</span>
                     <button type="button" onClick={() => { setCurrentOperator(null); setStage(1); setTimeout(() => inputRef.current?.focus(), 0); }} className="ml-2 text-gray-400">×</button>
                   </div>
@@ -707,7 +715,9 @@ const DynamicFilterBar: React.FC<DynamicFilterBarProps> = ({ users = [], custome
                 onKeyDown={handleKeyDown}
                 aria-label={filters.length === 0 ? `Search ${freeTextLabel}` : 'Search or filter'}
                 placeholder={filters.length === 0 ? `Search ${freeTextLabel} or select filters` : 'Search or filter'}
-                className="flex-1 outline-none bg-transparent text-sm px-2 py-2"
+                className={`min-w-0 outline-none bg-transparent text-sm px-2 py-2 ${
+                  hasActiveChips ? 'w-full sm:w-auto sm:flex-1' : 'flex-1'
+                }`}
               />
               {onRawSearchChange && !currentType && filters.length === 0 && inputValue && (
                 <button
@@ -726,13 +736,12 @@ const DynamicFilterBar: React.FC<DynamicFilterBarProps> = ({ users = [], custome
 
           {isOpen && !(onRawSearchChange && !currentType && filters.length === 0 && inputValue.trim()) && (
             <div
-              className="absolute z-40 mt-1 bg-white border border-gray-100 rounded-lg shadow-md"
-              style={chipsWidth ? {
-                left: `${chipsWidth + 8}px`,
-                width: 'max-content',
-                minWidth: '8rem',
-                maxWidth: `calc(100% - ${chipsWidth + 24}px)`,
-              } : { left: 0, right: 0 }}
+              className={`absolute left-0 right-0 z-40 mt-1 w-auto min-w-0 max-w-full rounded-lg border border-gray-100 bg-white shadow-md ${
+                chipsWidth
+                  ? 'sm:left-[calc(var(--chips-width)_+_8px)] sm:right-auto sm:w-max sm:min-w-32 sm:max-w-[calc(100%_-_var(--chips-width)_-_24px)]'
+                  : 'sm:left-0 sm:right-0 sm:w-auto sm:max-w-full'
+              }`}
+              style={{ '--chips-width': `${chipsWidth}px` } as React.CSSProperties}
             >
               {renderDropdown()}
             </div>

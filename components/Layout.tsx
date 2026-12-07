@@ -1,8 +1,8 @@
 
-import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ICONS } from '../constants';
-import { ArrowLeft, RotateCcw, ChevronLeft, ChevronDown } from 'lucide-react';
+import { ArrowLeft, RotateCcw, ChevronLeft, ChevronDown, Bot } from 'lucide-react';
 import { db } from '../db';
 import { hasAdminAccess, isEmployeeRole } from '../types';
 import { theme } from '../theme';
@@ -66,26 +66,22 @@ const SidebarItem: React.FC<SidebarItemProps> = ({
   const rowActive = active && !hasActiveChild;
 
   const iconNode = (
-    <span className="flex items-center justify-center w-11 h-8 shrink-0">
-      {active && !expanded ? (
-        <span className={`flex items-center justify-center w-10 h-10 rounded-full ${theme.colors.primary[600]} text-white shadow-md`}>
-          {icon}
-        </span>
-      ) : (
-        <span className="flex items-center justify-center w-8 h-8 text-current">
-          {icon}
-        </span>
-      )}
+    <span className="relative z-10 flex h-8 w-11 shrink-0 items-center justify-center">
+      {icon}
     </span>
   );
 
-  const rowClasses = `flex items-center w-full h-11 px-1 ${theme.radius.md} ${theme.transitions.colors}`;
-  const activeRowClasses = expanded ? `${theme.colors.primary[600]} text-white` : '';
+  const rowClasses = `relative flex h-11 w-full items-center px-1 ${theme.radius.md} ${theme.transitions.colors}`;
   const idleRowClasses = 'text-gray-500 hover:bg-gray-100 hover:text-gray-900';
-  const labelClasses = `text-sm font-medium whitespace-nowrap transition-all duration-300 ${
+  const labelClasses = `text-sm font-medium whitespace-nowrap transition-all duration-200 motion-reduce:transition-none ${
     expanded ? 'opacity-100 translate-x-0' : 'opacity-0 -translate-x-2 pointer-events-none'
   }`;
-  const rowMarkClasses = expanded ? (rowActive ? activeRowClasses : idleRowClasses) : idleRowClasses;
+  const rowMarkClasses = rowActive ? 'text-white' : idleRowClasses;
+  const activeSurfaceClasses = `pointer-events-none absolute inset-0 z-0 origin-center ${theme.colors.primary[600]} rounded-[50%] transition-[transform,border-radius] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
+    expanded
+      ? `${theme.radius.md} scale-100`
+      : 'scale-x-[0.8] scale-y-[0.909]'
+  }`;
 
   if (children) {
     return (
@@ -103,9 +99,10 @@ const SidebarItem: React.FC<SidebarItemProps> = ({
           }}
           className={`${rowClasses} ${rowMarkClasses}`}
         >
+          {rowActive && <span aria-hidden="true" className={activeSurfaceClasses} />}
           {iconNode}
           <span className={`${labelClasses} overflow-hidden`}>{label}</span>
-          <span className={`ml-auto transition-opacity duration-300 ${expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
+          <span className={`ml-auto transition-opacity duration-200 motion-reduce:transition-none ${expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
             <span className={`transition-transform duration-200 ${isOpen ? 'rotate-90' : ''}`}>
               {ICONS.ChevronRight}
             </span>
@@ -140,6 +137,7 @@ const SidebarItem: React.FC<SidebarItemProps> = ({
       title={expanded ? undefined : label}
       className={`${rowClasses} ${rowMarkClasses}`}
     >
+      {rowActive && <span aria-hidden="true" className={activeSurfaceClasses} />}
       {iconNode}
       <span className={`${labelClasses} min-w-0 overflow-hidden`}>{label}</span>
     </Link>
@@ -163,9 +161,6 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
   const [isDockHovered, setIsDockHovered] = useState(false);
   const [focusedGroupKey, setFocusedGroupKey] = useState<string | null>(null);
   const [isPlusOpen, setIsPlusOpen] = useState(false);
-  const [quickActionsPosition, setQuickActionsPosition] = useState<{ left: number; top: number } | null>(null);
-  const quickActionsButtonRef = useRef<HTMLButtonElement>(null);
-  const quickActionsMenuRef = useRef<HTMLDivElement>(null);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isCustomerCreateOpen, setIsCustomerCreateOpen] = useState(false);
   const [isVendorCreateOpen, setIsVendorCreateOpen] = useState(false);
@@ -174,40 +169,6 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
     setIsDockPinned(false);
     setFocusedGroupKey(null);
   }, []);
-  useLayoutEffect(() => {
-    if (!isPlusOpen) return;
-
-    const updatePosition = () => {
-      const button = quickActionsButtonRef.current;
-      const menu = quickActionsMenuRef.current;
-      if (!button || !menu) return;
-
-      const buttonRect = button.getBoundingClientRect();
-      const menuRect = menu.getBoundingClientRect();
-      const left = Math.min(
-        Math.max(buttonRect.right - menuRect.width, 8),
-        window.innerWidth - menuRect.width - 8,
-      );
-      const belowTop = buttonRect.bottom + 12;
-      const aboveTop = buttonRect.top - menuRect.height - 12;
-      const maxTop = Math.max(8, window.innerHeight - menuRect.height - 8);
-      const top = belowTop + menuRect.height <= window.innerHeight - 8
-        ? belowTop
-        : aboveTop >= 8
-          ? aboveTop
-          : Math.min(belowTop, maxTop);
-
-      setQuickActionsPosition({ left, top });
-    };
-
-    updatePosition();
-    window.addEventListener('resize', updatePosition);
-    window.addEventListener('scroll', updatePosition, true);
-    return () => {
-      window.removeEventListener('resize', updatePosition);
-      window.removeEventListener('scroll', updatePosition, true);
-    };
-  }, [isPlusOpen]);
   const toggleDock = () => {
     if (isDockPinned) {
       closeSidebar();
@@ -466,6 +427,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
   const dividerIndex = sidebarItems.findIndex((item) =>
     item.key === 'subscriptions' || item.key === 'settings' || item.key === 'developer'
   );
+  const canShowMameAI = hasCapability('enterprise_ai_agent') && !isConversationPage && !isPosPage;
 
   const quickActions = [
     can('orders.create') && hasCapability('sales') ? { label: 'New Order', to: '/orders/new', icon: ICONS.Sales } : null,
@@ -479,7 +441,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
   return (
     <div className={`${theme.colors.bg.secondary} flex overflow-hidden`} style={{ minHeight: '100vh' }}>
       <div
-        className={`fixed inset-0 z-[45] bg-gray-900/40 backdrop-blur-sm transition-opacity duration-300 ease-in-out ${
+        className={`fixed inset-0 z-[45] bg-gray-900/40 backdrop-blur-sm transition-opacity duration-300 md:duration-200 ease-in-out motion-reduce:transition-none ${
           isSidebarOpen || isDockExpanded ? 'opacity-100' : 'opacity-0 invisible pointer-events-none'
         }`}
         onClick={closeSidebar}
@@ -544,17 +506,11 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                 )}
               </div>
 
-              <nav className="sidebar-scrollbar-hidden flex-1 px-3 pb-8 overflow-y-auto">
-                {sidebarItems.map((item, index) => (
-                  <React.Fragment key={item.key}>
-                    {index === dividerIndex && (
-                      <>
-                        <div className="h-4" />
-                        <div className="mx-3 border-t-2 border-gray-200" />
-                        <div className="h-3" />
-                      </>
-                    )}
-                    <div className="py-0.5">
+              <nav className="sidebar-scrollbar-hidden min-h-0 flex-1 px-3 pb-8 overflow-y-auto">
+                {sidebarItems.map((item, index) => {
+                  if (dividerIndex >= 0 && index >= dividerIndex) return null;
+                  return (
+                    <div key={item.key} className="py-0.5">
                       <SidebarItem
                         expanded
                         to={item.to}
@@ -565,10 +521,44 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                         onClick={() => setIsSidebarOpen(false)}
                       />
                     </div>
-                  </React.Fragment>
-                ))}
-                <div className="h-6" />
+                  );
+                })}
               </nav>
+              {dividerIndex >= 0 && (
+                <div className="shrink-0 px-3 pb-6">
+                  <div className="mx-3 mb-3 border-t-2 border-gray-200" />
+                  {canShowMameAI && sidebarItems.slice(dividerIndex).some((item) => item.key === 'subscriptions') && (
+                    <div className="py-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsSidebarOpen(false);
+                          window.dispatchEvent(new Event('mame-ai-open'));
+                        }}
+                        className={`flex h-11 w-full items-center px-1 ${theme.radius.md} ${theme.transitions.colors} text-gray-500 hover:bg-gray-100 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]`}
+                      >
+                        <span className="flex h-8 w-11 shrink-0 items-center justify-center">
+                          <Bot size={20} aria-hidden="true" />
+                        </span>
+                        <span className="text-sm font-medium">Mame AI</span>
+                      </button>
+                    </div>
+                  )}
+                  {sidebarItems.slice(dividerIndex).map((item) => (
+                    <div key={item.key} className="py-0.5">
+                      <SidebarItem
+                        expanded
+                        to={item.to}
+                        icon={item.icon}
+                        label={item.label}
+                        active={item.active}
+                        children={item.children}
+                        onClick={() => setIsSidebarOpen(false)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </aside>
 
@@ -576,7 +566,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
           <aside
             onMouseEnter={() => setIsDockHovered(true)}
             onMouseLeave={() => setIsDockHovered(false)}
-            className={`hidden md:flex fixed left-4 top-8 bottom-8 z-50 flex-col bg-white border border-gray-100 rounded-[36px] shadow-xl shadow-gray-900/10 overflow-hidden transition-[width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+            className={`hidden md:flex fixed left-4 top-8 bottom-8 z-50 flex-col bg-white border border-gray-100 rounded-[36px] shadow-xl shadow-gray-900/10 overflow-hidden transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
               isDockExpanded ? 'w-[288px]' : 'w-[76px]'
             }`}
             style={{ willChange: 'width' }}
@@ -680,11 +670,11 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
 
       <div className={`flex-1 flex flex-col min-w-0 h-screen overflow-hidden ${!hideSidebar ? 'md:pl-28' : ''}`}>
         <ServiceAnnouncementBar />
-        <header className={`flex-shrink-0 sticky top-0 z-40 px-6 h-20 flex items-center`}>
+        <header className={`flex-shrink-0 sticky top-0 z-40 px-3 sm:px-6 h-20 flex items-center`}>
           <div className="flex-1 min-w-0 flex items-center">
             {!hideSidebar && (
-              <button onClick={() => setIsSidebarOpen(true)} className={`md:hidden p-2.5 hover:${theme.colors.bg.tertiary} ${theme.radius.md} ${theme.colors.text.secondary} border ${theme.colors.border.primary}`}>
-                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16m-7 6h7"></path></svg>
+              <button type="button" aria-label="Open navigation" onClick={() => setIsSidebarOpen(true)} className={`md:hidden bg-white p-2 sm:p-2.5 hover:${theme.colors.bg.tertiary} ${theme.radius.md} ${theme.colors.text.secondary} border focus:ring-2 focus:ring-offset-2 focus:ring-[var(--primary-medium,#3c5a82)] ${theme.colors.border.primary}`}>
+                <svg className="h-5 w-5 sm:h-6 sm:w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16m-7 6h7"></path></svg>
               </button>
             )}
 
@@ -693,13 +683,13 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                 type="button"
                 onClick={() => navigate(-1)}
                 title="Back"
-                className={`p-2.5 ${theme.colors.bg.tertiary} ${theme.radius.md} ${theme.colors.text.secondary} border ${theme.colors.border.primary} hover:${theme.colors.text.primary} ${theme.transitions.normal} shrink-0`}
+                className={`p-2 sm:p-2.5 ${theme.colors.bg.tertiary} ${theme.radius.md} ${theme.colors.text.secondary} border focus:ring-2 focus:ring-offset-2 focus:ring-[var(--primary-medium,#3c5a82)] ${theme.colors.border.primary} hover:${theme.colors.text.primary} ${theme.transitions.normal} shrink-0`}
               >
                 <ArrowLeft size={18} />
               </button>
             )}
 
-            <div className="ml-4 min-w-0 flex-1 overflow-hidden">
+            <div className="ml-2 min-w-0 flex-1 overflow-hidden sm:ml-4">
               <style>{`
                 @keyframes headerMarquee {
                   0% { transform: translateX(0); }
@@ -721,12 +711,12 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
             </div>
           </div>
 
-          <div className="flex items-center gap-4 ml-auto">
+          <div className="ml-auto flex items-center gap-2 sm:gap-4">
             {can('orders.create') && hasCapability('pos') && (
               <Link
                 to="/pos"
                 title="Point of Sale"
-                className={`${theme.colors.primary[600]} text-white h-10 px-3 xl:px-4 flex items-center gap-2 ${theme.radius.md} ${theme.transitions.normal} shadow-lg shadow-[#0f2f57]/20 active:scale-95 ${
+                className={`${theme.colors.primary[600]} text-white flex h-9 items-center gap-2 px-2.5 sm:h-10 sm:px-3 xl:px-4 ${theme.radius.md} ${theme.transitions.normal} shadow-lg shadow-[#0f2f57]/20 active:scale-95 focus:ring-2 focus:ring-offset-2 focus:ring-[var(--primary-medium,#3c5a82)] ${
                   isPosPage ? 'ring-2 ring-offset-2' : `hover:${theme.colors.primary[700]}`
                 }`}
                 style={isPosPage ? { boxShadow: `0 0 0 2px ${theme.colors.bg.primary}, 0 0 0 4px ${theme.colors.primary[600]}` } : undefined}
@@ -737,7 +727,6 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
             )}
             <div className="relative">
               <button
-                ref={quickActionsButtonRef}
                 onClick={() => {
                   if (isReadOnly) {
                     showReadOnlyWarning();
@@ -749,7 +738,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                 }}
                 disabled={WRITE_FREEZE_ENABLED || quickActions.length === 0}
                 title={WRITE_FREEZE_ENABLED ? WRITE_FREEZE_MESSAGE : isReadOnly ? 'Subscribe to continue. The app is currently in read-only mode.' : quickActions.length === 0 ? 'No quick actions available for this role' : 'Quick actions'}
-                className={`${theme.colors.primary[600]} text-white h-10 px-3 flex items-center gap-1.5 ${theme.radius.md} ${theme.transitions.normal} shadow-lg shadow-[#0f2f57]/20 active:scale-95 ${WRITE_FREEZE_ENABLED || isReadOnly || quickActions.length === 0 ? 'cursor-not-allowed opacity-50' : `hover:${theme.colors.primary[700]}`}`}
+                className={`${theme.colors.primary[600]} text-white flex h-9 items-center gap-1.5 px-2.5 sm:h-10 sm:px-3 ${theme.radius.md} ${theme.transitions.normal} shadow-lg shadow-[#0f2f57]/20 active:scale-95 focus:ring-2 focus:ring-offset-2 focus:ring-[var(--primary-medium,#3c5a82)] ${WRITE_FREEZE_ENABLED || isReadOnly || quickActions.length === 0 ? 'cursor-not-allowed opacity-50' : `hover:${theme.colors.primary[700]}`}`}
               >
                 {ICONS.Plus}
                 <ChevronDown size={14} />
@@ -758,13 +747,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                 <>
                   <div className="fixed inset-0 z-40" onClick={() => setIsPlusOpen(false)}></div>
                   <div
-                    ref={quickActionsMenuRef}
-                    className={`fixed w-56 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-1rem)] overflow-y-auto ${theme.colors.bg.primary} border ${theme.colors.border.primary} rounded-2xl shadow-2xl z-50 py-2 animate-in fade-in zoom-in duration-200 origin-top-right`}
-                    style={{
-                      left: quickActionsPosition?.left ?? 0,
-                      top: quickActionsPosition?.top ?? 0,
-                      visibility: quickActionsPosition ? 'visible' : 'hidden',
-                    }}
+                    className={`absolute right-0 top-full mt-3 w-56 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto ${theme.colors.bg.primary} border ${theme.colors.border.primary} rounded-2xl shadow-2xl z-50 py-2 origin-top-right animate-in fade-in duration-200`}
                   >
                     <div className={`px-4 py-2 text-[10px] font-bold ${theme.colors.text.tertiary} uppercase tracking-widest border-b ${theme.colors.border.primary} mb-1`}>Quick Actions</div>
                       {quickActions.map((item) => item.to ? (
@@ -796,13 +779,13 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
             <div className="relative">
               <button 
                 onClick={() => setIsProfileOpen(!isProfileOpen)}
-                className={`flex items-center gap-3 pl-4 border-l ${theme.colors.border.primary} hover:opacity-70 ${theme.transitions.normal}`}
+                className={`flex items-center gap-2 border-l-0 pl-0 hover:opacity-70 focus:ring-2 focus:ring-offset-2 focus:ring-[var(--primary-medium,#3c5a82)] sm:gap-3 sm:border-l sm:pl-4 ${theme.colors.border.primary} ${theme.transitions.normal}`}
               >
                 <div className="text-right hidden md:block">
                   <p className={`text-sm font-black ${theme.colors.text.primary} leading-none`}>{user.name}</p>
                   <p className={`text-[10px] font-bold ${theme.colors.primary.text} uppercase tracking-widest mt-1`}>{user.role}</p>
                 </div>
-                <img src={user.image || '/uploads/Empty_avatar.png'} alt="Profile" className="w-10 h-10 rounded-[50%] object-cover cursor-pointer" />
+                <img src={user.image || '/uploads/Empty_avatar.png'} alt="Profile" className="h-9 w-9 cursor-pointer rounded-[50%] object-cover sm:h-10 sm:w-10" />
               </button>
               {isProfileOpen && (
                 <>

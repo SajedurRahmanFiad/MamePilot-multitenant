@@ -239,7 +239,7 @@ const Vendors: React.FC = () => {
         <button
           onClick={handleRefreshVendors}
           disabled={isFetching}
-          className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl text-sm font-bold text-gray-500 bg-white border border-gray-100 shadow-sm hover:bg-gray-50 transition-all disabled:opacity-50"
+          className="hidden items-center gap-1.5 rounded-xl border border-gray-100 bg-white px-3 py-2.5 text-sm font-bold text-gray-500 shadow-sm transition-all hover:bg-gray-50 disabled:opacity-50 sm:flex"
           title="Refresh"
         >
           <svg className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
@@ -251,6 +251,7 @@ const Vendors: React.FC = () => {
             variant="primary"
             size="md"
             icon={ICONS.Plus}
+            mobileFabLabel="New vendor"
             disabled={WRITE_FREEZE_ENABLED}
             title={WRITE_FREEZE_ENABLED ? WRITE_FREEZE_MESSAGE : undefined}
           >
@@ -348,8 +349,22 @@ const Vendors: React.FC = () => {
         }}
         onRowClick={(vendor) => navigate(`/vendors/${vendor.id}`, { state: buildHistoryBackState(location) })}
         emptyMessage="No vendors found"
+        mobileEmptyState={{
+          entityName: 'vendor',
+          entityPlural: 'vendors',
+          onCreate: canCreateVendors ? handleOpenCreateVendor : undefined,
+          disabled: WRITE_FREEZE_ENABLED,
+        }}
       />
-      <Pagination page={effectivePage} totalPages={totalPages} onPageChange={(p) => setPage(p)} disabled={isFetching} />
+      <Pagination
+        page={effectivePage}
+        totalPages={totalPages}
+        pageSize={pageSize}
+        totalItems={total}
+        itemLabel="vendors"
+        onPageChange={(p) => setPage(p)}
+        disabled={isFetching}
+      />
       {isCreateVendorOpen && <VendorCreateModal isOpen onClose={handleCloseCreateVendor} />}
     </div>
   );

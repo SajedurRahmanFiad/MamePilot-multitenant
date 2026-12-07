@@ -225,6 +225,7 @@ const Banking: React.FC = () => {
               variant="primary"
               size="md"
               icon={ICONS.Plus}
+              mobileFabLabel="Add account"
               disabled={createAccountMutation.isPending}
             >
               Add Account

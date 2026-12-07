@@ -962,6 +962,7 @@ CREATE TABLE IF NOT EXISTS orders (
   page_id VARCHAR(64) NULL,
   created_by VARCHAR(64) NOT NULL,
   status VARCHAR(32) NOT NULL,
+  status_changed_at DATETIME NULL,
   items LONGTEXT NULL,
   subtotal DECIMAL(12,2) NOT NULL DEFAULT 0.00,
   discount DECIMAL(12,2) NOT NULL DEFAULT 0.00,
@@ -1040,6 +1041,7 @@ CREATE TABLE IF NOT EXISTS orders (
   KEY idx_orders_order_date_created_at (order_date, created_at),
   KEY idx_orders_deleted_created_at (deleted_at, created_at),
   KEY idx_orders_deleted_status_created_at (deleted_at, status, created_at),
+  KEY idx_orders_deleted_status_changed_at (deleted_at, status_changed_at, status),
   KEY idx_orders_deleted_created_by_created_at (deleted_at, created_by, created_at),
   KEY idx_orders_carrybee_consignment_id (carrybee_consignment_id),
   KEY idx_orders_steadfast_consignment_id (steadfast_consignment_id),
@@ -4222,6 +4224,47 @@ CALL sp_drop_col('app_capability_settings', 'webhook_secret');
 
 -- Migration: 2026-12-04_tenant_plan_checkout.sql
 CALL sp_add_col('service_subscription_payments', 'platform_plan_id', 'VARCHAR(64) NULL');
+
+-- Migration: 2026-12-05_order_status_changed_at.sql
+CALL sp_add_col('orders', 'status_changed_at', 'DATETIME NULL');
+
+CALL sp_create_idx('orders', 'idx_orders_deleted_status_changed_at', '`deleted_at`, `status_changed_at`, `status`');
+
+-- @keep-data-backfill
+UPDATE orders o
+LEFT JOIN (
+  SELECT order_id, to_status, MAX(created_at) AS status_event_at
+  FROM order_status_undo_events
+  WHERE undone_at IS NULL
+  GROUP BY order_id, to_status
+) e ON e.order_id = o.id AND e.to_status = o.status
+SET o.status_changed_at = COALESCE(
+  e.status_event_at,
+  CASE o.status
+    WHEN 'Processing' THEN o.processed_at
+    WHEN 'Courier assigned' THEN o.courier_assigned_at
+    WHEN 'Picked' THEN o.picked_at
+    WHEN 'Completed' THEN o.completed_at
+    WHEN 'Returned' THEN o.returned_at
+    WHEN 'Cancelled' THEN o.cancelled_at
+    WHEN 'partially_delivered' THEN o.partial_delivered_at
+    WHEN 'pending_partial' THEN o.partial_delivered_at
+    WHEN 'pending_delivered' THEN o.partial_delivered_at
+    WHEN 'Exchange processing' THEN o.exchange_processing_at
+    WHEN 'Exchange picked' THEN o.exchange_picked_at
+    WHEN 'Exchange delivered' THEN o.exchange_delivered_at
+    WHEN 'Exchange returned' THEN o.exchange_returned_at
+    WHEN 'Exchange cancelled' THEN o.exchange_cancelled_at
+    WHEN 'Repair processing' THEN o.repair_processing_at
+    WHEN 'Repair picked' THEN o.repair_picked_at
+    WHEN 'Repair delivered' THEN o.repair_delivered_at
+    WHEN 'Repair canceled' THEN o.repair_cancelled_at
+    WHEN 'Repair returned' THEN o.repair_returned_at
+    ELSE NULL
+  END,
+  o.created_at
+)
+WHERE o.status_changed_at IS NULL;
 
 DROP VIEW IF EXISTS orders_with_customer_creator;
 

@@ -112,7 +112,7 @@ const Leads: React.FC = () => {
         type="button"
         onClick={() => queryClient.refetchQueries({ queryKey: ['leads'], exact: false, type: 'active' })}
         disabled={query.isFetching}
-        className="flex items-center gap-1.5 rounded-xl border border-gray-100 bg-white px-3 py-2.5 text-sm font-bold text-gray-500 shadow-sm transition-all hover:bg-gray-50 disabled:opacity-50"
+        className="hidden items-center gap-1.5 rounded-xl border border-gray-100 bg-white px-3 py-2.5 text-sm font-bold text-gray-500 shadow-sm transition-all hover:bg-gray-50 disabled:opacity-50 sm:flex"
         title="Refresh"
       >
         <RefreshCw size={16} className={query.isFetching ? 'animate-spin' : ''} />
@@ -120,7 +120,14 @@ const Leads: React.FC = () => {
       </button>
     </div>
     <Table columns={columns} data={leads} loading={query.isPending} emptyMessage="No Messenger or WhatsApp leads found" onRowClick={(lead) => navigate(`/leads/${lead.id}`, { state: { from: location.pathname } })} />
-    <Pagination page={Math.min(page, totalPages)} totalPages={totalPages} onPageChange={setPage} />
+    <Pagination
+      page={Math.min(page, totalPages)}
+      totalPages={totalPages}
+      pageSize={pageSize}
+      totalItems={query.data?.count ?? 0}
+      itemLabel="leads"
+      onPageChange={setPage}
+    />
   </div>;
 };
 

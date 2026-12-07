@@ -944,10 +944,18 @@ const Payroll: React.FC = () => {
               ))}
             </div>
             <div className="mt-6 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-              <p className="text-sm font-medium text-gray-500">
+              <p className="hidden text-sm font-medium text-gray-500 sm:block">
                 Showing {walletCardsTotal === 0 ? 0 : (cardsPage - 1) * pageSize + 1} - {Math.min(cardsPage * pageSize, walletCardsTotal)} of {walletCardsTotal} employees
               </p>
-              <Pagination page={cardsPage} totalPages={walletCardsTotalPages} onPageChange={setCardsPage} disabled={walletCardsLoading || employeeSearchLoading} />
+              <Pagination
+                page={cardsPage}
+                totalPages={walletCardsTotalPages}
+                pageSize={pageSize}
+                totalItems={walletCardsTotal}
+                itemLabel="employees"
+                onPageChange={setCardsPage}
+                disabled={walletCardsLoading || employeeSearchLoading}
+              />
             </div>
           </>
         )}
@@ -988,7 +996,15 @@ const Payroll: React.FC = () => {
                 emptyMessage="No payroll payments were recorded for this period."
               />
             </div>
-            <Pagination page={historyPage} totalPages={historyTotalPages} onPageChange={setHistoryPage} disabled={historyLoading} />
+            <Pagination
+              page={historyPage}
+              totalPages={historyTotalPages}
+              pageSize={pageSize}
+              totalItems={payrollHistory.length}
+              itemLabel="payments"
+              onPageChange={setHistoryPage}
+              disabled={historyLoading}
+            />
           </>
         )}
       </section>

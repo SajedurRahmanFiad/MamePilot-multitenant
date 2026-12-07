@@ -505,6 +505,17 @@ final class MasterDataApi extends BaseService
         if ($requestedRole === 'Employee' && !$isCommissionBased && ($fixedSalary === null || $fixedSalary <= 0)) {
             throw new RuntimeException('A fixed-salary employee must have a monthly salary greater than zero.');
         }
+        $phone = trim((string) ($params['phone'] ?? ''));
+        $existingPhone = $this->database->fetchOne(
+            'SELECT deleted_at FROM users WHERE phone = :phone LIMIT 1',
+            [':phone' => $phone]
+        );
+        if ($existingPhone !== null) {
+            if (!empty($existingPhone['deleted_at'])) {
+                throw new RuntimeException('This phone number belongs to a deleted user. Restore or permanently delete that user from the recycle bin before reusing it.');
+            }
+            throw new RuntimeException('A user with this phone number already exists.');
+        }
         $this->database->execute(
             'INSERT INTO users (
                 id,
@@ -548,7 +559,7 @@ final class MasterDataApi extends BaseService
             [
                 ':id' => $id,
                 ':name' => trim((string) ($params['name'] ?? '')),
-                ':phone' => trim((string) ($params['phone'] ?? '')),
+                ':phone' => $phone,
                 ':role' => $requestedRole,
                 ':image' => $this->normalizeUploadedWebpValue($params['image'] ?? null, 'profile-pictures', isset($params['imageName']) ? trim((string) $params['imageName']) : null),
                 ':email' => $this->nullableString($params['email'] ?? null),

@@ -189,7 +189,7 @@ const OrderDetails: React.FC = () => {
   const { data: accounts = [] } = useAccounts();
   const { data: expenseCategories = [] } = useCategories('Expense');
   const { data: paymentMethods = [] } = usePaymentMethods();
-  const { data: sourceAdDetails } = useMetaAd(order?.sourceAd || undefined, Boolean(order?.sourceAd));
+  const { data: sourceAdDetails } = useMetaAd(order?.sourceAd || undefined, Boolean(order?.sourceAd) && hasCapability('marketing'));
   const { data: courierSettings } = useCourierSettings();
   const { data: deliveryPersonsPage } = useQuery({
     queryKey: ['deliveryPersons', 'active-list'],

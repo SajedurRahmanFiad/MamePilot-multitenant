@@ -344,13 +344,21 @@ const RecycleBin: React.FC = () => {
         emptyMessage={deferredSearchQuery || typeFilter !== 'all' ? 'No deleted items match the current filters.' : 'Recycle bin is empty.'}
       />
 
-      <div className="flex items-center justify-between">
-        <p className="text-sm font-medium text-gray-500">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <p className="hidden text-sm font-medium text-gray-500 sm:block">
           Showing {totalItems === 0 ? 0 : (page - 1) * pageSize + 1}
           {' - '}
           {Math.min(page * pageSize, totalItems)} of {totalItems} deleted items
         </p>
-        <Pagination page={page} totalPages={totalPages} onPageChange={setPage} disabled={isPending || isFetching} />
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          pageSize={pageSize}
+          totalItems={totalItems}
+          itemLabel="deleted items"
+          onPageChange={setPage}
+          disabled={isPending || isFetching}
+        />
       </div>
     </div>
   );

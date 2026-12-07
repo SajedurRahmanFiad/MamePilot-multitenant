@@ -8,6 +8,7 @@ import { formatCurrency, ICONS, getPaymentStatusBadgeColor, getPaymentStatusLabe
 import FilterBar, { FilterRange } from '../components/FilterBar';
 import DynamicFilterBar, { formatDateDisplay, type CombinedFilter } from '../components/DynamicFilterBar';
 import { Button, TableLoadingSkeleton, OrderCompletionModal, type OrderCompletionFormState, SteadfastModal, CarryBeeModal, PaperflyModal, PathaoModal, Dialog, ConfirmationStatusDot } from '../components';
+import MobileTableEmptyState from '../components/MobileTableEmptyState';
 import { theme } from '../theme';
 import { useAuth } from '../src/contexts/AuthProvider';
 import { db } from '../db';
@@ -363,7 +364,7 @@ const Orders: React.FC<{ mode?: 'orders' | 'pos' }> = ({ mode = 'orders' }) => {
   const orders = ordersPage?.data ?? [];
 
   const { data: companySettings } = useCompanySettings();
-  const { data: allMetaAds } = useMetaAdOptions(true);
+  const { data: allMetaAds } = useMetaAdOptions(hasCapability('marketing'));
   const { data: orderFilterOpts } = useOrderFilterOptions({ pos: isPosMode });
 
   const sourceAdOptions = useMemo<Array<{ value: string; label: string }>>(() => {
@@ -1109,6 +1110,7 @@ const Orders: React.FC<{ mode?: 'orders' | 'pos' }> = ({ mode = 'orders' }) => {
             variant="primary"
             size="md"
             icon={isPosMode ? ICONS.Pos : ICONS.Plus}
+            mobileFabLabel={isPosMode ? 'Open point of sale' : 'New order'}
           >
             {isPosMode ? 'Open POS' : 'New Order'}
           </Button>
@@ -1344,7 +1346,15 @@ const Orders: React.FC<{ mode?: 'orders' | 'pos' }> = ({ mode = 'orders' }) => {
       </div>
 
       <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-visible">
-        <div className="overflow-x-auto">
+        {!showOrdersTableLoading && displayedOrders.length === 0 && (
+          <MobileTableEmptyState
+            className="sm:hidden"
+            entityName="order"
+            entityPlural="orders"
+            onCreate={canCreateOrders ? () => navigate(isPosMode ? '/pos' : '/orders/new') : undefined}
+          />
+        )}
+        <div className={`${!showOrdersTableLoading && displayedOrders.length === 0 ? 'hidden sm:block' : ''} overflow-x-auto`}>
           <table className="w-full whitespace-nowrap text-left">
             <thead>
               <tr className="bg-gray-50 border-b border-gray-100">
@@ -1622,14 +1632,16 @@ const Orders: React.FC<{ mode?: 'orders' | 'pos' }> = ({ mode = 'orders' }) => {
         </div>
         </div>
 
-        <div className="mt-4 flex items-center justify-between">
-          <div className="text-sm text-gray-600">
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="hidden text-sm text-gray-600 sm:block">
             {`Showing ${Math.min((effectivePage - 1) * pageSize + 1, totalOrdersCount || 0)} - ${Math.min(effectivePage * pageSize, totalOrdersCount || 0)} of ${totalOrdersCount} orders`}
           </div>
           <Pagination
             page={effectivePage}
             totalPages={totalPages}
             pageSize={pageSize}
+            totalItems={totalOrdersCount}
+            itemLabel="orders"
             onPageChange={(p) => setPage(p)}
             disabled={ordersLoading}
           />

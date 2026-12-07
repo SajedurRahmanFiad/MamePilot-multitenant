@@ -88,6 +88,7 @@ const renderMessageContent = (content: string): ReactNode[] => {
 
 const INITIAL_MESSAGE: ChatMessage = { id: 'welcome-message', role: 'assistant', content: 'Hello! I am Mame, your business assistant. How can I help you today?' };
 const STORAGE_KEY = 'mame-ai-conversation-id';
+const OPEN_MAME_AI_EVENT = 'mame-ai-open';
 
 const MameChat: React.FC = () => {
   const { user } = useAuth();
@@ -128,6 +129,16 @@ const MameChat: React.FC = () => {
     const update = () => setIsMobile(query.matches);
     update(); query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
+  }, []);
+
+  useEffect(() => {
+    const openFromSidebar = () => {
+      setHasOpenedOnce(true);
+      setIsClosing(false);
+      setIsOpen(true);
+    };
+    window.addEventListener(OPEN_MAME_AI_EVENT, openFromSidebar);
+    return () => window.removeEventListener(OPEN_MAME_AI_EVENT, openFromSidebar);
   }, []);
 
   useEffect(() => {
@@ -308,7 +319,7 @@ const MameChat: React.FC = () => {
   if (!isDeveloper && !hasCapability('enterprise_ai_agent')) return null;
 
   return <>
-    <div className="fixed right-6 bottom-6 z-[90] flex items-center gap-3">
+    <div className="fixed right-6 bottom-6 z-[90] hidden items-center gap-3 md:flex">
       {!hasOpenedOnce && <div className="flex h-10 items-center rounded-full bg-white px-4 text-xs font-semibold text-slate-900 shadow-lg md:h-12 md:px-5 md:text-sm">Chat with Mame</div>}
       <button type="button" onClick={() => { if (isOpen && !isClosing) closePanel(); else { setHasOpenedOnce(true); setIsClosing(false); setIsOpen(true); } }} className="relative flex h-14 w-14 md:h-[72px] md:w-[72px] items-center justify-center overflow-hidden rounded-full bg-transparent shadow-2xl" aria-label={isOpen ? 'Close chat' : 'Open chat'}><img src="/uploads/Mame%20AI.png" alt="Mame AI" className="h-full w-full object-cover" /></button>
     </div>

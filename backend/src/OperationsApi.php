@@ -3803,6 +3803,8 @@ final class OperationsApi extends BaseService
             'Draft' => 'draft',
             'On Hold' => 'onHold',
             'Processing' => 'processing',
+            'Cutting and Sewing' => 'cuttingAndSewing',
+            'Ready' => 'ready',
             'Courier assigned' => 'courierAssigned',
             'Picked' => 'picked',
             'Completed' => 'completed',
@@ -3822,6 +3824,8 @@ final class OperationsApi extends BaseService
             'draft' => 0,
             'onHold' => 0,
             'processing' => 0,
+            'cuttingAndSewing' => 0,
+            'ready' => 0,
             'courierAssigned' => 0,
             'picked' => 0,
             'completed' => 0,
@@ -3895,6 +3899,38 @@ final class OperationsApi extends BaseService
             if (str_starts_with($key, 'exchange')) {
                 $orderCounts['exchangeTotal'] += $count;
                 $orderTotals['exchangeTotal'] += $total;
+            }
+        }
+
+        $orderProgressConditions = ['deleted_at IS NULL'];
+        $orderProgressBindings = [];
+        $this->applyDashboardDateTimeBounds(
+            'status_changed_at',
+            $filters,
+            $orderProgressConditions,
+            $orderProgressBindings,
+            'dashboard_order_progress'
+        );
+        $orderProgressRows = $this->database->fetchAll(
+            'SELECT status, COUNT(*) AS count
+             FROM orders
+             WHERE ' . implode(' AND ', $orderProgressConditions) . '
+             GROUP BY status',
+            $orderProgressBindings
+        );
+        $orderProgressCounts = $baseMetrics;
+        foreach ($orderProgressRows as $row) {
+            $status = trim((string) ($row['status'] ?? ''));
+            $key = $statusKeyMap[$status] ?? null;
+            if ($key === null) {
+                continue;
+            }
+
+            $count = (int) ($row['count'] ?? 0);
+            $orderProgressCounts[$key] += $count;
+            $orderProgressCounts['total'] += $count;
+            if (str_starts_with($key, 'exchange')) {
+                $orderProgressCounts['exchangeTotal'] += $count;
             }
         }
 
@@ -4412,6 +4448,7 @@ final class OperationsApi extends BaseService
             'otherExpenses' => $otherExpenses,
             'totalProfit' => $totalProfit,
             'orderCounts' => $orderCounts,
+            'orderProgressCounts' => $orderProgressCounts,
             'orderTotals' => $orderTotals,
             'paymentCounts' => $paymentCounts,
             'paymentTotals' => $paymentTotals,
@@ -5963,13 +6000,13 @@ final class OperationsApi extends BaseService
 
             $this->database->execute(
                 'INSERT INTO orders (
-                    id, order_number, order_seq, order_date, customer_id, page_id, created_by, status, items,
+                    id, order_number, order_seq, order_date, customer_id, page_id, created_by, status, status_changed_at, items,
                     subtotal, discount, shipping, total, paid_amount, notes, history, page_snapshot, collage_urls,
                     carrybee_consignment_id, steadfast_consignment_id, steadfast_invoice, steadfast_tracking_link, paperfly_tracking_number, pathao_consignment_id, source_ad,
                     processed_at, courier_assigned_at, picked_at, completed_at, returned_at, cancelled_at,
                     created_at, updated_at
                 ) VALUES (
-                    :id, :order_number, :order_seq, :order_date, :customer_id, :page_id, :created_by, :status, :items,
+                    :id, :order_number, :order_seq, :order_date, :customer_id, :page_id, :created_by, :status, :status_changed_at, :items,
                     :subtotal, :discount, :shipping, :total, :paid_amount, :notes, :history, :page_snapshot, :collage_urls,
                     :carrybee_consignment_id, :steadfast_consignment_id, :steadfast_invoice, :steadfast_tracking_link, :paperfly_tracking_number, :pathao_consignment_id, :source_ad,
                     :processed_at, :courier_assigned_at, :picked_at, :completed_at, :returned_at, :cancelled_at,
@@ -5984,6 +6021,7 @@ final class OperationsApi extends BaseService
                     ':page_id' => $pageSelection['pageId'],
                     ':created_by' => (string) $actor['id'],
                     ':status' => $status,
+                    ':status_changed_at' => $now,
                     ':items' => $this->jsonEncode($items),
                     ':subtotal' => $this->formatMoney($params['subtotal'] ?? 0),
                     ':discount' => $this->formatMoney($params['discount'] ?? 0),
@@ -6261,13 +6299,13 @@ final class OperationsApi extends BaseService
 
             $this->database->execute(
                 'INSERT INTO orders (
-                    id, order_number, order_seq, order_date, customer_id, page_id, created_by, status, items,
+                    id, order_number, order_seq, order_date, customer_id, page_id, created_by, status, status_changed_at, items,
                     subtotal, discount, vat_rate, vat_amount, is_pos, shipping, total, paid_amount, notes, history, page_snapshot,
                     payment_received_at,
                     processed_at, courier_assigned_at, picked_at, completed_at, returned_at, cancelled_at,
                     created_at, updated_at
                 ) VALUES (
-                    :id, :order_number, :order_seq, :order_date, :customer_id, :page_id, :created_by, :status, :items,
+                    :id, :order_number, :order_seq, :order_date, :customer_id, :page_id, :created_by, :status, :status_changed_at, :items,
                     :subtotal, :discount, :vat_rate, :vat_amount, :is_pos, :shipping, :total, :paid_amount, :notes, :history, :page_snapshot,
                     :payment_received_at,
                     :processed_at, :courier_assigned_at, :picked_at, :completed_at, :returned_at, :cancelled_at,
@@ -6282,6 +6320,7 @@ final class OperationsApi extends BaseService
                     ':page_id' => $pageSelection['pageId'],
                     ':created_by' => (string) $actor['id'],
                     ':status' => $status,
+                    ':status_changed_at' => $now,
                     ':items' => $this->jsonEncode($items),
                     ':subtotal' => $this->formatMoney($subtotal),
                     ':discount' => $this->formatMoney($discount),
@@ -7538,6 +7577,9 @@ final class OperationsApi extends BaseService
             $payload = [
                 'status' => $nextStatus,
             ];
+            if ($nextStatus !== $previousStatus) {
+                $payload['status_changed_at'] = $recordedAt;
+            }
             if ($nextStatus === 'pending_delivered') {
                 $payload['delivery_action_required'] = 1;
                 $payload['partial_delivered_at'] = $recordedAt;
@@ -8143,6 +8185,9 @@ final class OperationsApi extends BaseService
             ];
             if ($nextStatus !== null) {
                 $payload['status'] = $nextStatus;
+                if ($nextStatus !== $currentStatus) {
+                    $payload['status_changed_at'] = $recordedAt;
+                }
                 $statusTimestampColumnMap = [
                     'Returned' => 'returned_at',
                     'Exchange returned' => 'exchange_returned_at',
@@ -8482,6 +8527,7 @@ final class OperationsApi extends BaseService
 
             $payload = [
                 'status' => 'partially_delivered',
+                'status_changed_at' => $recordedAt,
                 'items' => $this->jsonEncode($updatedItems),
                 'paid_amount' => $this->formatMoney($paidAmount),
                 'partial_delivery_action_required' => 0,
