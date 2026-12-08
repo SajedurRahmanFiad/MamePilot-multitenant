@@ -2093,6 +2093,7 @@ export interface MessengerSettings {
   webhookEventsProcessed: number;
   lastWebhookAt: string | null;
   lastWebhookStatus: string;
+  connectionWarning?: string | null;
 }
 
 export interface MessengerProfileSettings {

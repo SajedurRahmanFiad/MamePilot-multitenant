@@ -71,12 +71,22 @@ final class MessengerApi extends BaseService
         if ($redirectUri === '' || filter_var($redirectUri, FILTER_VALIDATE_URL) === false || strtolower((string) parse_url($redirectUri, PHP_URL_SCHEME)) !== 'https' || $requestHost === '' || strtolower((string) parse_url($redirectUri, PHP_URL_HOST)) !== strtolower((string) preg_replace('/:\d+$/', '', $requestHost))) {
             throw new RuntimeException('Messenger login returned an invalid redirect address.');
         }
-        $tokenResponse = $this->graphRequestWithToken('GET', '/oauth/access_token', null, null, $graphVersion, [
-            'client_id' => $appId, 'client_secret' => $appSecret, 'code' => $code, 'redirect_uri' => $redirectUri,
-        ]);
+        try {
+            $tokenResponse = $this->graphRequestWithToken('GET', '/oauth/access_token', null, null, $graphVersion, [
+                'client_id' => $appId, 'client_secret' => $appSecret, 'code' => $code, 'redirect_uri' => $redirectUri,
+            ]);
+        } catch (\Throwable $exception) {
+            error_log('[Messenger connect] Meta login confirmation failed: ' . $exception->getMessage());
+            throw new RuntimeException('Meta could not confirm this login. Please check the Messenger app setup and try connecting again.');
+        }
         $userToken = trim((string) ($tokenResponse['access_token'] ?? ''));
         if ($userToken === '') throw new RuntimeException('Meta could not exchange the Messenger login code. Try connecting again.');
-        $pages = $this->graphRequestWithToken('GET', '/me/accounts', null, $userToken, $graphVersion, ['fields' => 'id,name,access_token', 'limit' => 100]);
+        try {
+            $pages = $this->graphRequestWithToken('GET', '/me/accounts', null, $userToken, $graphVersion, ['fields' => 'id,name,access_token', 'limit' => 100]);
+        } catch (\Throwable $exception) {
+            error_log('[Messenger connect] Meta Page sharing failed: ' . $exception->getMessage());
+            throw new RuntimeException('Meta could not share a Facebook Page. Reconnect and allow access to the Page and its messages.');
+        }
         $items = array_values(array_filter($pages['data'] ?? [], static fn($page) => is_array($page) && trim((string) ($page['id'] ?? '')) !== '' && trim((string) ($page['access_token'] ?? '')) !== ''));
         if ($items === []) throw new RuntimeException('Meta did not return a Facebook Page with Messenger access. Check the Login for Business asset configuration and permissions.');
         if (count($items) > 1) throw new RuntimeException('More than one Page was shared. Configure the Messenger Login for Business flow to share the intended Page only, then connect again.');
@@ -89,16 +99,24 @@ final class MessengerApi extends BaseService
             'graph_version' => $graphVersion,
             'page_name' => trim((string) ($page['name'] ?? '')),
         ]);
-        $settings = $this->requireConfiguredSettings(true);
-        $this->graphRequest('POST', '/' . rawurlencode((string) $page['id']) . '/subscribed_apps', null, $settings, ['subscribed_fields' => implode(',', self::SUBSCRIBED_FIELDS)]);
-        $subscription = $this->subscriptionState($settings);
+        $settings = $this->requireConfiguredSettings();
+        $subscription = ['subscribed' => false, 'fields' => []];
+        $connectionWarning = null;
+        try {
+            $this->graphRequest('POST', '/' . rawurlencode((string) $page['id']) . '/subscribed_apps', null, $settings, ['subscribed_fields' => implode(',', self::SUBSCRIBED_FIELDS)]);
+            $subscription = $this->subscriptionState($settings);
+            if (!$subscription['subscribed']) $connectionWarning = 'Your Facebook Page is connected, but Meta has not confirmed message delivery yet. Use Retry message setup below.';
+        } catch (\Throwable $exception) {
+            error_log('[Messenger connect] Page message delivery setup failed: ' . $exception->getMessage());
+            $connectionWarning = 'Your Facebook Page is connected, but message delivery could not be turned on yet. Use Retry message setup below.';
+        }
         $this->database->execute('UPDATE messenger_settings SET subscribed = :subscribed, subscribed_fields = :fields, updated_at = :updated WHERE id = :id', [
             ':subscribed' => $subscription['subscribed'] ? 1 : 0,
             ':fields' => $this->jsonEncode($subscription['fields']),
             ':updated' => $this->database->nowUtc(), ':id' => self::SETTINGS_ID,
         ]);
         $this->registerCentralMetaAsset('messenger', (string) $page['id'], true);
-        return $this->settingsResponse($this->settingsRow());
+        return $this->settingsResponse($this->settingsRow()) + ['connectionWarning' => $connectionWarning];
     }
 
     public function disconnectMessengerAccount(array $params = []): array
@@ -177,7 +195,7 @@ final class MessengerApi extends BaseService
     {
         $this->requireAdmin();
         $this->ensureTables();
-        $settings = $this->requireConfiguredSettings(true);
+        $settings = $this->requireConfiguredSettings();
         $pageId = (string) $settings['page_id'];
         $this->graphRequest('POST', '/' . rawurlencode($pageId) . '/subscribed_apps', null, $settings, [
             'subscribed_fields' => implode(',', self::SUBSCRIBED_FIELDS),

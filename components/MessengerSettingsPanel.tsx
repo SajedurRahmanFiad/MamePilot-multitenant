@@ -49,6 +49,7 @@ const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connec
   const [settings, setSettings] = useState<MessengerSettings>(EMPTY_SETTINGS);
   const [profile, setProfile] = useState<MessengerProfileSettings>(EMPTY_PROFILE);
   const [loginError, setLoginError] = useState('');
+  const [connectionWarning, setConnectionWarning] = useState('');
 
   useEffect(() => { if (data) setSettings(data); }, [data]);
   useEffect(() => { if (profileData) setProfile(profileData); }, [profileData]);
@@ -113,6 +114,7 @@ const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connec
 
   const connectWithMeta = async () => {
     setLoginError('');
+    setConnectionWarning('');
     if (!settings.loginAppId || !settings.loginConfigId) { setLoginError('Messenger Login for Business is not configured by the platform administrator.'); return; }
     try {
       const sdk = await new Promise<any>((resolve, reject) => {
@@ -129,7 +131,10 @@ const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connec
       sdk.login((response: any) => {
         const code = String(response?.authResponse?.code || '');
         if (!code) { setLoginError('Meta login was cancelled or did not return an authorization code.'); return; }
-        void completeBusinessLogin.mutateAsync({ code, redirectUri: window.location.origin }).catch((err) => {
+        void completeBusinessLogin.mutateAsync({ code, redirectUri: window.location.origin }).then((connected) => {
+          setSettings(connected);
+          setConnectionWarning(connected.connectionWarning || '');
+        }).catch((err) => {
           setLoginError(err instanceof Error ? err.message : 'Could not connect the Facebook Page.');
         });
       }, { config_id: settings.loginConfigId, response_type: 'code', override_default_response_type: true, scope: 'pages_show_list,pages_messaging,pages_manage_metadata,pages_read_engagement' });
@@ -143,7 +148,11 @@ const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connec
     <div className="flex items-start gap-4"><div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-blue-600 text-white"><Facebook size={21} /></div><div className="min-w-0 flex-1"><h3 className="text-base font-black text-slate-900">Facebook Messenger</h3><p className="mt-1 text-sm text-slate-500">Connect a Facebook Page using Meta Login for Business.</p></div><span className={`rounded-full px-3 py-1 text-xs font-bold ${settings.configured ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{settings.configured ? 'Connected' : 'Not connected'}</span></div>
     {settings.configured && <p className="mt-4 rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800">{settings.pageName || `Page ${settings.pageId}`} · {settings.subscribed ? 'Messages active' : 'Page delivery setup incomplete'}</p>}
     {loginError && <p role="alert" className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{loginError}</p>}
-    <div className="mt-4">{settings.configured ? <button type="button" onClick={() => { if (window.confirm('Disconnect this Facebook Page from MamePilot?')) disconnectAccount.mutate(); }} disabled={disconnectAccount.isPending} className="rounded-xl border border-red-200 px-4 py-2.5 text-sm font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">{disconnectAccount.isPending ? 'Disconnecting…' : 'Disconnect'}</button> : <Button type="button" onClick={() => void connectWithMeta()} loading={completeBusinessLogin.isPending} disabled={!settings.loginAppId || !settings.loginConfigId}><Facebook size={16} /> Connect Messenger</Button>}</div>
+    {connectionWarning && <p role="status" className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">{connectionWarning}</p>}
+    <div className="mt-4 flex flex-wrap gap-3">
+      {settings.configured && !settings.subscribed && <Button type="button" onClick={handleSubscribe} loading={subscribePage.isPending}>Retry message setup</Button>}
+      {settings.configured ? <button type="button" onClick={() => { if (window.confirm('Disconnect this Facebook Page from MamePilot?')) disconnectAccount.mutate(); }} disabled={disconnectAccount.isPending} className="rounded-xl border border-red-200 px-4 py-2.5 text-sm font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">{disconnectAccount.isPending ? 'Disconnecting…' : 'Disconnect'}</button> : <Button type="button" onClick={() => void connectWithMeta()} loading={completeBusinessLogin.isPending} disabled={!settings.loginAppId || !settings.loginConfigId}><Facebook size={16} /> Connect Messenger</Button>}
+    </div>
   </section>;
 
   return (
