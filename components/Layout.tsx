@@ -439,7 +439,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
   ].filter(Boolean) as { label: string; to?: string; onClick?: () => void; icon: React.ReactNode }[];
 
   return (
-    <div className={`${theme.colors.bg.secondary} flex overflow-hidden`} style={{ minHeight: '100vh' }}>
+    <div className={`${theme.colors.bg.secondary} flex overflow-hidden`} style={isConversationPage ? { minHeight: '0', height: '100dvh' } : { minHeight: '100vh' }}>
       <div
         className={`fixed inset-0 z-[45] bg-gray-900/40 backdrop-blur-sm transition-opacity duration-300 md:duration-200 ease-in-out motion-reduce:transition-none ${
           isSidebarOpen || isDockExpanded ? 'opacity-100' : 'opacity-0 invisible pointer-events-none'

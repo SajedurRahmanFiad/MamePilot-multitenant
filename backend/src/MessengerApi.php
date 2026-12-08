@@ -371,6 +371,9 @@ final class MessengerApi extends BaseService
                 [':contact' => $contactId]
             ));
         }
+        $settings = $this->settingsRow();
+        foreach ($rows as &$row) $row = $this->resolveMissingAudioAttachment($row, $settings);
+        unset($row);
         $cursorAt = $updatedAfter;
         $cursorId = $updatedAfterId;
         foreach ($rows as $row) {
@@ -382,7 +385,7 @@ final class MessengerApi extends BaseService
             }
         }
         return [
-            'contact' => $this->mapContact($contact, $this->settingsRow()),
+            'contact' => $this->mapContact($contact, $settings),
             'data' => array_map(fn(array $row): array => $this->mapMessage($row), $rows),
             'incremental' => $incremental,
             'cursor' => [
@@ -1281,6 +1284,76 @@ final class MessengerApi extends BaseService
             'replyToMid' => (string) ($row['reply_to_mid'] ?? ''), 'reaction' => (string) ($row['reaction'] ?? ''), 'reactionActor' => (string) ($row['reaction_actor'] ?? ''),
             'quickReplies' => $quickReplies, 'messageAt' => $this->toIso($row['message_at'] ?? null), 'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null),
         ];
+    }
+
+    private function resolveMissingAudioAttachment(array $row, ?array $settings): array
+    {
+        $storedType = strtolower(trim((string) ($row['message_type'] ?? '')));
+        $storedUrl = trim((string) ($row['attachment_url'] ?? ''));
+        $storedMime = trim((string) ($row['media_mime_type'] ?? ''));
+        $storedAttachmentId = trim((string) ($row['attachment_id'] ?? ''));
+        $type = $storedType;
+        $attachments = $this->jsonDecodeList($row['attachments_json'] ?? null);
+        $audio = null;
+        foreach ($attachments as $attachment) {
+            if (!is_array($attachment) || strtolower((string) ($attachment['type'] ?? '')) !== 'audio') continue;
+            $audio = $attachment;
+            $type = 'audio';
+            break;
+        }
+        if ($type !== 'audio') return $row;
+
+        $payload = is_array($audio['payload'] ?? null) ? $audio['payload'] : [];
+        $url = trim((string) ($row['attachment_url'] ?? '')) ?: trim((string) ($payload['url'] ?? ''));
+        $mime = trim((string) ($row['media_mime_type'] ?? '')) ?: trim((string) ($payload['mime_type'] ?? ''));
+        $attachmentId = trim((string) ($row['attachment_id'] ?? '')) ?: trim((string) ($payload['attachment_id'] ?? ''));
+
+        if ($url === '' && trim((string) ($row['mid'] ?? '')) !== '' && $settings !== null) {
+            try {
+                $response = $this->graphRequest('GET', '/' . rawurlencode((string) $row['mid']) . '/attachments', null, $settings, ['fields' => 'id,mime_type,file_url,name']);
+                $first = is_array($response['data'][0] ?? null) ? $response['data'][0] : [];
+                $url = trim((string) ($first['file_url'] ?? $first['url'] ?? ''));
+                $mime = $mime ?: trim((string) ($first['mime_type'] ?? ''));
+                $attachmentId = $attachmentId ?: trim((string) ($first['id'] ?? ''));
+                if ($url !== '') {
+                    $audio ??= ['type' => 'audio', 'payload' => []];
+                    $audio['type'] = 'audio';
+                    $audio['payload'] = is_array($audio['payload'] ?? null) ? $audio['payload'] : [];
+                    $audio['payload']['url'] = $url;
+                    if ($mime !== '') $audio['payload']['mime_type'] = $mime;
+                    if ($attachmentId !== '') $audio['payload']['attachment_id'] = $attachmentId;
+                    $found = false;
+                    foreach ($attachments as $index => $candidate) {
+                        if (is_array($candidate) && strtolower((string) ($candidate['type'] ?? '')) === 'audio') { $attachments[$index] = $audio; $found = true; break; }
+                    }
+                    if (!$found) $attachments[] = $audio;
+                }
+            } catch (\Throwable $exception) {
+                error_log('[MessengerApi] Could not resolve audio attachment for ' . (string) ($row['mid'] ?? '') . ': ' . $exception->getMessage());
+            }
+        }
+
+        if ($url === '' && $mime === '' && $type === $storedType) return $row;
+        $row['message_type'] = 'audio';
+        if ($url !== '') $row['attachment_url'] = $url;
+        if ($mime !== '') $row['media_mime_type'] = $mime;
+        if ($attachmentId !== '') $row['attachment_id'] = $attachmentId;
+        $encodedAttachments = $this->jsonEncode($attachments);
+        $needsPersist = $type !== $storedType
+            || ($url !== '' && $storedUrl !== $url)
+            || ($attachmentId !== '' && $storedAttachmentId !== $attachmentId)
+            || ($mime !== '' && $storedMime !== $mime)
+            || ($audio !== null && $url !== '' && (string) ($row['attachments_json'] ?? '') !== $encodedAttachments);
+        if ($needsPersist) {
+            $now = $this->database->nowUtc();
+            $this->database->execute(
+                'UPDATE messenger_messages SET message_type = :type, attachment_url = :url, attachment_id = :attachment_id, media_mime_type = :mime, attachments_json = :attachments, updated_at = :updated WHERE id = :id',
+                [':type' => 'audio', ':url' => $url ?: null, ':attachment_id' => $attachmentId ?: null, ':mime' => $mime ?: null, ':attachments' => $encodedAttachments, ':updated' => $now, ':id' => $row['id']]
+            );
+            $row['attachments_json'] = $encodedAttachments;
+            $row['updated_at'] = $now;
+        }
+        return $row;
     }
 
     private function audioSourceUrl(array $row): string
