@@ -238,7 +238,9 @@ const Inbox: React.FC = () => {
   const viewportFrameRef = useRef<number>(0);
   const viewportBaseHeightRef = useRef(0);
   const olderLoadLockRef = useRef(false);
-  const prependScrollHeightRef = useRef<number | null>(null);
+  const prependAnchorRef = useRef<{ messageId: string; top: number } | null>(null);
+  const canLoadOlderAtTopRef = useRef(true);
+  const activeConversationKeyRef = useRef<string | null>(null);
   const initialScrollConversationRef = useRef<string | null>(null);
   const composerExpanded = draft.length > 0 || mobileComposerFocused;
   const messengerQuery = useMessengerContacts({ search, filter: unreadOnly ? 'unread' : 'all', page: 1, pageSize: PAGE_SIZE }, canMessenger && (channelFilter === 'all' || channelFilter === 'messenger'));
@@ -274,6 +276,7 @@ const Inbox: React.FC = () => {
   const visibleMessages = useMemo(() => [...messages, ...optimisticMessages.filter((local) => !messages.some((server) => server.id === local.id))]
     .sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')) || left.id.localeCompare(right.id)), [messages, optimisticMessages]);
   const selectedContact = selected?.contact || null;
+  activeConversationKeyRef.current = selected ? `${selected.channel}:${selected.contact.id}` : null;
   const lastOutboundMessage = useMemo(() => [...visibleMessages].reverse().find((message) => message.direction === 'outbound') || null, [visibleMessages]);
   const readReceiptMessageId = useMemo(() => {
     let readOutboundIndex = -1;
@@ -308,12 +311,19 @@ const Inbox: React.FC = () => {
     const scroll = scrollRef.current;
     if (!cached?.hasOlder || !cursor?.messageAt || !cursor.id || !scroll) return;
     olderLoadLockRef.current = true;
-    prependScrollHeightRef.current = scroll.scrollHeight;
+    const conversationKey = `${selected.channel}:${selected.contact.id}`;
     try {
       const older = selected.channel === 'messenger'
         ? await fetchMessengerMessages(selected.contact.id, { beforeMessageAt: cursor.messageAt, beforeId: cursor.id })
         : await fetchWhatsAppMessages(selected.contact.id, { beforeMessageAt: cursor.messageAt, beforeId: cursor.id });
-      if (older.data.length === 0) prependScrollHeightRef.current = null;
+      if (older.data.length > 0 && activeConversationKeyRef.current === conversationKey) {
+        const scrollRect = scroll.getBoundingClientRect();
+        const visibleNode = Array.from(scroll.querySelectorAll<HTMLElement>('[data-inbox-message-id]'))
+          .find((node) => node.getBoundingClientRect().bottom > scrollRect.top);
+        prependAnchorRef.current = visibleNode
+          ? { messageId: visibleNode.dataset.inboxMessageId || '', top: visibleNode.getBoundingClientRect().top }
+          : null;
+      }
       queryClient.setQueryData<InboxMessagePage>(queryKey, (current) => {
         if (!current) return current;
         const combined = new Map(current.data.map((message) => [message.id, message]));
@@ -322,7 +332,7 @@ const Inbox: React.FC = () => {
         return { ...current, data, hasOlder: older.hasOlder ?? false, olderCursor: older.olderCursor ?? null };
       });
     } catch (error) {
-      prependScrollHeightRef.current = null;
+      prependAnchorRef.current = null;
       console.warn('Could not load older inbox messages:', error);
     } finally {
       olderLoadLockRef.current = false;
@@ -366,19 +376,22 @@ const Inbox: React.FC = () => {
     else markWhatsAppRead.mutate(selected.contact.id);
   }, [selected?.channel, selected?.contact.id, visibleMessages]);
   useLayoutEffect(() => {
-    const previousHeight = prependScrollHeightRef.current;
+    const anchor = prependAnchorRef.current;
     const scroll = scrollRef.current;
-    if (previousHeight === null || !scroll) return;
-    scroll.scrollTop += scroll.scrollHeight - previousHeight;
-    prependScrollHeightRef.current = null;
+    if (!anchor || !scroll) return;
+    const node = Array.from(scroll.querySelectorAll<HTMLElement>('[data-inbox-message-id]'))
+      .find((candidate) => candidate.dataset.inboxMessageId === anchor.messageId);
+    if (node) scroll.scrollTop += node.getBoundingClientRect().top - anchor.top;
+    prependAnchorRef.current = null;
   }, [visibleMessages.length]);
   useLayoutEffect(() => {
-    if (!selected) { initialScrollConversationRef.current = null; prependScrollHeightRef.current = null; return; }
+    if (!selected) { initialScrollConversationRef.current = null; prependAnchorRef.current = null; canLoadOlderAtTopRef.current = true; return; }
     if (messageQuery.isPending) return;
     const conversationKey = `${selected.channel}:${selected.contact.id}`;
     if (initialScrollConversationRef.current !== conversationKey) {
       initialScrollConversationRef.current = conversationKey;
-      prependScrollHeightRef.current = null;
+      prependAnchorRef.current = null;
+      canLoadOlderAtTopRef.current = true;
       initialScrollPendingRef.current = true;
       stickToBottomRef.current = true;
       initialScrollFramesRef.current.forEach((frame) => cancelAnimationFrame(frame));
@@ -428,7 +441,9 @@ const Inbox: React.FC = () => {
       const keyboardOpen = composerFocused && viewportBaseHeightRef.current - viewportHeight > 120;
       if (!composerFocused) viewportBaseHeightRef.current = viewportHeight;
       setMobileComposerFocused(keyboardOpen);
-      setVisualViewportHeight(keyboardOpen ? viewportHeight : null);
+      const rootTop = inboxRootRef.current?.getBoundingClientRect().top ?? 0;
+      const availableHeight = Math.max(0, Math.round(viewportHeight - rootTop));
+      setVisualViewportHeight(keyboardOpen ? availableHeight : null);
     };
     const scheduleUpdate = () => { cancelAnimationFrame(viewportFrameRef.current); viewportFrameRef.current = requestAnimationFrame(updateViewportHeight); };
     scheduleUpdate();
@@ -645,7 +660,7 @@ const Inbox: React.FC = () => {
       {!selected || !selectedContact ? <div className="flex flex-1 items-center justify-center p-8 text-center"><div><div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-white text-slate-400"><MessageCircle size={24} /></div><h2 className="mt-4 text-base font-semibold text-slate-800">No conversation selected</h2><p className="mt-1.5 max-w-sm text-sm leading-relaxed text-slate-500">Select a conversation from the list to view its messages.</p></div></div> : <>
         <header className="flex min-h-[72px] shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 sm:px-6"><button type="button" onClick={() => { setSelected(null); setDraft(''); }} aria-label="Back to conversations" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden"><ArrowLeft size={19} /></button><div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-black ${selected.channel === 'messenger' ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}`}>{initials(selectedContact.name)}</div><div className="min-w-0 flex-1"><h2 className="truncate text-sm font-black text-slate-900">{selectedContact.name}</h2><p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500"><img src={selected.channel === 'messenger' ? '/channel-icons/messenger.png' : '/channel-icons/whatsapp.png'} alt="" className="h-4 w-4 shrink-0 rounded-full object-cover" />{selected.channel === 'whatsapp' ? ` · +${(selectedContact as WhatsAppContact).phoneNumber}` : (selectedContact as MessengerContact).canReply ? ' · Ready to reply' : ' · Waiting for customer'}</p></div>{selected.channel === 'whatsapp' && <button type="button" onClick={() => { setTemplatesOpen(true); setTemplateSelection(''); setTemplateValues({}); }} className="rounded-lg border border-emerald-200 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50">Saved message</button>}</header>
         {selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply && <div className="border-b border-amber-100 bg-amber-50 px-4 py-2 text-center text-xs font-bold text-amber-800">You can reply after this customer sends a new message.</div>}
-        <div ref={scrollRef} onScroll={(event) => { if (initialScrollPendingRef.current) return; const element = event.currentTarget; stickToBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64; if (element.scrollTop < 48 && messageQuery.data?.hasOlder) void loadOlderMessages(); }} className="relative min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8">{messageQuery.isPending ? <div className="flex h-full items-center justify-center"><Loader2 className="animate-spin text-[var(--primary-color,#0f2f57)]" /></div> : messageQuery.isError ? <div className="mx-auto mt-8 max-w-md rounded-2xl bg-white p-5 text-center shadow-sm"><AlertCircle className="mx-auto text-red-400" /><p className="mt-2 text-sm font-bold text-red-700">Messages could not be loaded</p><button type="button" onClick={() => messageQuery.refetch()} className="mt-2 text-xs font-bold text-[var(--primary-color,#0f2f57)]">Try again</button></div> : visibleMessages.length === 0 ? <div className="flex h-full items-center justify-center text-sm text-slate-400">No messages yet. Send the first reply below.</div> : <div ref={messageFlowRef} className="mx-auto max-w-3xl space-y-3">{visibleMessages.map((message, index) => {
+        <div ref={scrollRef} onScroll={(event) => { if (initialScrollPendingRef.current) return; const element = event.currentTarget; stickToBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64; if (element.scrollTop > 96) canLoadOlderAtTopRef.current = true; if (element.scrollTop < 32 && canLoadOlderAtTopRef.current && !olderLoadLockRef.current && messageQuery.data?.hasOlder) { canLoadOlderAtTopRef.current = false; void loadOlderMessages(); } }} className="relative min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8">{messageQuery.isPending ? <div className="flex h-full items-center justify-center"><Loader2 className="animate-spin text-[var(--primary-color,#0f2f57)]" /></div> : messageQuery.isError ? <div className="mx-auto mt-8 max-w-md rounded-2xl bg-white p-5 text-center shadow-sm"><AlertCircle className="mx-auto text-red-400" /><p className="mt-2 text-sm font-bold text-red-700">Messages could not be loaded</p><button type="button" onClick={() => messageQuery.refetch()} className="mt-2 text-xs font-bold text-[var(--primary-color,#0f2f57)]">Try again</button></div> : visibleMessages.length === 0 ? <div className="flex h-full items-center justify-center text-sm text-slate-400">No messages yet. Send the first reply below.</div> : <div ref={messageFlowRef} className="mx-auto max-w-3xl space-y-3">{visibleMessages.map((message, index) => {
           const outgoing = message.direction === 'outbound';
           const mediaUrl = 'mediaUrl' in message ? message.mediaUrl : (message.attachmentUrl || message.attachments?.find((attachment) => attachment.type === message.type && attachment.url)?.url || message.attachments?.find((attachment) => attachment.url)?.url || '');
           const audioAnalysisSrc = selected.channel === 'messenger' && message.type === 'audio' ? (message as MessengerMessage).audioSourceUrl : undefined;
