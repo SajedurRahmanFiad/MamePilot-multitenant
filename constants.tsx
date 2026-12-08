@@ -36,7 +36,8 @@ import {
   RotateCcw,
   TrendingUp,
   Banknote,
-  Lock
+  Lock,
+  MessageSquare
 } from 'lucide-react';
 
 const WhatsAppIcon = () => (
@@ -95,7 +96,8 @@ export const ICONS = {
   TrendingUp: <TrendingUp size={20} />,
   Lock: <Lock size={16} />,
   WhatsApp: <WhatsAppIcon />,
-  Messenger: <MessengerIcon />
+  Messenger: <MessengerIcon />,
+  Message: <MessageSquare size={20} />
 };
 
 export const formatCurrency = (amount: number) => {

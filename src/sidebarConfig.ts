@@ -125,7 +125,7 @@ const rawSidebarConfig: SidebarConfigItem[] = [
     key: 'inbox',
     label: 'Inbox',
     to: '/inbox',
-    icon: ICONS.Messenger,
+    icon: ICONS.Message,
     visible: ({ hasCapability }) => hasCapability('messenger') || hasCapability('whatsapp'),
   },
   {
