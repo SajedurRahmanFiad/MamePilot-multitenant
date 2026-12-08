@@ -575,16 +575,19 @@ final class WhatsAppApi extends BaseService
         if (mb_strlen($text) > 4096) {
             throw new RuntimeException('WhatsApp text messages are limited to 4,096 characters.');
         }
+        $replyToMessageId = $this->validatedReplyMessageId($contact, $params['replyToMessageId'] ?? null);
         $settings = $this->requireConfiguredSettings();
-        $response = $this->graphRequest('POST', '/' . rawurlencode((string) $settings['phone_number_id']) . '/messages', [
+        $body = [
             'messaging_product' => 'whatsapp',
             'recipient_type' => 'individual',
             'to' => (string) $contact['wa_id'],
             'type' => 'text',
             'text' => ['preview_url' => false, 'body' => $text],
-        ], $settings);
+        ];
+        if ($replyToMessageId !== null) $body['context'] = ['message_id' => $replyToMessageId];
+        $response = $this->graphRequest('POST', '/' . rawurlencode((string) $settings['phone_number_id']) . '/messages', $body, $settings);
         $messageId = (string) (($response['messages'][0]['id'] ?? '') ?: $this->uuid4());
-        $row = $this->storeOutboundMessage($contact, $messageId, 'text', $text, null, null, null, 'accepted', $user['id'] ?? null);
+        $row = $this->storeOutboundMessage($contact, $messageId, 'text', $text, null, null, null, 'accepted', $user['id'] ?? null, null, null, ['replyToMessageId' => $replyToMessageId]);
         return $this->mapMessage($row);
     }
 
@@ -610,6 +613,7 @@ final class WhatsAppApi extends BaseService
             throw new RuntimeException('WhatsApp media is limited to 16 MB in this inbox.');
         }
         $messageType = $this->mediaMessageType($mime);
+        $replyToMessageId = $this->validatedReplyMessageId($contact, $params['replyToMessageId'] ?? null);
         $settings = $this->requireConfiguredSettings();
         $mediaId = $this->uploadMedia($bytes, $mime, $fileName, $settings);
         $body = [
@@ -623,11 +627,12 @@ final class WhatsAppApi extends BaseService
                 'filename' => $messageType === 'document' ? $fileName : null,
             ], static fn($value): bool => $value !== null && $value !== ''),
         ];
+        if ($replyToMessageId !== null) $body['context'] = ['message_id' => $replyToMessageId];
         $response = $this->graphRequest('POST', '/' . rawurlencode((string) $settings['phone_number_id']) . '/messages', $body, $settings);
         $messageId = (string) (($response['messages'][0]['id'] ?? '') ?: $this->uuid4());
         $localUrl = $this->saveUploadedFileFromDataUrl('data:' . $mime . ';base64,' . base64_encode($bytes), 'whatsapp', $fileName);
         $caption = trim((string) ($params['caption'] ?? ''));
-        $row = $this->storeOutboundMessage($contact, $messageId, $messageType, $caption, $caption, $mediaId, $localUrl, 'accepted', $user['id'] ?? null, $mime, $fileName);
+        $row = $this->storeOutboundMessage($contact, $messageId, $messageType, $caption, $caption, $mediaId, $localUrl, 'accepted', $user['id'] ?? null, $mime, $fileName, ['replyToMessageId' => $replyToMessageId]);
         return $this->mapMessage($row);
     }
 
@@ -1029,6 +1034,18 @@ final class WhatsAppApi extends BaseService
         return preg_replace('/[^0-9]/', '', (string) ($value ?? '')) ?: '';
     }
 
+    private function validatedReplyMessageId(array $contact, $value): ?string
+    {
+        $messageId = trim((string) ($value ?? ''));
+        if ($messageId === '') return null;
+        $message = $this->database->fetchOne(
+            'SELECT wa_message_id FROM whatsapp_messages WHERE contact_id = :contact_id AND wa_message_id = :message_id LIMIT 1',
+            [':contact_id' => $contact['id'], ':message_id' => $messageId]
+        );
+        if (!is_array($message)) throw new RuntimeException('The message you are replying to is no longer available.');
+        return (string) $message['wa_message_id'];
+    }
+
     private function mediaMessageType(string $mime): string
     {
         if (str_starts_with($mime, 'image/')) return 'image';
@@ -1042,12 +1059,12 @@ final class WhatsAppApi extends BaseService
     {
         $now = $this->database->nowUtc();
         $this->database->execute(
-            'INSERT INTO whatsapp_messages (id, contact_id, wa_message_id, direction, message_type, message_text, caption, media_id, media_url, media_mime_type, file_name, status, payload_json, message_at, created_by, created_at, updated_at)
-             VALUES (:id, :contact_id, :wa_id, \'outbound\', :type, :text, :caption, :media_id, :media_url, :mime, :file_name, :status, :payload, :message_at, :created_by, :created_at, :updated_at)',
+            'INSERT INTO whatsapp_messages (id, contact_id, wa_message_id, direction, message_type, message_text, caption, media_id, media_url, media_mime_type, file_name, status, reply_to_message_id, payload_json, message_at, created_by, created_at, updated_at)
+             VALUES (:id, :contact_id, :wa_id, \'outbound\', :type, :text, :caption, :media_id, :media_url, :mime, :file_name, :status, :reply_to_message_id, :payload, :message_at, :created_by, :created_at, :updated_at)',
             [
                 ':id' => $this->uuid4(), ':contact_id' => $contact['id'], ':wa_id' => $messageId, ':type' => $type,
                 ':text' => $text, ':caption' => $caption, ':media_id' => $mediaId, ':media_url' => $mediaUrl,
-                ':mime' => $mime, ':file_name' => $fileName, ':status' => $status, ':payload' => $payload === null ? null : json_encode($payload),
+                ':mime' => $mime, ':file_name' => $fileName, ':status' => $status, ':reply_to_message_id' => $payload['replyToMessageId'] ?? null, ':payload' => $payload === null ? null : json_encode($payload),
                 ':message_at' => $now, ':created_by' => $createdBy, ':created_at' => $now, ':updated_at' => $now,
             ]
         );
@@ -1240,9 +1257,9 @@ final class WhatsAppApi extends BaseService
         $now = $this->database->nowUtc();
         $status = $direction === 'outbound' ? 'sent' : 'received';
         $this->database->execute(
-            'INSERT INTO whatsapp_messages (id, contact_id, wa_message_id, direction, message_type, message_text, caption, media_id, media_url, media_mime_type, file_name, status, payload_json, message_at, created_at, updated_at)
-             VALUES (:id, :contact_id, :wa_id, :direction, :type, :text, :caption, :media_id, :media_url, :mime, :file_name, :status, :payload, :message_at, :created_at, :updated_at)',
-            [':id' => $this->uuid4(), ':contact_id' => $contact['id'], ':wa_id' => $messageId, ':direction' => $direction, ':type' => $type, ':text' => $text, ':caption' => $caption, ':media_id' => $mediaId, ':media_url' => $localUrl, ':mime' => $mime, ':file_name' => $fileName, ':status' => $status, ':payload' => json_encode($message, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), ':message_at' => $messageAt, ':created_at' => $now, ':updated_at' => $now]
+            'INSERT INTO whatsapp_messages (id, contact_id, wa_message_id, direction, message_type, message_text, caption, media_id, media_url, media_mime_type, file_name, status, reply_to_message_id, payload_json, message_at, created_at, updated_at)
+             VALUES (:id, :contact_id, :wa_id, :direction, :type, :text, :caption, :media_id, :media_url, :mime, :file_name, :status, :reply_to_message_id, :payload, :message_at, :created_at, :updated_at)',
+            [':id' => $this->uuid4(), ':contact_id' => $contact['id'], ':wa_id' => $messageId, ':direction' => $direction, ':type' => $type, ':text' => $text, ':caption' => $caption, ':media_id' => $mediaId, ':media_url' => $localUrl, ':mime' => $mime, ':file_name' => $fileName, ':status' => $status, ':reply_to_message_id' => $message['context']['id'] ?? $message['context']['message_id'] ?? null, ':payload' => json_encode($message, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), ':message_at' => $messageAt, ':created_at' => $now, ':updated_at' => $now]
         );
         if ($isLiveInbound && $direction === 'inbound') {
             $this->database->execute('UPDATE whatsapp_contacts SET unread_count = unread_count + 1, updated_at = :updated WHERE id = :id', [':updated' => $now, ':id' => $contact['id']]);
@@ -1348,7 +1365,7 @@ final class WhatsAppApi extends BaseService
     private function mapMessage(array $row): array
     {
         $payload = json_decode((string) ($row['payload_json'] ?? ''), true);
-        return ['id' => (string) ($row['id'] ?? ''), 'waMessageId' => (string) ($row['wa_message_id'] ?? ''), 'contactId' => (string) ($row['contact_id'] ?? ''), 'direction' => (string) ($row['direction'] ?? ''), 'type' => (string) ($row['message_type'] ?? 'text'), 'text' => (string) ($row['message_text'] ?? ''), 'caption' => (string) ($row['caption'] ?? ''), 'mediaId' => (string) ($row['media_id'] ?? ''), 'mediaUrl' => (string) ($row['media_url'] ?? ''), 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''), 'status' => (string) ($row['status'] ?? ''), 'errorCode' => (string) ($row['error_code'] ?? ''), 'errorMessage' => (string) ($row['error_message'] ?? ''), 'reaction' => is_array($payload) ? (string) ($payload['reaction'] ?? '') : '', 'messageAt' => $this->toIso($row['message_at'] ?? null), 'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null)];
+        return ['id' => (string) ($row['id'] ?? ''), 'waMessageId' => (string) ($row['wa_message_id'] ?? ''), 'contactId' => (string) ($row['contact_id'] ?? ''), 'direction' => (string) ($row['direction'] ?? ''), 'type' => (string) ($row['message_type'] ?? 'text'), 'text' => (string) ($row['message_text'] ?? ''), 'caption' => (string) ($row['caption'] ?? ''), 'mediaId' => (string) ($row['media_id'] ?? ''), 'mediaUrl' => (string) ($row['media_url'] ?? ''), 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''), 'status' => (string) ($row['status'] ?? ''), 'errorCode' => (string) ($row['error_code'] ?? ''), 'errorMessage' => (string) ($row['error_message'] ?? ''), 'reaction' => is_array($payload) ? (string) ($payload['reaction'] ?? '') : '', 'replyToMessageId' => (string) ($row['reply_to_message_id'] ?? ''), 'messageAt' => $this->toIso($row['message_at'] ?? null), 'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null)];
     }
 
     private function preview(string $text): string

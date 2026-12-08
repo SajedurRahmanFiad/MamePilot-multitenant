@@ -2065,6 +2065,7 @@ export interface WhatsAppMessage {
   fileName: string;
   status: string;
   reaction: string;
+  replyToMessageId: string;
   errorCode: string;
   errorMessage: string;
   messageAt: string | null;
