@@ -970,6 +970,42 @@ final class MessengerApi extends BaseService
         }
     }
 
+    /** @return array<string, mixed> */
+    private function graphRequestWithToken(string $method, string $path, ?array $body, ?string $accessToken, string $graphVersion, array $query = []): array
+    {
+        if (!function_exists('curl_init')) throw new RuntimeException('PHP cURL is required for Messenger.');
+        $url = 'https://graph.facebook.com/' . $this->normalizeGraphVersion($graphVersion) . '/' . ltrim($path, '/');
+        if ($query !== []) $url .= '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+
+        $headers = ['Accept: application/json'];
+        if ($accessToken !== null && trim($accessToken) !== '') $headers[] = 'Authorization: Bearer ' . trim($accessToken);
+        $options = [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 15,
+            CURLOPT_TIMEOUT => 45,
+            CURLOPT_CUSTOMREQUEST => strtoupper($method),
+            CURLOPT_HTTPHEADER => $headers,
+        ];
+        if ($body !== null) {
+            $headers[] = 'Content-Type: application/json';
+            $options[CURLOPT_HTTPHEADER] = $headers;
+            $options[CURLOPT_POSTFIELDS] = $this->jsonEncode($body);
+        }
+
+        $handle = curl_init($url);
+        curl_setopt_array($handle, $options);
+        $raw = curl_exec($handle);
+        $error = curl_error($handle);
+        $status = (int) curl_getinfo($handle, CURLINFO_HTTP_CODE);
+        curl_close($handle);
+        if ($raw === false || $error !== '') throw new RuntimeException('Meta Messenger API request failed: ' . $error);
+        $decoded = json_decode((string) $raw, true);
+        if ($status < 200 || $status >= 300 || !is_array($decoded) || isset($decoded['error'])) {
+            throw new RuntimeException($this->metaError($decoded, 'Meta Messenger API request failed.') . ($status > 0 ? ' (HTTP ' . $status . ')' : ''));
+        }
+        return $decoded;
+    }
+
     private function graphRequest(string $method, string $path, ?array $body, ?array $settings, array $query = [], int $timeoutSeconds = 60): array
     {
         $settings = $this->settingsWithEnvironment($settings);
