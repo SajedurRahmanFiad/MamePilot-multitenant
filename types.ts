@@ -2147,7 +2147,7 @@ export interface MessengerMessage {
   text: string;
   attachmentUrl: string;
   attachmentId: string;
-  spectrogramUrl?: string;
+  audioSourceUrl?: string;
   attachments: MessengerAttachment[];
   card?: MessengerCard | null;
   mimeType: string;

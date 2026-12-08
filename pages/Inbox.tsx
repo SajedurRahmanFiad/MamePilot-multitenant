@@ -11,7 +11,7 @@ type InboxContact = { channel: Channel; contact: MessengerContact | WhatsAppCont
 type InboxMessage = MessengerMessage | WhatsAppMessage;
 type PendingInboxMessage = InboxMessage;
 type InboxTemplate = { id: string; name: string; language: string; status: string; category: string; components?: any[] };
-type QueuedAttachment = { id: string; file: File; previewUrl: string; voice: boolean; spectrum?: number[][] };
+type QueuedAttachment = { id: string; file: File; previewUrl: string; voice: boolean; waveform?: number[] };
 const PAGE_SIZE = 100;
 const REACTIONS = ['❤️', '😆', '😮', '😢', '👍', '🎁', '✅'];
 function normalizedReaction(value?: string) { return value && /^(?:❤️|❤|♥️|♥)$/.test(value) ? '❤️' : value || ''; }
@@ -55,35 +55,35 @@ function audioBufferToWav(buffer: AudioBuffer, sampleRate = 24_000) {
   }
   return new Blob([bytes], { type: 'audio/wav' });
 }
-const RecordedSpectrogram: React.FC<{ spectrum?: number[][]; progress: number }> = ({ spectrum = [], progress }) => {
+const drawAudioBars = (canvas: HTMLCanvasElement, samples: number[], progress = 1) => {
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  const width = canvas.width;
+  const height = canvas.height;
+  context.clearRect(0, 0, width, height);
+  const barCount = Math.floor(width / 7);
+  const barWidth = 3;
+  const playedUntil = Math.round(Math.max(0, Math.min(1, progress)) * barCount);
+  context.fillStyle = getComputedStyle(canvas).color || 'currentColor';
+  for (let index = 0; index < barCount; index++) {
+    const sample = samples.length
+      ? samples[Math.min(samples.length - 1, Math.floor(index * samples.length / barCount))]
+      : 0;
+    const amplitude = Math.max(0, Math.min(1, sample || 0));
+    const barHeight = Math.max(2, amplitude * height * 0.86);
+    const x = index * (width / barCount) + (width / barCount - barWidth) / 2;
+    context.globalAlpha = index < playedUntil ? 0.95 : 0.35;
+    context.fillRect(x, (height - barHeight) / 2, barWidth, barHeight);
+  }
+  context.globalAlpha = 1;
+};
+const RecordedAudioVisualizer: React.FC<{ waveform?: number[]; progress: number }> = ({ waveform = [], progress }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = canvasRef.current;
-    const context = canvas?.getContext('2d');
-    if (!canvas || !context) return;
-    const width = canvas.width;
-    const height = canvas.height;
-    context.clearRect(0, 0, width, height);
-    if (!spectrum.length) return;
-    const playedUntil = Math.round(Math.max(0, Math.min(1, progress)) * width);
-    const primaryColor = getComputedStyle(canvas).color || '#0f2f57';
-    context.fillStyle = primaryColor;
-    for (let x = 0; x < width; x++) {
-      const frame = spectrum[Math.min(spectrum.length - 1, Math.floor(x * spectrum.length / width))];
-      if (!frame?.length) continue;
-      const isPlayed = x < playedUntil;
-      for (let y = 0; y < height; y++) {
-        const band = frame[Math.min(frame.length - 1, Math.floor((height - 1 - y) * frame.length / height))] || 0;
-        if (band < 4) continue;
-        context.globalAlpha = (0.12 + band / 255 * 0.88) * (isPlayed ? 1 : 0.52);
-        if (!isPlayed) context.fillStyle = '#64748b';
-        context.fillRect(x, y, 1, 1);
-        if (!isPlayed) context.fillStyle = primaryColor;
-      }
-    }
-    context.globalAlpha = 1;
-  }, [spectrum, progress]);
-  return <canvas ref={canvasRef} width={720} height={48} className="h-10 min-w-0 flex-1 rounded-lg" style={{ color: 'var(--primary-color,#0f2f57)' }} aria-label="Recorded voice spectrogram" />;
+    if (canvas) drawAudioBars(canvas, waveform, progress);
+  }, [waveform, progress]);
+  return <canvas ref={canvasRef} width={720} height={48} className="h-10 min-w-0 flex-1 rounded-lg" style={{ color: 'var(--primary-color,#0f2f57)' }} aria-label="Voice message audio visualizer" />;
 };
 function messagePreview(message: InboxMessage) {
   if ('text' in message && message.text) return message.text;
@@ -97,7 +97,7 @@ function errorText(error: unknown) {
   const value = error instanceof Error ? error.message : '';
   return value && !/api|webhook|credential|token|configured|http|meta|graph/i.test(value) ? value : 'The message could not be sent. Please try again.';
 }
-async function extractAudioSpectrogram(src: string): Promise<number[][]> {
+async function extractAudioWaveform(src: string): Promise<number[]> {
   const source = new URL(src, window.location.href);
   // Browser audio playback can use a cross-origin URL, but reading its samples
   // for visualization requires CORS permission from that media host.
@@ -108,63 +108,47 @@ async function extractAudioSpectrogram(src: string): Promise<number[][]> {
   const context = new AudioContext();
   try {
     const audio = await context.decodeAudioData(bytes);
-    const frameCount = 160;
-    const windowSize = 256;
-    const binCount = 40;
+    const frameCount = 180;
     const mono = new Float32Array(audio.length);
     for (let channel = 0; channel < audio.numberOfChannels; channel++) {
       const data = audio.getChannelData(channel);
       for (let i = 0; i < data.length; i++) mono[i] += data[i] / audio.numberOfChannels;
     }
-    const raw: number[][] = [];
+    const raw: number[] = [];
     let max = 0;
     for (let frame = 0; frame < frameCount; frame++) {
-      const center = Math.floor((frame / Math.max(1, frameCount - 1)) * Math.max(0, mono.length - 1));
-      const values: number[] = [];
-      for (let bin = 1; bin <= binCount; bin++) {
-        let real = 0;
-        let imaginary = 0;
-        for (let sample = 0; sample < windowSize; sample++) {
-          const index = Math.max(0, Math.min(mono.length - 1, center + sample - windowSize / 2));
-          const window = 0.5 - 0.5 * Math.cos((2 * Math.PI * sample) / (windowSize - 1));
-          const value = mono[index] * window;
-          const angle = (2 * Math.PI * bin * sample) / windowSize;
-          real += value * Math.cos(angle);
-          imaginary -= value * Math.sin(angle);
-        }
-        const magnitude = Math.hypot(real, imaginary);
-        values.push(magnitude);
-        max = Math.max(max, magnitude);
-      }
-      raw.push(values);
+      const start = Math.floor((frame / frameCount) * mono.length);
+      const end = Math.max(start + 1, Math.floor(((frame + 1) / frameCount) * mono.length));
+      let energy = 0;
+      for (let index = start; index < Math.min(end, mono.length); index++) energy += mono[index] * mono[index];
+      const rms = Math.sqrt(energy / Math.max(1, Math.min(end, mono.length) - start));
+      raw.push(rms);
+      max = Math.max(max, rms);
     }
-    if (max === 0) return raw.map((frame) => frame.map(() => 0));
-    return raw.map((frame) => frame.map((value) => {
-      const scaled = 255 * Math.log1p(value * 80 / max) / Math.log(81);
-      return Math.round(Math.max(0, Math.min(255, scaled)));
-    }));
+    if (max === 0) return raw.map(() => 0);
+    return raw.map((value) => Math.sqrt(Math.max(0, Math.min(1, value / max))));
   } finally {
     await context.close().catch(() => undefined);
   }
 }
-const AudioMessagePlayer: React.FC<{ src: string; spectrogramSrc?: string; outgoing: boolean }> = ({ src, spectrogramSrc, outgoing }) => {
+const AudioMessagePlayer: React.FC<{ src: string; audioAnalysisSrc?: string; outgoing: boolean }> = ({ src, audioAnalysisSrc, outgoing }) => {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playError, setPlayError] = useState(false);
-  const [spectrum, setSpectrum] = useState<number[][]>([]);
+  const [waveform, setWaveform] = useState<number[]>([]);
   const muted = outgoing ? 'text-white/75' : 'text-slate-500';
   useEffect(() => {
     let active = true;
-    setSpectrum([]);
-    void extractAudioSpectrogram(spectrogramSrc || src).then((result) => { if (active) setSpectrum(result); }).catch(() => undefined);
+    setWaveform([]);
+    void extractAudioWaveform(audioAnalysisSrc || src).then((result) => { if (active) setWaveform(result); }).catch(() => undefined);
     return () => { active = false; };
-  }, [src, spectrogramSrc]);
+  }, [src, audioAnalysisSrc]);
   return <div className="flex w-full min-w-0 max-w-[320px] items-center gap-2" onClick={(event) => event.stopPropagation()}>
     <audio ref={audioRef} src={src} preload="none" className="hidden" onLoadedMetadata={(event) => { setDuration(event.currentTarget.duration || 0); setPlayError(false); }} onError={() => { setPlaying(false); setPlayError(true); }} onTimeUpdate={(event) => setCurrent(event.currentTarget.currentTime)} onPlay={() => { setPlayError(false); setPlaying(true); }} onPause={() => setPlaying(false)} onEnded={() => { setPlaying(false); setCurrent(0); if (audioRef.current) audioRef.current.currentTime = 0; }} />
     <button type="button" onClick={async () => { const audio = audioRef.current; if (!audio) return; if (!audio.paused) { audio.pause(); return; } setPlayError(false); try { await audio.play(); } catch (error) { if (error instanceof DOMException && error.name === 'AbortError') return; setPlaying(false); setPlayError(true); } }} aria-label={playing ? 'Pause voice message' : 'Play voice message'} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${outgoing ? 'bg-white/15 text-white' : 'bg-[var(--primary-color,#0f2f57)] text-white'}`}>{playing ? <Pause size={16} /> : <Play size={16} />}</button>
-    <div className="min-w-0 flex-1"><div className="relative flex h-7 items-center"><RecordedSpectrogram spectrum={spectrum} progress={duration ? current / duration : 0} /><input type="range" min={0} max={duration || 1} step={0.01} value={current} onChange={(event) => { const value = Number(event.target.value); setCurrent(value); if (audioRef.current) audioRef.current.currentTime = value; }} aria-label="Seek voice message" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></div><div className={`mt-0.5 flex justify-between text-[10px] tabular-nums ${muted}`}><span>{clockLabel(current)}</span><span>{clockLabel(duration)}</span></div>{playError && <a href={src} target="_blank" rel="noreferrer" className={`mt-1 block text-[10px] underline ${muted}`}>Audio could not play · Open voice message</a>}</div>
+    <div className="min-w-0 flex-1"><div className="relative flex h-7 items-center"><RecordedAudioVisualizer waveform={waveform} progress={duration ? current / duration : 0} /><input type="range" min={0} max={duration || 1} step={0.01} value={current} onChange={(event) => { const value = Number(event.target.value); setCurrent(value); if (audioRef.current) audioRef.current.currentTime = value; }} aria-label="Seek voice message" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></div><div className={`mt-0.5 flex justify-between text-[10px] tabular-nums ${muted}`}><span>{clockLabel(current)}</span><span>{clockLabel(duration)}</span></div>{playError && <a href={src} target="_blank" rel="noreferrer" className={`mt-1 block text-[10px] underline ${muted}`}>Audio could not play · Open voice message</a>}</div>
   </div>;
 };
 function templateFields(template?: InboxTemplate) {
@@ -219,7 +203,7 @@ const Inbox: React.FC = () => {
   const audioContextRef = useRef<AudioContext | null>(null);
   const spectrumFrameRef = useRef<number>(0);
   const spectrumCanvasRef = useRef<HTMLCanvasElement>(null);
-  const recordedSpectrumRef = useRef<number[][]>([]);
+  const recordedSpectrumRef = useRef<number[]>([]);
   const lastSpectrumSampleRef = useRef(0);
   const voiceAudioRef = useRef<HTMLAudioElement>(null);
   const longPressTimerRef = useRef<number | null>(null);
@@ -490,7 +474,7 @@ const Inbox: React.FC = () => {
       recorder.onstop = () => {
         const mimeType = recorder.mimeType || 'audio/webm';
         const blob = new Blob(chunks, { type: mimeType });
-        const spectrum = recordedSpectrumRef.current;
+        const waveform = recordedSpectrumRef.current;
         const finishRecording = async () => {
           try {
             let audioBlob = blob;
@@ -506,7 +490,7 @@ const Inbox: React.FC = () => {
               }
             }
             const file = new File([audioBlob], `voice-message.${extension}`, { type: outputType });
-            setVoicePreview({ id: crypto.randomUUID(), file, previewUrl: URL.createObjectURL(file), voice: true, spectrum }); setVoiceSendBlocked(false);
+            setVoicePreview({ id: crypto.randomUUID(), file, previewUrl: URL.createObjectURL(file), voice: true, waveform }); setVoiceSendBlocked(false);
           } catch {
             setSendError('The voice recording could not be prepared. Please record it again.');
           } finally {
@@ -522,19 +506,15 @@ const Inbox: React.FC = () => {
         if (recorder.state !== 'recording') return;
         if (!currentCanvas) { spectrumFrameRef.current = requestAnimationFrame(draw); return; }
         const ctx = currentCanvas.getContext('2d'); if (!ctx) return;
-        const bins = new Uint8Array(analyser.frequencyBinCount); analyser.getByteFrequencyData(bins);
+        const samples = new Uint8Array(analyser.fftSize); analyser.getByteTimeDomainData(samples);
         const now = performance.now();
         if (now - lastSpectrumSampleRef.current >= 50) {
           lastSpectrumSampleRef.current = now;
-          recordedSpectrumRef.current.push(Array.from({ length: 48 }, (_, band) => bins[Math.min(bins.length - 1, Math.floor((band / 48) * bins.length))]));
+          let energy = 0;
+          for (const sample of samples) { const value = (sample - 128) / 128; energy += value * value; }
+          recordedSpectrumRef.current.push(Math.min(1, Math.sqrt(energy / samples.length) * 4));
         }
-        const image = ctx.getImageData(2, 0, currentCanvas.width - 2, currentCanvas.height); ctx.putImageData(image, 0, 0);
-        const x = currentCanvas.width - 2;
-        ctx.clearRect(x, 0, 2, currentCanvas.height);
-        for (let y = 0; y < currentCanvas.height; y++) {
-          const index = Math.min(bins.length - 1, Math.floor((1 - y / currentCanvas.height) * bins.length));
-          const strength = bins[index] / 255; ctx.fillStyle = `hsl(${215 - strength * 30} ${55 + strength * 30}% ${48 + strength * 25}%)`; ctx.fillRect(x, y, 2, 1);
-        }
+        drawAudioBars(currentCanvas, recordedSpectrumRef.current.slice(-Math.floor(currentCanvas.width / 7)));
         spectrumFrameRef.current = requestAnimationFrame(draw);
       };
       spectrumFrameRef.current = requestAnimationFrame(draw);
@@ -603,7 +583,7 @@ const Inbox: React.FC = () => {
         <div ref={scrollRef} onScroll={(event) => { if (initialScrollPendingRef.current) return; const element = event.currentTarget; stickToBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64; }} className="relative min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8">{messageQuery.isPending ? <div className="flex h-full items-center justify-center"><Loader2 className="animate-spin text-[var(--primary-color,#0f2f57)]" /></div> : messageQuery.isError ? <div className="mx-auto mt-8 max-w-md rounded-2xl bg-white p-5 text-center shadow-sm"><AlertCircle className="mx-auto text-red-400" /><p className="mt-2 text-sm font-bold text-red-700">Messages could not be loaded</p><button type="button" onClick={() => messageQuery.refetch()} className="mt-2 text-xs font-bold text-[var(--primary-color,#0f2f57)]">Try again</button></div> : visibleMessages.length === 0 ? <div className="flex h-full items-center justify-center text-sm text-slate-400">No messages yet. Send the first reply below.</div> : <div ref={messageFlowRef} className="mx-auto max-w-3xl space-y-3">{visibleMessages.map((message, index) => {
           const outgoing = message.direction === 'outbound';
           const mediaUrl = 'mediaUrl' in message ? message.mediaUrl : message.attachmentUrl;
-          const spectrogramSrc = selected.channel === 'messenger' && message.type === 'audio' ? (message as MessengerMessage).spectrogramUrl : undefined;
+          const audioAnalysisSrc = selected.channel === 'messenger' && message.type === 'audio' ? (message as MessengerMessage).audioSourceUrl : undefined;
           const caption = 'caption' in message ? message.caption : '';
           const body = message.text || caption;
           const isImage = Boolean(mediaUrl && (message.type === 'image' || message.mimeType?.startsWith('image/')));
@@ -625,7 +605,7 @@ const Inbox: React.FC = () => {
               </div>
               <div className={`inbox-message-body ${isImage || isAudio ? '' : `rounded-xl px-3.5 py-2.5 shadow-sm ${outgoing ? 'rounded-br-sm bg-[var(--primary-color,#0f2f57)] text-white' : 'rounded-bl-sm border border-slate-100 bg-white text-slate-800'}`}`} onMouseEnter={(event) => { setActiveReactionMessage(message.id); const scrollRect = scrollRef.current?.getBoundingClientRect(); setTooltipBelowMessageId(scrollRect && event.currentTarget.getBoundingClientRect().top - scrollRect.top < 40 ? message.id : null); }} onMouseLeave={() => { setActiveReactionMessage((id) => id === message.id ? null : id); setTooltipBelowMessageId((id) => id === message.id ? null : id); }} onPointerDown={(event) => { if (event.button !== 0 || (event.target as HTMLElement).closest('button,input,a')) return; dragStartRef.current = { id: message.id, x: event.clientX, outgoing, target: event.currentTarget }; dragDistanceRef.current = 0; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={(event) => { const start = dragStartRef.current; if (!start || start.id !== message.id) return; const raw = event.clientX - start.x; const signed = start.outgoing ? Math.min(0, raw) : Math.max(0, raw); dragDistanceRef.current = signed; const resisted = Math.sign(signed) * Math.min(78, 78 * (1 - Math.exp(-Math.abs(signed) / 58))); setDraggedMessageId(message.id); setDragOffset(resisted); }} onPointerUp={() => { const start = dragStartRef.current; if (start?.id === message.id && Math.abs(dragDistanceRef.current) >= 72) setReplyTarget(message); dragStartRef.current = null; dragDistanceRef.current = 0; setDraggedMessageId(null); setDragOffset(0); }} onPointerCancel={() => { dragStartRef.current = null; dragDistanceRef.current = 0; setDraggedMessageId(null); setDragOffset(0); }} style={{ transform: draggedMessageId === message.id ? `translateX(${dragOffset}px)` : undefined, transition: draggedMessageId === message.id ? 'none' : 'transform 180ms cubic-bezier(.2,.8,.2,1)', touchAction: 'pan-y' }}>
                 {repliedMessage && <button type="button" onClick={(event) => { event.stopPropagation(); const node = document.querySelector(`[data-inbox-message-id="${CSS.escape(repliedMessage.id)}"]`); node?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} className={`mb-2 block max-w-full rounded-lg px-2.5 py-1.5 text-left text-xs ${outgoing ? 'bg-white/15 text-white/70' : 'bg-slate-100 text-slate-500'}`}><span className="block font-bold">{repliedMessage.direction === 'outbound' ? 'You' : selectedContact.name}</span><span className="block max-w-64 truncate opacity-80">{replyPreview}</span></button>}
-                {isImage ? <button type="button" onClick={(event) => { event.stopPropagation(); setImagePreview({ url: mediaUrl!, alt: shownBody || 'Shared image' }); setImageZoom(1); }} className="block cursor-zoom-in"><img src={mediaUrl!} alt={shownBody || 'Shared image'} className="max-h-72 max-w-full rounded-xl object-contain" /></button> : isAudio ? <AudioMessagePlayer src={mediaUrl!} spectrogramSrc={spectrogramSrc} outgoing={outgoing} /> : mediaUrl ? <a href={mediaUrl} target="_blank" rel="noreferrer" className={`mb-2 flex items-center gap-2 rounded-xl p-2 text-xs font-bold ${outgoing ? 'bg-white/15' : 'bg-slate-50'}`}><FileText size={17} />{'fileName' in message ? message.fileName || 'Open attachment' : 'Open attachment'}</a> : null}
+                {isImage ? <button type="button" onClick={(event) => { event.stopPropagation(); setImagePreview({ url: mediaUrl!, alt: shownBody || 'Shared image' }); setImageZoom(1); }} className="block cursor-zoom-in"><img src={mediaUrl!} alt={shownBody || 'Shared image'} className="max-h-72 max-w-full rounded-xl object-contain" /></button> : isAudio ? <AudioMessagePlayer src={mediaUrl!} audioAnalysisSrc={audioAnalysisSrc} outgoing={outgoing} /> : mediaUrl ? <a href={mediaUrl} target="_blank" rel="noreferrer" className={`mb-2 flex items-center gap-2 rounded-xl p-2 text-xs font-bold ${outgoing ? 'bg-white/15' : 'bg-slate-50'}`}><FileText size={17} />{'fileName' in message ? message.fileName || 'Open attachment' : 'Open attachment'}</a> : null}
                 {shownBody && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{shownBody}</p>}{!shownBody && !mediaUrl && <p className="text-sm">{messagePreview(message)}</p>}
                 {message.errorMessage && <p className="mt-1 text-[10px] text-red-200">{message.errorMessage}</p>}
               </div>
@@ -636,7 +616,7 @@ const Inbox: React.FC = () => {
           </div>
           {readReceiptMessageId === message.id && <div aria-label={`Read by ${selectedContact?.name || 'contact'}`} title={`Read by ${selectedContact?.name || 'contact'}`} className="flex w-full justify-end pr-1"><div className="flex h-5 w-5 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-slate-200 text-[8px] font-bold text-slate-600 shadow">{selectedContact && 'profilePictureUrl' in selectedContact && selectedContact.profilePictureUrl ? <img src={selectedContact.profilePictureUrl} alt="" className="h-full w-full object-cover" /> : initials(selectedContact?.name || '?')}</div></div>}</React.Fragment>;
         })}</div>}</div>
-        <footer className="shrink-0 border-t border-slate-200 bg-white px-3 py-3 sm:px-5"><input ref={fileRef} type="file" multiple className="hidden" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.zip,.txt" onChange={(event) => queueFiles(event.target.files)} />{sendError && <div className="mx-auto mb-2 flex max-w-3xl items-center justify-between rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{sendError}<button type="button" onClick={() => setSendError('')} aria-label="Dismiss error"><X size={14} /></button></div>}{replyTarget && <div className="mx-auto mb-2 flex max-w-3xl items-center gap-3 rounded-xl bg-slate-100 px-3 py-2"><Reply size={15} className="shrink-0 text-slate-500" /><div className="min-w-0 flex-1 border-l border-slate-300 pl-2.5"><p className="text-[10px] font-bold text-slate-500">Replying to {replyTarget.direction === 'outbound' ? 'yourself' : selectedContact.name}</p><p className="truncate text-xs text-slate-500">{replyTarget.text || ('caption' in replyTarget ? replyTarget.caption : '') || messagePreview(replyTarget)}</p></div><button type="button" onClick={() => setReplyTarget(null)} aria-label="Cancel reply" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"><X size={14} /></button></div>}{recording && <div className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2"><span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" /><span className="shrink-0 text-xs font-bold text-slate-600">Recording</span><canvas ref={spectrumCanvasRef} width={720} height={48} className="h-12 min-w-0 flex-1 rounded-lg" aria-label="Live voice spectrogram" /><button type="button" onClick={stopRecording} className="rounded-xl bg-red-50 p-2.5 text-red-600 hover:bg-red-100" aria-label="Stop recording"><StopCircle size={19} /></button></div>}{voicePreview && !recording && <div className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2"><audio ref={voiceAudioRef} src={voicePreview.previewUrl} className="hidden" onLoadedMetadata={(event) => setVoiceDuration(event.currentTarget.duration || 0)} onTimeUpdate={(event) => setVoiceProgress(event.currentTarget.currentTime)} onPlay={() => setVoicePlaying(true)} onPause={() => setVoicePlaying(false)} onEnded={() => { setVoicePlaying(false); setVoiceProgress(0); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = 0; }} /><button type="button" onClick={toggleVoicePlayback} aria-label={voicePlaying ? 'Pause voice message' : 'Play voice message'} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color,#0f2f57)] text-white">{voicePlaying ? <Pause size={18} /> : <Play size={18} />}</button><span className="w-10 shrink-0 text-xs tabular-nums text-slate-500">{clockLabel(voiceProgress)}</span><div className="relative flex h-10 min-w-0 flex-1 items-center"><RecordedSpectrogram spectrum={voicePreview.spectrum} progress={voiceDuration ? voiceProgress / voiceDuration : 0} /><input aria-label="Seek voice message" type="range" min={0} max={voiceDuration || 1} step={0.01} value={voiceProgress} onChange={(event) => { const value = Number(event.target.value); setVoiceProgress(value); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = value; }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></div><span className="w-10 shrink-0 text-right text-xs tabular-nums text-slate-500">{clockLabel(voiceDuration)}</span><button type="button" disabled={sending || voiceSendBlocked || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => void submitMessage()} aria-label="Send voice message" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color,#0f2f57)] text-white disabled:opacity-40">{sending ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}</button><button type="button" onClick={discardVoicePreview} aria-label="Delete voice message" className="rounded-xl p-2.5 text-slate-500 hover:bg-red-50 hover:text-red-600"><X size={19} /></button></div>}{attachments.length > 0 && <div className="mx-auto mb-3 flex max-w-3xl flex-wrap gap-2">{attachments.map((item) => <div key={item.id} className="relative flex h-16 max-w-[200px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 pr-8">{item.file.type.startsWith('image/') ? <img src={item.previewUrl} alt="Attachment preview" className="h-12 w-12 rounded-lg object-cover" /> : <FileText size={20} className="shrink-0 text-[var(--primary-color,#0f2f57)]" />}<span className="max-w-24 truncate text-xs text-slate-600">{item.file.name}</span><button type="button" onClick={() => { URL.revokeObjectURL(item.previewUrl); setAttachments((current) => current.filter((attachment) => attachment.id !== item.id)); }} aria-label={`Remove ${item.file.name}`} className="absolute right-1 top-1 rounded p-1 text-slate-500 hover:bg-slate-200"><X size={14} /></button></div>)}</div>}{!recording && !voicePreview && <div className="mx-auto flex max-w-3xl items-end gap-2"><button type="button" disabled={sending || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => fileRef.current?.click()} aria-label="Upload image or attachment" className="rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><Paperclip size={19} /></button><button type="button" disabled={sending || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => void startRecording()} aria-label="Record voice message" className="rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><AudioLines size={19} /></button><div className="flex min-h-11 min-w-0 flex-1 items-end rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 focus-within:border-[var(--primary-medium,#3c5a82)] focus-within:bg-white focus-within:ring-2 focus-within:ring-[var(--primary-medium,#3c5a82)]"><textarea value={draft} onChange={(event) => { setDraft(event.target.value); if (event.target.value.trim()) startOrRefreshTyping(); else stopTyping(); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submitMessage(); } }} disabled={sending || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} rows={1} placeholder={selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply ? 'Waiting for customer' : 'Write a reply...'} className="max-h-32 min-h-6 w-full resize-none bg-transparent text-sm leading-6 outline-none disabled:cursor-not-allowed" /></div><button type="button" onClick={() => void submitMessage()} disabled={(!draft.trim() && attachments.length === 0) || sending || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} aria-label="Send reply" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color,#0f2f57)] text-white shadow-sm transition hover:bg-[var(--primary-dark,#0c203b)] disabled:cursor-not-allowed disabled:opacity-40">{sending ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}</button></div>}</footer>
+        <footer className="shrink-0 border-t border-slate-200 bg-white px-3 py-3 sm:px-5"><input ref={fileRef} type="file" multiple className="hidden" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.zip,.txt" onChange={(event) => queueFiles(event.target.files)} />{sendError && <div className="mx-auto mb-2 flex max-w-3xl items-center justify-between rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{sendError}<button type="button" onClick={() => setSendError('')} aria-label="Dismiss error"><X size={14} /></button></div>}{replyTarget && <div className="mx-auto mb-2 flex max-w-3xl items-center gap-3 rounded-xl bg-slate-100 px-3 py-2"><Reply size={15} className="shrink-0 text-slate-500" /><div className="min-w-0 flex-1 border-l border-slate-300 pl-2.5"><p className="text-[10px] font-bold text-slate-500">Replying to {replyTarget.direction === 'outbound' ? 'yourself' : selectedContact.name}</p><p className="truncate text-xs text-slate-500">{replyTarget.text || ('caption' in replyTarget ? replyTarget.caption : '') || messagePreview(replyTarget)}</p></div><button type="button" onClick={() => setReplyTarget(null)} aria-label="Cancel reply" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"><X size={14} /></button></div>}{recording && <div className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2"><span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" /><span className="shrink-0 text-xs font-bold text-slate-600">Recording</span><canvas ref={spectrumCanvasRef} width={720} height={48} className="h-12 min-w-0 flex-1 rounded-lg text-[var(--primary-color,#0f2f57)]" aria-label="Live voice message visualizer" /><button type="button" onClick={stopRecording} className="rounded-xl bg-red-50 p-2.5 text-red-600 hover:bg-red-100" aria-label="Stop recording"><StopCircle size={19} /></button></div>}{voicePreview && !recording && <div className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2"><audio ref={voiceAudioRef} src={voicePreview.previewUrl} className="hidden" onLoadedMetadata={(event) => setVoiceDuration(event.currentTarget.duration || 0)} onTimeUpdate={(event) => setVoiceProgress(event.currentTarget.currentTime)} onPlay={() => setVoicePlaying(true)} onPause={() => setVoicePlaying(false)} onEnded={() => { setVoicePlaying(false); setVoiceProgress(0); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = 0; }} /><button type="button" onClick={toggleVoicePlayback} aria-label={voicePlaying ? 'Pause voice message' : 'Play voice message'} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color,#0f2f57)] text-white">{voicePlaying ? <Pause size={18} /> : <Play size={18} />}</button><span className="w-10 shrink-0 text-xs tabular-nums text-slate-500">{clockLabel(voiceProgress)}</span><div className="relative flex h-10 min-w-0 flex-1 items-center"><RecordedAudioVisualizer waveform={voicePreview.waveform} progress={voiceDuration ? voiceProgress / voiceDuration : 0} /><input aria-label="Seek voice message" type="range" min={0} max={voiceDuration || 1} step={0.01} value={voiceProgress} onChange={(event) => { const value = Number(event.target.value); setVoiceProgress(value); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = value; }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></div><span className="w-10 shrink-0 text-right text-xs tabular-nums text-slate-500">{clockLabel(voiceDuration)}</span><button type="button" disabled={sending || voiceSendBlocked || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => void submitMessage()} aria-label="Send voice message" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color,#0f2f57)] text-white disabled:opacity-40">{sending ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}</button><button type="button" onClick={discardVoicePreview} aria-label="Delete voice message" className="rounded-xl p-2.5 text-slate-500 hover:bg-red-50 hover:text-red-600"><X size={19} /></button></div>}{attachments.length > 0 && <div className="mx-auto mb-3 flex max-w-3xl flex-wrap gap-2">{attachments.map((item) => <div key={item.id} className="relative flex h-16 max-w-[200px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 pr-8">{item.file.type.startsWith('image/') ? <img src={item.previewUrl} alt="Attachment preview" className="h-12 w-12 rounded-lg object-cover" /> : <FileText size={20} className="shrink-0 text-[var(--primary-color,#0f2f57)]" />}<span className="max-w-24 truncate text-xs text-slate-600">{item.file.name}</span><button type="button" onClick={() => { URL.revokeObjectURL(item.previewUrl); setAttachments((current) => current.filter((attachment) => attachment.id !== item.id)); }} aria-label={`Remove ${item.file.name}`} className="absolute right-1 top-1 rounded p-1 text-slate-500 hover:bg-slate-200"><X size={14} /></button></div>)}</div>}{!recording && !voicePreview && <div className="mx-auto flex max-w-3xl items-end gap-2"><button type="button" disabled={sending || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => fileRef.current?.click()} aria-label="Upload image or attachment" className="rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><Paperclip size={19} /></button><button type="button" disabled={sending || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => void startRecording()} aria-label="Record voice message" className="rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><AudioLines size={19} /></button><div className="flex min-h-11 min-w-0 flex-1 items-end rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 focus-within:border-[var(--primary-medium,#3c5a82)] focus-within:bg-white focus-within:ring-2 focus-within:ring-[var(--primary-medium,#3c5a82)]"><textarea value={draft} onChange={(event) => { setDraft(event.target.value); if (event.target.value.trim()) startOrRefreshTyping(); else stopTyping(); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submitMessage(); } }} disabled={sending || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} rows={1} placeholder={selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply ? 'Waiting for customer' : 'Write a reply...'} className="max-h-32 min-h-6 w-full resize-none bg-transparent text-sm leading-6 outline-none disabled:cursor-not-allowed" /></div><button type="button" onClick={() => void submitMessage()} disabled={(!draft.trim() && attachments.length === 0) || sending || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} aria-label="Send reply" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color,#0f2f57)] text-white shadow-sm transition hover:bg-[var(--primary-dark,#0c203b)] disabled:cursor-not-allowed disabled:opacity-40">{sending ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}</button></div>}</footer>
         {mobileReactionMessage && <div className="fixed inset-0 z-[110] flex items-end bg-slate-950/35 lg:hidden" onMouseDown={(event) => { if (event.target === event.currentTarget) setMobileReactionMessage(null); }}><div className="w-full rounded-t-3xl bg-white px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 shadow-2xl"><div className="mx-auto mb-4 h-1 w-10 rounded-full bg-slate-300" /><div className="mb-3 text-xs font-semibold text-slate-500">React to message</div><div className="grid grid-cols-6 gap-2">{REACTIONS.map((emoji) => { const isActive = mobileSelectedReaction === emoji; return <button key={emoji} type="button" aria-pressed={isActive} onClick={() => { void setReaction(mobileReactionMessage, isActive ? '' : emoji); setMobileReactionMessage(null); }} aria-label={isActive ? `Remove ${emoji} reaction` : `React ${emoji}`} className={`rounded-xl py-2 text-2xl ${isActive ? 'bg-[var(--primary-soft,#ebf4ff)] ring-2 ring-[var(--primary-medium,#3c5a82)]' : 'hover:bg-slate-100'}`}>{emoji}</button>; })}</div></div></div>}
         {imagePreview && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/90 p-3 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) setImagePreview(null); }}><div className="absolute right-3 top-3 flex items-center gap-2"><button type="button" onClick={() => setImageZoom((zoom) => Math.max(0.5, zoom - 0.25))} aria-label="Zoom out" className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><ZoomOut size={20} /></button><button type="button" onClick={() => setImageZoom((zoom) => Math.min(3, zoom + 0.25))} aria-label="Zoom in" className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><ZoomIn size={20} /></button><button type="button" onClick={() => setImagePreview(null)} aria-label="Close image" className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><X size={20} /></button></div><div className="max-h-full max-w-full overflow-auto"><img src={imagePreview.url} alt={imagePreview.alt} className="max-h-[88vh] max-w-[94vw] object-contain transition-transform duration-150" style={{ transform: `scale(${imageZoom})` }} /></div></div>}
         {templatesOpen && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) setTemplatesOpen(false); }}><div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl"><div className="flex items-center justify-between"><div><h3 className="text-lg font-black text-slate-900">Send a saved message</h3><p className="mt-1 text-xs text-slate-500">Choose an approved WhatsApp template.</p></div><button type="button" onClick={() => setTemplatesOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={18} /></button></div>{templatesQuery.isPending ? <div className="py-10 text-center"><Loader2 className="mx-auto animate-spin text-emerald-600" /></div> : templatesQuery.isError ? <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">Could not load templates. Try again from WhatsApp.</p> : <><label className="mt-5 block text-xs font-bold text-slate-700">Template<select value={templateSelection} onChange={(event) => { setTemplateSelection(event.target.value); setTemplateValues({}); }} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-400"><option value="">Choose a template</option>{templates.filter((template) => template.status.toLowerCase() === 'approved').map((template) => <option key={`${template.name}:${template.language}`} value={`${template.name}:${template.language}`}>{template.name} · {template.language}</option>)}</select></label>{activeTemplateFields.map((field, index) => <label key={field.key} className="mt-3 block text-xs font-bold text-slate-700">Message detail {index + 1}<input value={templateValues[field.key] || ''} onChange={(event) => setTemplateValues((current) => ({ ...current, [field.key]: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal outline-none focus:border-emerald-400" placeholder={`Value for {{${field.placeholder}}}`} /></label>)}<button type="button" disabled={!activeTemplate || activeTemplateFields.some((field) => !templateValues[field.key]?.trim()) || sendWhatsAppTemplate.isPending} onClick={() => void submitTemplate()} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white hover:bg-emerald-700 disabled:opacity-50">{sendWhatsAppTemplate.isPending && <Loader2 size={16} className="animate-spin" />}Send template</button></>}</div></div>}

@@ -1275,7 +1275,7 @@ final class MessengerApi extends BaseService
             'id' => (string) ($row['id'] ?? ''), 'mid' => (string) ($row['mid'] ?? ''), 'contactId' => (string) ($row['contact_id'] ?? ''),
             'direction' => (string) ($row['direction'] ?? ''), 'type' => (string) ($row['message_type'] ?? 'text'), 'text' => (string) ($row['message_text'] ?? ''),
             'attachmentUrl' => (string) ($row['attachment_url'] ?? ''), 'attachmentId' => (string) ($row['attachment_id'] ?? ''),
-            'spectrogramUrl' => $this->audioSpectrogramUrl($row),
+            'audioSourceUrl' => $this->audioSourceUrl($row),
             'attachments' => $attachments, 'card' => $card, 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''),
             'status' => (string) ($row['status'] ?? ''), 'errorCode' => (string) ($row['error_code'] ?? ''), 'errorMessage' => (string) ($row['error_message'] ?? ''),
             'replyToMid' => (string) ($row['reply_to_mid'] ?? ''), 'reaction' => (string) ($row['reaction'] ?? ''), 'reactionActor' => (string) ($row['reaction_actor'] ?? ''),
@@ -1283,7 +1283,7 @@ final class MessengerApi extends BaseService
         ];
     }
 
-    private function audioSpectrogramUrl(array $row): string
+    private function audioSourceUrl(array $row): string
     {
         $messageId = trim((string) ($row['id'] ?? ''));
         $tenantId = (string) (TenantContext::tenantId() ?? '');
