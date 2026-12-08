@@ -28,7 +28,7 @@ function timeLabel(value?: string | null) {
   };
   const dayDistance = Math.round((toOrdinal(new Date()) - toOrdinal(date)) / 86_400_000);
   const time = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit', hour12: true })
-    .format(date).replace(/\s(AM|PM)$/i, (_match, period: string) => ` ${period.toLowerCase().replace('am', 'a.m.').replace('pm', 'p.m.')}`);
+    .format(date).replace(/\s?(a\.m\.|p\.m\.|am|pm)$/i, (_match, period: string) => ` ${period.toUpperCase().replaceAll('.', '')}`);
   if (dayDistance === 0) return time;
   if (dayDistance === 1) return `Yesterday, ${time}`;
   const dateText = new Intl.DateTimeFormat('en-US', { timeZone: zone, month: 'short', day: 'numeric', year: 'numeric' }).format(date);
@@ -84,6 +84,7 @@ const Inbox: React.FC = () => {
   const [reactionOverrides, setReactionOverrides] = useState<Record<string, string>>({});
   const [visualViewportHeight, setVisualViewportHeight] = useState<number | null>(null);
   const [readReceiptPosition, setReadReceiptPosition] = useState<ReadReceiptPosition | null>(null);
+  const [tooltipBelowMessageId, setTooltipBelowMessageId] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<QueuedAttachment[]>([]);
   const [recording, setRecording] = useState(false);
   const [voicePreview, setVoicePreview] = useState<QueuedAttachment | null>(null);
@@ -115,6 +116,7 @@ const Inbox: React.FC = () => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const inboxRootRef = useRef<HTMLDivElement>(null);
+  const viewportFrameRef = useRef<number>(0);
   const messengerQuery = useMessengerContacts({ search, filter: unreadOnly ? 'unread' : 'all', page: 1, pageSize: PAGE_SIZE }, canMessenger && (channelFilter === 'all' || channelFilter === 'messenger'));
   const whatsappQuery = useWhatsAppContacts({ search, filter: unreadOnly ? 'unread' : 'all', page: 1, pageSize: PAGE_SIZE }, canWhatsApp && (channelFilter === 'all' || channelFilter === 'whatsapp'));
   const messengerMessages = useMessengerMessages(selected?.channel === 'messenger' ? selected.contact.id : null, selected?.channel === 'messenger');
@@ -170,17 +172,28 @@ const Inbox: React.FC = () => {
   useEffect(() => {
     const updateViewportHeight = () => {
       if (window.innerWidth >= 1024) { setVisualViewportHeight(null); return; }
-      const viewport = window.visualViewport;
       const parent = inboxRootRef.current?.parentElement;
-      if (!viewport || !parent) { setVisualViewportHeight(window.innerHeight); return; }
-      const keyboardOverlap = Math.max(0, window.innerHeight - viewport.offsetTop - viewport.height);
-      setVisualViewportHeight(Math.max(0, parent.clientHeight - keyboardOverlap));
+      if (!parent) return;
+      const active = document.activeElement;
+      const isTextEntry = active instanceof HTMLTextAreaElement || active instanceof HTMLInputElement || (active instanceof HTMLElement && active.isContentEditable);
+      const viewport = window.visualViewport;
+      const keyboardOverlap = viewport ? Math.max(0, window.innerHeight - viewport.offsetTop - viewport.height) : 0;
+      // Browser chrome can shrink the visual viewport while the keyboard is closed.
+      // Only apply an inset while a text field is focused and the viewport loss is keyboard-sized.
+      const height = isTextEntry && keyboardOverlap > 100 ? Math.max(0, parent.clientHeight - keyboardOverlap) : parent.clientHeight;
+      setVisualViewportHeight((current) => current === height ? current : height);
     };
-    updateViewportHeight();
-    window.visualViewport?.addEventListener('resize', updateViewportHeight);
-    window.visualViewport?.addEventListener('scroll', updateViewportHeight);
-    window.addEventListener('resize', updateViewportHeight);
-    return () => { window.visualViewport?.removeEventListener('resize', updateViewportHeight); window.visualViewport?.removeEventListener('scroll', updateViewportHeight); window.removeEventListener('resize', updateViewportHeight); };
+    const scheduleUpdate = () => { cancelAnimationFrame(viewportFrameRef.current); viewportFrameRef.current = requestAnimationFrame(updateViewportHeight); };
+    scheduleUpdate();
+    window.visualViewport?.addEventListener('resize', scheduleUpdate);
+    window.visualViewport?.addEventListener('scroll', scheduleUpdate);
+    window.addEventListener('resize', scheduleUpdate);
+    document.addEventListener('focusin', scheduleUpdate);
+    document.addEventListener('focusout', scheduleUpdate);
+    const parent = inboxRootRef.current?.parentElement;
+    const observer = parent && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleUpdate) : null;
+    if (parent && observer) observer.observe(parent);
+    return () => { cancelAnimationFrame(viewportFrameRef.current); observer?.disconnect(); window.visualViewport?.removeEventListener('resize', scheduleUpdate); window.visualViewport?.removeEventListener('scroll', scheduleUpdate); window.removeEventListener('resize', scheduleUpdate); document.removeEventListener('focusin', scheduleUpdate); document.removeEventListener('focusout', scheduleUpdate); };
   }, []);
   useLayoutEffect(() => {
     if (!readReceiptMessageId) { setReadReceiptPosition(null); return; }
@@ -190,11 +203,15 @@ const Inbox: React.FC = () => {
     const updatePosition = () => {
       const targetRect = target.getBoundingClientRect();
       const scrollRect = scroll.getBoundingClientRect();
-      setReadReceiptPosition({ messageId: readReceiptMessageId, conversationKey, left: targetRect.right - scrollRect.left + scroll.scrollLeft - 18, top: targetRect.bottom - scrollRect.top + scroll.scrollTop + 3 });
+      setReadReceiptPosition({ messageId: readReceiptMessageId, conversationKey, left: targetRect.right - scrollRect.left + scroll.scrollLeft - 20, top: targetRect.bottom - scrollRect.top + scroll.scrollTop + 3 });
     };
     updatePosition();
     scroll.addEventListener('scroll', updatePosition, { passive: true });
-    return () => scroll.removeEventListener('scroll', updatePosition);
+    window.addEventListener('resize', updatePosition);
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updatePosition) : null;
+    observer?.observe(scroll);
+    observer?.observe(target);
+    return () => { scroll.removeEventListener('scroll', updatePosition); window.removeEventListener('resize', updatePosition); observer?.disconnect(); };
   }, [readReceiptMessageId, conversationKey, visibleMessages.length, visualViewportHeight]);
   useEffect(() => { if (messages.length) setOptimisticMessages((current) => current.filter((local) => !messages.some((server) => server.id === local.id))); }, [messages]);
   useEffect(() => { const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') { setImagePreview(null); setMobileReactionMessage(null); setReactionPickerMessage(null); } }; window.addEventListener('keydown', onKeyDown); return () => { window.removeEventListener('keydown', onKeyDown); if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current); }; }, []);
@@ -350,7 +367,7 @@ const Inbox: React.FC = () => {
         {listPending ? <div className="space-y-2 p-2">{Array.from({ length: 7 }).map((_, index) => <div key={index} className="flex animate-pulse gap-3 rounded-xl p-3"><div className="h-11 w-11 rounded-full bg-slate-100" /><div className="flex-1 space-y-2 py-1"><div className="h-3 w-2/3 rounded bg-slate-100" /><div className="h-3 w-full rounded bg-slate-100" /></div></div>)}</div>
           : listError ? <div className="p-6 text-center"><AlertCircle className="mx-auto text-red-400" /><p className="mt-2 text-sm font-bold text-slate-700">Could not load conversations</p><button type="button" onClick={() => { messengerQuery.refetch(); whatsappQuery.refetch(); }} className="mt-3 text-xs font-bold text-[var(--primary-color,#0f2f57)]">Try again</button></div>
           : conversations.length === 0 ? <div className="px-6 py-14 text-center"><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400"><MessageCircle size={22} /></div><p className="mt-4 text-sm font-bold text-slate-700">No conversations found</p><p className="mt-1 text-xs leading-relaxed text-slate-400">New Messenger and WhatsApp messages will appear here.</p></div>
-          : conversations.map(({ channel, contact }) => { const isSelected = selected?.channel === channel && selected.contact.id === contact.id; const channelIcon = channel === 'messenger' ? '/channel-icons/messenger.png' : '/channel-icons/whatsapp.png'; return <button key={`${channel}:${contact.id}`} type="button" onClick={() => { setSelected({ channel, contact }); setDraft(''); setSendError(''); }} aria-current={isSelected ? 'true' : undefined} className={`relative flex w-full items-center gap-3 p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isSelected ? 'bg-[var(--primary-soft,#ebf4ff)]' : contact.unreadCount ? 'bg-white hover:bg-slate-50/80' : 'bg-slate-100/60 hover:bg-slate-50/80'}`}>
+          : conversations.map(({ channel, contact }) => { const isSelected = selected?.channel === channel && selected.contact.id === contact.id; const channelIcon = channel === 'messenger' ? '/channel-icons/messenger.png' : '/channel-icons/whatsapp.png'; return <button key={`${channel}:${contact.id}`} type="button" onClick={() => { setSelected({ channel, contact }); setDraft(''); setSendError(''); }} aria-current={isSelected ? 'true' : undefined} className={`relative flex w-full items-center gap-3 p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isSelected ? 'bg-slate-200/80' : contact.unreadCount ? 'bg-white hover:bg-slate-50/80' : 'bg-slate-100/60 hover:bg-slate-50/80'}`}>
             <div className="relative mt-0.5 shrink-0">{'profilePictureUrl' in contact && contact.profilePictureUrl ? <img src={contact.profilePictureUrl} alt="" className="h-10 w-10 rounded-full object-cover" /> : <div className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200/80 bg-slate-100 text-xs font-semibold text-slate-500">{initials(contact.name)}</div>}<img src={channelIcon} alt={channelLabel(channel)} className="absolute -bottom-1 -right-1 h-5 w-5 rounded-full border-2 border-white object-cover" /></div>
             <div className="flex min-w-0 flex-1 flex-col gap-1"><div className="flex items-center justify-between gap-2"><p className="truncate text-xs font-bold text-slate-900">{contact.name}</p><div className="flex shrink-0 items-center gap-1.5"><span className="font-mono text-[10px] text-slate-400">{timeLabel(contact.lastMessageAt)}</span>{contact.unreadCount > 0 && <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--primary-color,#0f2f57)] px-1 text-[9px] font-bold text-white">{contact.unreadCount > 99 ? '99+' : contact.unreadCount}</span>}</div></div><p className={`truncate text-xs leading-snug ${contact.unreadCount ? 'font-bold text-slate-900' : 'text-slate-500'}`}>{contact.lastMessagePreview || (channel === 'whatsapp' ? (contact as WhatsAppContact).phoneNumber : 'Conversation')}</p></div>
           </button>; })}
@@ -373,11 +390,11 @@ const Inbox: React.FC = () => {
           const previousDate = index > 0 && messages[index - 1].messageAt ? new Date(messages[index - 1].messageAt!) : null;
           const showTimeDivider = Boolean(date && previousDate && !Number.isNaN(date.getTime()) && date.getTime() - previousDate.getTime() >= 15 * 60 * 1000);
           const reactionButton = <button type="button" onClick={(event) => { event.stopPropagation(); setReactionPickerMessage(reactionPickerMessage === message.id ? null : message.id); }} aria-label="Add reaction" title="React" className="rounded-full bg-white p-2 text-slate-500 shadow-md ring-1 ring-slate-200 transition hover:text-[var(--primary-color,#0f2f57)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]"><Heart size={16} /></button>;
-          return <React.Fragment key={message.id}>{showTimeDivider && <div className="py-2 text-center text-[11px] font-medium text-slate-400">{timeLabel(message.messageAt)}</div>}<div className={`group relative flex items-center gap-2 ${outgoing ? 'justify-end' : 'justify-start'}`} onMouseEnter={() => setActiveReactionMessage(message.id)} onMouseLeave={() => { setActiveReactionMessage((id) => id === message.id ? null : id); setReactionPickerMessage((id) => id === message.id ? null : id); }} onTouchStart={() => { longPressedRef.current = false; longPressTimerRef.current = window.setTimeout(() => { longPressedRef.current = true; setMobileReactionMessage(message); }, 500); }} onTouchEnd={() => { if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current); }} onTouchMove={() => { if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current); }} onClick={() => { if (longPressedRef.current) { longPressedRef.current = false; return; } setMobileTimeMessage((id) => id === message.id ? null : message.id); }}>
+          return <React.Fragment key={message.id}>{showTimeDivider && <div className="py-2 text-center text-[11px] font-medium text-slate-400">{timeLabel(message.messageAt)}</div>}<div className={`group relative flex items-center ${outgoing ? 'justify-end' : 'justify-start'}`} onMouseEnter={(event) => { setActiveReactionMessage(message.id); const scrollRect = scrollRef.current?.getBoundingClientRect(); setTooltipBelowMessageId(scrollRect && event.currentTarget.getBoundingClientRect().top - scrollRect.top < 40 ? message.id : null); }} onMouseLeave={() => { setActiveReactionMessage((id) => id === message.id ? null : id); setReactionPickerMessage((id) => id === message.id ? null : id); setTooltipBelowMessageId((id) => id === message.id ? null : id); }} onTouchStart={() => { longPressedRef.current = false; longPressTimerRef.current = window.setTimeout(() => { longPressedRef.current = true; setMobileReactionMessage(message); }, 500); }} onTouchEnd={() => { if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current); }} onTouchMove={() => { if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current); }} onClick={() => { if (longPressedRef.current) { longPressedRef.current = false; return; } setMobileTimeMessage((id) => id === message.id ? null : message.id); }}>
             {mobileTimeMessage === message.id && <div className="absolute -top-7 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap text-[11px] font-medium text-slate-500 lg:hidden">{timeLabel(message.messageAt)}</div>}
-            <div className={`hidden shrink-0 transition-opacity lg:block ${outgoing ? 'order-first' : 'order-last'} ${activeReactionMessage === message.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>{reactionButton}</div>
             <div data-inbox-message-id={message.id} className="relative max-w-[84%] sm:max-w-[70%]">
-              {activeReactionMessage === message.id && reactionPickerMessage !== message.id && <div role="tooltip" className={`absolute -top-7 z-10 whitespace-nowrap rounded-md bg-slate-800 px-2 py-1 text-[10px] font-medium text-white shadow ${outgoing ? 'right-0' : 'left-0'}`}>{timeLabel(message.messageAt)}</div>}
+              {activeReactionMessage === message.id && reactionPickerMessage !== message.id && <div role="tooltip" className={`absolute z-10 whitespace-nowrap rounded-md bg-slate-800 px-2 py-1 text-[10px] font-medium text-white shadow ${tooltipBelowMessageId === message.id ? 'top-full mt-1' : '-top-7'} ${outgoing ? 'right-0' : 'left-0'}`}>{timeLabel(message.messageAt)}</div>}
+              <div className={`absolute top-1/2 z-10 hidden -translate-y-1/2 transition-opacity lg:block ${outgoing ? 'right-full mr-2' : 'left-full ml-2'} ${activeReactionMessage === message.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}>{reactionButton}</div>
               <div className={`inbox-message-body rounded-2xl px-3.5 py-2.5 shadow-sm ${outgoing ? 'rounded-br-md bg-[var(--primary-color,#0f2f57)] text-white' : 'rounded-bl-md border border-slate-100 bg-white text-slate-800'}`}>
                 {isImage ? <button type="button" onClick={(event) => { event.stopPropagation(); setImagePreview({ url: mediaUrl!, alt: shownBody || 'Shared image' }); setImageZoom(1); }} className="block cursor-zoom-in"><img src={mediaUrl!} alt={shownBody || 'Shared image'} className="max-h-72 max-w-full rounded-xl object-contain" /></button> : isAudio ? <AudioMessagePlayer src={mediaUrl!} outgoing={outgoing} /> : mediaUrl ? <a href={mediaUrl} target="_blank" rel="noreferrer" className={`mb-2 flex items-center gap-2 rounded-xl p-2 text-xs font-bold ${outgoing ? 'bg-white/15' : 'bg-slate-50'}`}><FileText size={17} />{'fileName' in message ? message.fileName || 'Open attachment' : 'Open attachment'}</a> : null}
                 {shownBody && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{shownBody}</p>}{!shownBody && !mediaUrl && <p className="text-sm">{messagePreview(message)}</p>}
