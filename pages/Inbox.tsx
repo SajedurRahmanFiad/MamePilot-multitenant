@@ -317,8 +317,8 @@ const Inbox: React.FC = () => {
         pendingId = addOptimisticMessage(text);
         setDraft('');
         const sent = selected.channel === 'messenger'
-          ? await sendMessenger.mutateAsync({ contactId: selected.contact.id, text, replyToMid: replyTarget?.mid || undefined })
-          : await sendWhatsApp.mutateAsync({ contactId: selected.contact.id, text, replyToMessageId: replyTarget?.waMessageId || undefined });
+          ? await sendMessenger.mutateAsync({ contactId: selected.contact.id, text, replyToMid: replyTarget && 'mid' in replyTarget ? replyTarget.mid || undefined : undefined })
+          : await sendWhatsApp.mutateAsync({ contactId: selected.contact.id, text, replyToMessageId: replyTarget && 'waMessageId' in replyTarget ? replyTarget.waMessageId || undefined : undefined });
         settleOptimisticMessage(pendingId, sent as InboxMessage);
         pendingId = '';
       }
@@ -326,8 +326,8 @@ const Inbox: React.FC = () => {
         pendingId = addOptimisticMessage('', item);
         const dataUrl = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result || '')); reader.onerror = () => reject(reader.error); reader.readAsDataURL(item.file); });
         const sent = selected.channel === 'messenger'
-          ? await sendMessengerMedia.mutateAsync({ contactId: selected.contact.id, dataUrl, fileName: item.file.name, mimeType: item.file.type || 'application/octet-stream', replyToMid: replyTarget?.mid || undefined })
-          : await sendWhatsAppMedia.mutateAsync({ contactId: selected.contact.id, dataUrl, fileName: item.file.name, mimeType: item.file.type || 'application/octet-stream', replyToMessageId: replyTarget?.waMessageId || undefined });
+          ? await sendMessengerMedia.mutateAsync({ contactId: selected.contact.id, dataUrl, fileName: item.file.name, mimeType: item.file.type || 'application/octet-stream', replyToMid: replyTarget && 'mid' in replyTarget ? replyTarget.mid || undefined : undefined })
+          : await sendWhatsAppMedia.mutateAsync({ contactId: selected.contact.id, dataUrl, fileName: item.file.name, mimeType: item.file.type || 'application/octet-stream', replyToMessageId: replyTarget && 'waMessageId' in replyTarget ? replyTarget.waMessageId || undefined : undefined });
         settleOptimisticMessage(pendingId, sent as InboxMessage);
         pendingId = '';
         URL.revokeObjectURL(item.previewUrl);
