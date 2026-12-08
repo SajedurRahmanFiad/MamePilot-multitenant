@@ -98,6 +98,10 @@ function errorText(error: unknown) {
   return value && !/api|webhook|credential|token|configured|http|meta|graph/i.test(value) ? value : 'The message could not be sent. Please try again.';
 }
 async function extractAudioSpectrogram(src: string): Promise<number[][]> {
+  const source = new URL(src, window.location.href);
+  // Browser audio playback can use a cross-origin URL, but reading its samples
+  // for visualization requires CORS permission from that media host.
+  if (source.origin !== window.location.origin) throw new Error('Cross-origin audio cannot be analyzed in the browser.');
   const response = await fetch(src, { credentials: 'same-origin' });
   if (!response.ok) throw new Error('Voice audio is unavailable.');
   const bytes = await response.arrayBuffer();
@@ -302,7 +306,7 @@ const Inbox: React.FC = () => {
     typingKeyRef.current = null;
     if (key?.startsWith('messenger:')) {
       const contactId = key.slice('messenger:'.length);
-      void sendMessengerTyping.mutateAsync({ contactId, senderAction: 'typing_off' }).catch(() => undefined);
+      void sendMessengerTyping.mutateAsync({ contactId, senderAction: 'typing_off' }).catch((error) => console.warn('Messenger typing_off failed:', error));
     }
   };
   const startOrRefreshTyping = () => {
@@ -314,11 +318,11 @@ const Inbox: React.FC = () => {
       const sendOn = () => selected.channel === 'messenger'
         ? sendMessengerTyping.mutateAsync({ contactId: selected.contact.id, senderAction: 'typing_on' })
         : sendWhatsAppTyping.mutateAsync({ contactId: selected.contact.id });
-      void sendOn().catch(() => undefined);
-      typingRefreshTimerRef.current = window.setInterval(() => { void sendOn().catch(() => undefined); }, selected.channel === 'messenger' ? 10000 : 15000);
+      void sendOn().catch((error) => console.warn(`${selected.channel} typing indicator failed:`, error));
+      typingRefreshTimerRef.current = window.setInterval(() => { void sendOn().catch((error) => console.warn(`${selected.channel} typing indicator refresh failed:`, error)); }, selected.channel === 'messenger' ? 10000 : 15000);
     }
     if (typingStopTimerRef.current !== null) window.clearTimeout(typingStopTimerRef.current);
-    typingStopTimerRef.current = window.setTimeout(stopTyping, 1300);
+    typingStopTimerRef.current = window.setTimeout(stopTyping, 4000);
   };
   useEffect(() => () => stopTyping(), [selected?.channel, selected?.contact.id]);
 

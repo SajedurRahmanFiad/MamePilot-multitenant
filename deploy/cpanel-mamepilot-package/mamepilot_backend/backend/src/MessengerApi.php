@@ -451,14 +451,28 @@ final class MessengerApi extends BaseService
         if (strlen($bytes) > self::MAX_MEDIA_BYTES) throw new RuntimeException('Messenger attachments in this inbox are limited to 25 MB.');
         $type = $this->mediaMessageType($mime);
         $settings = $this->requireConfiguredSettings();
+        // Validate and keep a local playable copy before Meta accepts the send.
+        // A local file error must never turn an already-delivered message into a
+        // client-visible failure that encourages the operator to send it again.
+        $localUrl = $this->saveUploadedFileFromDataUrl('data:' . $mime . ';base64,' . base64_encode($bytes), 'messenger', $fileName);
         $attachmentId = $this->uploadAttachment($bytes, $mime, $fileName, $type, $settings);
         $replyToMid = $this->validReplyMid($contact, $params['replyToMid'] ?? null);
         $response = $this->sendMessagePayload($contact, [
             'attachment' => ['type' => $type, 'payload' => ['attachment_id' => $attachmentId]],
         ], $replyToMid);
         $mid = (string) (($response['message_id'] ?? '') ?: $this->uuid4());
-        $localUrl = $this->saveUploadedFileFromDataUrl('data:' . $mime . ';base64,' . base64_encode($bytes), 'messenger', $fileName);
-        return $this->mapMessage($this->storeOutboundMessage($contact, $mid, $type, '', $localUrl, $attachmentId, $mime, 'sent', $user['id'] ?? null, $replyToMid, $fileName));
+        try {
+            return $this->mapMessage($this->storeOutboundMessage($contact, $mid, $type, '', $localUrl, $attachmentId, $mime, 'sent', $user['id'] ?? null, $replyToMid, $fileName));
+        } catch (\Throwable $exception) {
+            error_log('[MessengerApi] Meta accepted outbound media message but local persistence failed: ' . $exception->getMessage());
+            $now = $this->database->nowUtc();
+            return $this->mapMessage([
+                'id' => $this->uuid4(), 'mid' => $mid, 'contact_id' => (string) $contact['id'], 'direction' => 'outbound',
+                'message_type' => $type, 'message_text' => '', 'attachment_url' => $localUrl, 'attachment_id' => $attachmentId,
+                'media_mime_type' => $mime, 'file_name' => $fileName, 'status' => 'sent', 'reply_to_mid' => $replyToMid,
+                'message_at' => $now, 'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
     }
 
     public function sendMessengerQuickReplies(array $params): array

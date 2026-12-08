@@ -565,6 +565,9 @@ abstract class BaseService
         if ($mimeType === 'image/pjpeg') $mimeType = 'image/jpeg';
         $mimeAliasMatches = ($mimeType === 'audio/x-wav' && $detectedMime === 'audio/wav')
             || ($mimeType === 'audio/wav' && $detectedMime === 'audio/x-wav')
+            // finfo reports audio-only MP4/M4A containers as video/mp4 on some hosts.
+            || ($mimeType === 'audio/mp4' && $detectedMime === 'video/mp4')
+            || ($mimeType === 'video/mp4' && $detectedMime === 'audio/mp4')
             || ($mimeType === 'text/csv' && $detectedMime === 'text/plain');
         if ($mimeType !== $detectedMime && !$mimeAliasMatches) {
             throw new \RuntimeException('The uploaded file type does not match its contents. Please select the file again.');
