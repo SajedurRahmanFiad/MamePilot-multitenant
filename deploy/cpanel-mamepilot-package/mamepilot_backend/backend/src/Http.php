@@ -127,6 +127,21 @@ final class Http
             self::error(400, self::safeErrorMessage($message), ['code' => 'ACTION_NOT_COMPLETED'] + $debug);
             return;
         }
+        if ($exception instanceof \PDOException) {
+            $sqlState = (string) ($exception->errorInfo[0] ?? $exception->getCode());
+            if (preg_match('/^42S02|^42S22|^42P01|^42703/', $sqlState)) {
+                self::error(500, 'The server data setup is out of date. Ask an administrator to apply the latest database update.', ['code' => 'DATABASE_SCHEMA_OUTDATED', 'requestId' => $requestId] + $debug);
+                return;
+            }
+            if (preg_match('/^23/', $sqlState)) {
+                self::error(409, 'This change conflicts with existing records. Check linked records and try again.', ['code' => 'DATA_CONFLICT', 'requestId' => $requestId] + $debug);
+                return;
+            }
+            if (preg_match('/^08/', $sqlState)) {
+                self::error(503, 'The server could not reach its data store. Please try again shortly.', ['code' => 'DATA_STORE_UNAVAILABLE', 'requestId' => $requestId] + $debug);
+                return;
+            }
+        }
         self::error(500, self::GENERIC_ERROR, ['code' => 'SERVER_ERROR', 'requestId' => $requestId] + $debug);
     }
 

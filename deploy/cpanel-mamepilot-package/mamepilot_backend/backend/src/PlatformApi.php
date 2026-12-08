@@ -57,9 +57,12 @@ final class PlatformApi
         $this->authorize('platform.settings.manage');
         $settings = (new CentralPlatformSettings($this->config))->all();
         if (isset($settings['metaMessaging'])) {
-            $settings['metaMessaging']['hasAppSecret'] = trim((string) ($settings['metaMessaging']['appSecret'] ?? '')) !== '';
+            foreach (['messengerAppSecret', 'whatsappAppSecret'] as $secretField) {
+                $settings['metaMessaging']['has' . ucfirst($secretField)] = trim((string) ($settings['metaMessaging'][$secretField] ?? '')) !== '';
+                $settings['metaMessaging'][$secretField] = '';
+            }
             $settings['metaMessaging']['hasVerifyToken'] = trim((string) ($settings['metaMessaging']['verifyToken'] ?? '')) !== '';
-            $settings['metaMessaging']['appSecret'] = '';
+            unset($settings['metaMessaging']['appSecret']);
             $settings['metaMessaging']['verifyToken'] = '';
         }
         return ['settings' => $settings];
@@ -79,7 +82,7 @@ final class PlatformApi
             'fraudChecker' => ['provider', 'apiKey', 'fraudspyApiKey'],
             'email' => ['recipientEmail', 'smtpHost', 'smtpPort', 'smtpUsername', 'smtpPassword', 'smtpEncryption', 'senderEmail', 'senderName'],
             'llmSettings' => ['configurations', 'assignments', 'multimodalConfigurations', 'multimodalAssignment'],
-            'metaMessaging' => ['appId', 'appSecret', 'messengerConfigId', 'whatsappConfigId', 'verifyToken', 'graphVersion'],
+            'metaMessaging' => ['messengerAppId', 'messengerAppSecret', 'whatsappAppId', 'whatsappAppSecret', 'messengerConfigId', 'whatsappConfigId', 'verifyToken', 'graphVersion'],
         ];
         $value = array_intersect_key($value, array_fill_keys($fields[$key], true));
         if ($key === 'maintenance') {
@@ -97,17 +100,20 @@ final class PlatformApi
         if ($key === 'metaMessaging') {
             $shared = new CentralPlatformSettings($this->config);
             $previous = $shared->get('metaMessaging') ?? [];
-            foreach (['appId', 'appSecret', 'messengerConfigId', 'whatsappConfigId', 'verifyToken', 'graphVersion'] as $field) {
+            foreach (['messengerAppId' => 'appId', 'whatsappAppId' => 'appId', 'messengerAppSecret' => 'appSecret', 'whatsappAppSecret' => 'appSecret'] as $newField => $oldField) {
+                if (!isset($previous[$newField]) && trim((string) ($value[$newField] ?? '')) === '' && trim((string) ($previous[$oldField] ?? '')) !== '') $value[$newField] = $previous[$oldField];
+            }
+            foreach (['messengerAppId', 'messengerAppSecret', 'whatsappAppId', 'whatsappAppSecret', 'messengerConfigId', 'whatsappConfigId', 'verifyToken', 'graphVersion'] as $field) {
                 $submitted = trim((string) ($value[$field] ?? ''));
                 if ($submitted !== '') $value[$field] = $submitted;
                 elseif (isset($previous[$field])) $value[$field] = $previous[$field];
                 else unset($value[$field]);
             }
-            foreach (['appId', 'messengerConfigId', 'whatsappConfigId'] as $field) {
+            foreach (['messengerAppId', 'whatsappAppId', 'messengerConfigId', 'whatsappConfigId'] as $field) {
                 if (isset($value[$field]) && preg_match('/^\d{5,32}$/', (string) $value[$field]) !== 1) throw new RuntimeException('Meta App ID and product configuration IDs must be numeric IDs.');
             }
             if (isset($value['verifyToken']) && strlen((string) $value['verifyToken']) > 255) throw new RuntimeException('Webhook verify token is too long.');
-            $value['graphVersion'] = preg_match('/^v\d+\.\d+$/', (string) ($value['graphVersion'] ?? '')) ? $value['graphVersion'] : 'v26.0';
+            $value['graphVersion'] = preg_match('/^v\d+\.\d+$/', (string) ($value['graphVersion'] ?? '')) ? $value['graphVersion'] : 'v27.0';
         }
         (new CentralPlatformSettings($this->config))->save($key, $value, (string) $admin['id']);
         $this->audit('save_platform_shared_setting', '', ['setting' => $key]);

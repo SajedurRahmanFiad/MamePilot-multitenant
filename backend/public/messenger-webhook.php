@@ -60,7 +60,7 @@ try {
     $result = null;
     if ($centralMode) {
         $shared = (new CentralPlatformSettings($config))->get('metaMessaging') ?? [];
-        $secret = trim((string) ($shared['appSecret'] ?? $config->get('CENTRAL_MESSENGER_APP_SECRET', $config->get('MESSENGER_APP_SECRET', ''))));
+        $secret = trim((string) ($shared['messengerAppSecret'] ?? $shared['appSecret'] ?? $config->get('CENTRAL_MESSENGER_APP_SECRET', $config->get('MESSENGER_APP_SECRET', ''))));
         $signature = trim((string) ($_SERVER['HTTP_X_HUB_SIGNATURE_256'] ?? ''));
         if ($secret === '' || $signature === '' || !hash_equals('sha256=' . hash_hmac('sha256', (string) $rawBody, $secret), $signature)) {
             throw new RuntimeException('Invalid Messenger webhook signature.');

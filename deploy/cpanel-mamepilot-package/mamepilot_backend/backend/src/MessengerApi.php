@@ -60,8 +60,8 @@ final class MessengerApi extends BaseService
         $code = trim((string) ($params['code'] ?? ''));
         if ($code === '' || strlen($code) > 4096) throw new RuntimeException('Meta did not return a valid Messenger login code. Try connecting again.');
         $shared = $this->centralSharedSetting('metaMessaging') ?? [];
-        $appId = trim((string) ($shared['appId'] ?? ''));
-        $appSecret = trim((string) ($shared['appSecret'] ?? ''));
+        $appId = trim((string) ($shared['messengerAppId'] ?? $shared['appId'] ?? ''));
+        $appSecret = trim((string) ($shared['messengerAppSecret'] ?? $shared['appSecret'] ?? ''));
         if ($appId === '' || $appSecret === '' || trim((string) ($shared['messengerConfigId'] ?? '')) === '') {
             throw new RuntimeException('Messenger Login for Business is not configured by the platform administrator yet.');
         }
@@ -726,7 +726,8 @@ final class MessengerApi extends BaseService
         }
         $shared = $this->centralSharedSetting('metaMessaging');
         if (is_array($shared)) {
-            foreach (['appSecret' => 'app_secret', 'verifyToken' => 'verify_token', 'graphVersion' => 'graph_version'] as $source => $column) {
+            foreach (['messengerAppSecret' => 'app_secret', 'verifyToken' => 'verify_token', 'graphVersion' => 'graph_version'] as $source => $column) {
+                if ($source === 'messengerAppSecret' && trim((string) ($shared[$source] ?? '')) === '') $source = 'appSecret';
                 if (trim((string) ($shared[$source] ?? '')) !== '') $row[$column] = $shared[$source];
             }
         }
@@ -749,7 +750,7 @@ final class MessengerApi extends BaseService
             'hasPageAccessToken' => trim((string) ($settings['page_access_token'] ?? '')) !== '',
             'hasMetaSecrets' => trim((string) ($settings['verify_token'] ?? '')) !== '' && trim((string) ($settings['app_secret'] ?? '')) !== '',
             'graphVersion' => $this->normalizeGraphVersion($settings['graph_version'] ?? self::DEFAULT_GRAPH_VERSION),
-            'loginAppId' => (string) (($this->centralSharedSetting('metaMessaging')['appId'] ?? '') ?: ''),
+            'loginAppId' => (string) (($this->centralSharedSetting('metaMessaging')['messengerAppId'] ?? $this->centralSharedSetting('metaMessaging')['appId'] ?? '') ?: ''),
             'loginConfigId' => (string) (($this->centralSharedSetting('metaMessaging')['messengerConfigId'] ?? '') ?: ''),
             'pageName' => (string) ($settings['page_name'] ?? ''),
             'pageUsername' => (string) ($settings['page_username'] ?? ''),

@@ -1907,6 +1907,9 @@ final class DataManagementApi extends BaseService
         $data['id'] = $requestedId !== '' ? $requestedId : $this->uuid4();
         $data['created_at'] = $data['created_at'] ?? $now;
         $data['updated_at'] = $now;
+        if ($table === 'orders') {
+            $data['status_changed_at'] = $data['status_changed_at'] ?? $now;
+        }
         $this->insertRow($table, $data);
         return 'created';
     }

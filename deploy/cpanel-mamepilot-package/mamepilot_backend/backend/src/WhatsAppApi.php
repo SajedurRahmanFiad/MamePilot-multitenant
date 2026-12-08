@@ -808,12 +808,14 @@ final class WhatsAppApi extends BaseService
         $shared = $this->centralSharedSetting('metaMessaging');
         if (is_array($shared)) {
             foreach ([
-                'appId' => 'embedded_signup_app_id',
+                'whatsappAppId' => 'embedded_signup_app_id',
                 'whatsappConfigId' => 'embedded_signup_config_id',
-                'appSecret' => 'app_secret',
+                'whatsappAppSecret' => 'app_secret',
                 'verifyToken' => 'verify_token',
                 'graphVersion' => 'graph_version',
             ] as $source => $column) {
+                if ($source === 'whatsappAppId' && trim((string) ($shared[$source] ?? '')) === '') $source = 'appId';
+                if ($source === 'whatsappAppSecret' && trim((string) ($shared[$source] ?? '')) === '') $source = 'appSecret';
                 if (trim((string) ($shared[$source] ?? '')) !== '') $row[$column] = $shared[$source];
             }
         }
