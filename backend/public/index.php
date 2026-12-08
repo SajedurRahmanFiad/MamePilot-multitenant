@@ -139,6 +139,9 @@ try {
                 'username' => (string) $resolved['infrastructure']['database_username'],
                 'password' => (string) ($resolved['infrastructure']['password'] ?? ''),
             ]);
+            if ($action === 'serveMessengerAudio') {
+                \App\MessengerAudioResponse::serve($database, $config, $payload);
+            }
         }
     }
     try {

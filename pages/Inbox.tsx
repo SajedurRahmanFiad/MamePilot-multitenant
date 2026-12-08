@@ -147,7 +147,7 @@ async function extractAudioSpectrogram(src: string): Promise<number[][]> {
     await context.close().catch(() => undefined);
   }
 }
-const AudioMessagePlayer: React.FC<{ src: string; outgoing: boolean }> = ({ src, outgoing }) => {
+const AudioMessagePlayer: React.FC<{ src: string; spectrogramSrc?: string; outgoing: boolean }> = ({ src, spectrogramSrc, outgoing }) => {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
@@ -158,9 +158,9 @@ const AudioMessagePlayer: React.FC<{ src: string; outgoing: boolean }> = ({ src,
   useEffect(() => {
     let active = true;
     setSpectrum([]);
-    void extractAudioSpectrogram(src).then((result) => { if (active) setSpectrum(result); }).catch(() => undefined);
+    void extractAudioSpectrogram(spectrogramSrc || src).then((result) => { if (active) setSpectrum(result); }).catch(() => undefined);
     return () => { active = false; };
-  }, [src]);
+  }, [src, spectrogramSrc]);
   return <div className="flex w-full min-w-0 max-w-[320px] items-center gap-2" onClick={(event) => event.stopPropagation()}>
     <audio ref={audioRef} src={src} preload="none" className="hidden" onLoadedMetadata={(event) => { setDuration(event.currentTarget.duration || 0); setPlayError(false); }} onError={() => { setPlaying(false); setPlayError(true); }} onTimeUpdate={(event) => setCurrent(event.currentTarget.currentTime)} onPlay={() => { setPlayError(false); setPlaying(true); }} onPause={() => setPlaying(false)} onEnded={() => { setPlaying(false); setCurrent(0); if (audioRef.current) audioRef.current.currentTime = 0; }} />
     <button type="button" onClick={async () => { const audio = audioRef.current; if (!audio) return; if (!audio.paused) { audio.pause(); return; } setPlayError(false); try { await audio.play(); } catch (error) { if (error instanceof DOMException && error.name === 'AbortError') return; setPlaying(false); setPlayError(true); } }} aria-label={playing ? 'Pause voice message' : 'Play voice message'} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${outgoing ? 'bg-white/15 text-white' : 'bg-[var(--primary-color,#0f2f57)] text-white'}`}>{playing ? <Pause size={16} /> : <Play size={16} />}</button>
@@ -236,6 +236,7 @@ const Inbox: React.FC = () => {
   const typingStopTimerRef = useRef<number | null>(null);
   const typingRefreshTimerRef = useRef<number | null>(null);
   const typingKeyRef = useRef<string | null>(null);
+  const sentBlobUrlsRef = useRef<Set<string>>(new Set());
   const inboxRootRef = useRef<HTMLDivElement>(null);
   const viewportFrameRef = useRef<number>(0);
   const messengerQuery = useMessengerContacts({ search, filter: unreadOnly ? 'unread' : 'all', page: 1, pageSize: PAGE_SIZE }, canMessenger && (channelFilter === 'all' || channelFilter === 'messenger'));
@@ -367,7 +368,7 @@ const Inbox: React.FC = () => {
     observer.observe(flow);
     return () => observer.disconnect();
   }, [selected?.channel, selectedId, messageQuery.isPending]);
-  useEffect(() => { setActiveReactionMessage(null); setReactionPickerMessage(null); setMobileReactionMessage(null); setMobileTimeMessage(null); setReplyTarget(null); setVoicePreview(null); setVoiceSendBlocked(false); setOptimisticMessages([]); setReactionOverrides({}); lastSeenInboundRef.current = null; }, [selected?.channel, selectedId]);
+  useEffect(() => { sentBlobUrlsRef.current.forEach((url) => URL.revokeObjectURL(url)); sentBlobUrlsRef.current.clear(); setActiveReactionMessage(null); setReactionPickerMessage(null); setMobileReactionMessage(null); setMobileTimeMessage(null); setReplyTarget(null); setVoicePreview(null); setVoiceSendBlocked(false); setOptimisticMessages([]); setReactionOverrides({}); lastSeenInboundRef.current = null; }, [selected?.channel, selectedId]);
   useEffect(() => {
     const updateViewportHeight = () => {
       if (window.innerWidth >= 1024) { setVisualViewportHeight(null); return; }
@@ -438,7 +439,13 @@ const Inbox: React.FC = () => {
         const sent = selected.channel === 'messenger'
           ? await sendMessengerMedia.mutateAsync({ contactId: selected.contact.id, dataUrl, fileName: item.file.name, mimeType: item.file.type || 'application/octet-stream', replyToMid: replyTarget && 'mid' in replyTarget ? replyTarget.mid || undefined : undefined })
           : await sendWhatsAppMedia.mutateAsync({ contactId: selected.contact.id, dataUrl, fileName: item.file.name, mimeType: item.file.type || 'application/octet-stream', replyToMessageId: replyTarget && 'waMessageId' in replyTarget ? replyTarget.waMessageId || undefined : undefined });
-        settleOptimisticMessage(pendingId, sent as InboxMessage);
+        const sentMessage = sent as InboxMessage;
+        if (selected.channel === 'messenger' && item.voice && !(sentMessage as MessengerMessage).attachmentUrl) {
+          const localAudioUrl = URL.createObjectURL(item.file);
+          sentBlobUrlsRef.current.add(localAudioUrl);
+          (sentMessage as MessengerMessage).attachmentUrl = localAudioUrl;
+        }
+        settleOptimisticMessage(pendingId, sentMessage);
         pendingId = '';
         URL.revokeObjectURL(item.previewUrl);
         if (item.voice) setVoicePreview(null);
@@ -596,6 +603,7 @@ const Inbox: React.FC = () => {
         <div ref={scrollRef} onScroll={(event) => { if (initialScrollPendingRef.current) return; const element = event.currentTarget; stickToBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64; }} className="relative min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8">{messageQuery.isPending ? <div className="flex h-full items-center justify-center"><Loader2 className="animate-spin text-[var(--primary-color,#0f2f57)]" /></div> : messageQuery.isError ? <div className="mx-auto mt-8 max-w-md rounded-2xl bg-white p-5 text-center shadow-sm"><AlertCircle className="mx-auto text-red-400" /><p className="mt-2 text-sm font-bold text-red-700">Messages could not be loaded</p><button type="button" onClick={() => messageQuery.refetch()} className="mt-2 text-xs font-bold text-[var(--primary-color,#0f2f57)]">Try again</button></div> : visibleMessages.length === 0 ? <div className="flex h-full items-center justify-center text-sm text-slate-400">No messages yet. Send the first reply below.</div> : <div ref={messageFlowRef} className="mx-auto max-w-3xl space-y-3">{visibleMessages.map((message, index) => {
           const outgoing = message.direction === 'outbound';
           const mediaUrl = 'mediaUrl' in message ? message.mediaUrl : message.attachmentUrl;
+          const spectrogramSrc = selected.channel === 'messenger' && message.type === 'audio' ? (message as MessengerMessage).spectrogramUrl : undefined;
           const caption = 'caption' in message ? message.caption : '';
           const body = message.text || caption;
           const isImage = Boolean(mediaUrl && (message.type === 'image' || message.mimeType?.startsWith('image/')));
@@ -617,7 +625,7 @@ const Inbox: React.FC = () => {
               </div>
               <div className={`inbox-message-body ${isImage || isAudio ? '' : `rounded-xl px-3.5 py-2.5 shadow-sm ${outgoing ? 'rounded-br-sm bg-[var(--primary-color,#0f2f57)] text-white' : 'rounded-bl-sm border border-slate-100 bg-white text-slate-800'}`}`} onMouseEnter={(event) => { setActiveReactionMessage(message.id); const scrollRect = scrollRef.current?.getBoundingClientRect(); setTooltipBelowMessageId(scrollRect && event.currentTarget.getBoundingClientRect().top - scrollRect.top < 40 ? message.id : null); }} onMouseLeave={() => { setActiveReactionMessage((id) => id === message.id ? null : id); setTooltipBelowMessageId((id) => id === message.id ? null : id); }} onPointerDown={(event) => { if (event.button !== 0 || (event.target as HTMLElement).closest('button,input,a')) return; dragStartRef.current = { id: message.id, x: event.clientX, outgoing, target: event.currentTarget }; dragDistanceRef.current = 0; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={(event) => { const start = dragStartRef.current; if (!start || start.id !== message.id) return; const raw = event.clientX - start.x; const signed = start.outgoing ? Math.min(0, raw) : Math.max(0, raw); dragDistanceRef.current = signed; const resisted = Math.sign(signed) * Math.min(78, 78 * (1 - Math.exp(-Math.abs(signed) / 58))); setDraggedMessageId(message.id); setDragOffset(resisted); }} onPointerUp={() => { const start = dragStartRef.current; if (start?.id === message.id && Math.abs(dragDistanceRef.current) >= 72) setReplyTarget(message); dragStartRef.current = null; dragDistanceRef.current = 0; setDraggedMessageId(null); setDragOffset(0); }} onPointerCancel={() => { dragStartRef.current = null; dragDistanceRef.current = 0; setDraggedMessageId(null); setDragOffset(0); }} style={{ transform: draggedMessageId === message.id ? `translateX(${dragOffset}px)` : undefined, transition: draggedMessageId === message.id ? 'none' : 'transform 180ms cubic-bezier(.2,.8,.2,1)', touchAction: 'pan-y' }}>
                 {repliedMessage && <button type="button" onClick={(event) => { event.stopPropagation(); const node = document.querySelector(`[data-inbox-message-id="${CSS.escape(repliedMessage.id)}"]`); node?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }} className={`mb-2 block max-w-full rounded-lg px-2.5 py-1.5 text-left text-xs ${outgoing ? 'bg-white/15 text-white/70' : 'bg-slate-100 text-slate-500'}`}><span className="block font-bold">{repliedMessage.direction === 'outbound' ? 'You' : selectedContact.name}</span><span className="block max-w-64 truncate opacity-80">{replyPreview}</span></button>}
-                {isImage ? <button type="button" onClick={(event) => { event.stopPropagation(); setImagePreview({ url: mediaUrl!, alt: shownBody || 'Shared image' }); setImageZoom(1); }} className="block cursor-zoom-in"><img src={mediaUrl!} alt={shownBody || 'Shared image'} className="max-h-72 max-w-full rounded-xl object-contain" /></button> : isAudio ? <AudioMessagePlayer src={mediaUrl!} outgoing={outgoing} /> : mediaUrl ? <a href={mediaUrl} target="_blank" rel="noreferrer" className={`mb-2 flex items-center gap-2 rounded-xl p-2 text-xs font-bold ${outgoing ? 'bg-white/15' : 'bg-slate-50'}`}><FileText size={17} />{'fileName' in message ? message.fileName || 'Open attachment' : 'Open attachment'}</a> : null}
+                {isImage ? <button type="button" onClick={(event) => { event.stopPropagation(); setImagePreview({ url: mediaUrl!, alt: shownBody || 'Shared image' }); setImageZoom(1); }} className="block cursor-zoom-in"><img src={mediaUrl!} alt={shownBody || 'Shared image'} className="max-h-72 max-w-full rounded-xl object-contain" /></button> : isAudio ? <AudioMessagePlayer src={mediaUrl!} spectrogramSrc={spectrogramSrc} outgoing={outgoing} /> : mediaUrl ? <a href={mediaUrl} target="_blank" rel="noreferrer" className={`mb-2 flex items-center gap-2 rounded-xl p-2 text-xs font-bold ${outgoing ? 'bg-white/15' : 'bg-slate-50'}`}><FileText size={17} />{'fileName' in message ? message.fileName || 'Open attachment' : 'Open attachment'}</a> : null}
                 {shownBody && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{shownBody}</p>}{!shownBody && !mediaUrl && <p className="text-sm">{messagePreview(message)}</p>}
                 {message.errorMessage && <p className="mt-1 text-[10px] text-red-200">{message.errorMessage}</p>}
               </div>

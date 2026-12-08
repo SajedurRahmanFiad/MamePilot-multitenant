@@ -371,15 +371,6 @@ final class MessengerApi extends BaseService
                 [':contact' => $contactId]
             ));
         }
-        // Messenger attachment URLs are hosted on Meta's CDN without browser
-        // CORS headers. Cache a few recent audio attachments locally so the
-        // player and spectrogram analyzer can read the same-origin media.
-        $cachedAudioCount = 0;
-        for ($index = count($rows) - 1; $index >= 0 && $cachedAudioCount < 3; $index--) {
-            if (($rows[$index]['message_type'] ?? '') !== 'audio' || !$this->isRemoteMessengerMediaUrl((string) ($rows[$index]['attachment_url'] ?? ''))) continue;
-            $cachedAudioCount++;
-            $rows[$index] = $this->cacheMessengerAudioRow($rows[$index]);
-        }
         $cursorAt = $updatedAfter;
         $cursorId = $updatedAfterId;
         foreach ($rows as $row) {
@@ -460,24 +451,31 @@ final class MessengerApi extends BaseService
         if (strlen($bytes) > self::MAX_MEDIA_BYTES) throw new RuntimeException('Messenger attachments in this inbox are limited to 25 MB.');
         $type = $this->mediaMessageType($mime);
         $settings = $this->requireConfiguredSettings();
-        // Validate and keep a local playable copy before Meta accepts the send.
-        // A local file error must never turn an already-delivered message into a
-        // client-visible failure that encourages the operator to send it again.
-        $localUrl = $this->saveUploadedFileFromDataUrl('data:' . $mime . ';base64,' . base64_encode($bytes), 'messenger', $fileName);
         $attachmentId = $this->uploadAttachment($bytes, $mime, $fileName, $type, $settings);
         $replyToMid = $this->validReplyMid($contact, $params['replyToMid'] ?? null);
         $response = $this->sendMessagePayload($contact, [
             'attachment' => ['type' => $type, 'payload' => ['attachment_id' => $attachmentId]],
         ], $replyToMid);
         $mid = (string) (($response['message_id'] ?? '') ?: $this->uuid4());
+        $attachmentUrl = '';
         try {
-            return $this->mapMessage($this->storeOutboundMessage($contact, $mid, $type, '', $localUrl, $attachmentId, $mime, 'sent', $user['id'] ?? null, $replyToMid, $fileName));
+            $attachmentResponse = $this->graphRequest('GET', '/' . rawurlencode($mid) . '/attachments', null, $settings, ['fields' => 'id,mime_type,file_url,name']);
+            $firstAttachment = is_array($attachmentResponse['data'][0] ?? null) ? $attachmentResponse['data'][0] : [];
+            $attachmentUrl = trim((string) ($firstAttachment['file_url'] ?? ''));
+            if ($attachmentUrl !== '' && trim((string) ($firstAttachment['mime_type'] ?? '')) !== '') $mime = (string) $firstAttachment['mime_type'];
+        } catch (\Throwable $exception) {
+            // Meta has already accepted the message, so a metadata lookup failure
+            // must not turn a successful send into a duplicate-prone API error.
+            error_log('[MessengerApi] Could not resolve accepted media attachment URL: ' . $exception->getMessage());
+        }
+        try {
+            return $this->mapMessage($this->storeOutboundMessage($contact, $mid, $type, '', $attachmentUrl !== '' ? $attachmentUrl : null, $attachmentId, $mime, 'sent', $user['id'] ?? null, $replyToMid, $fileName));
         } catch (\Throwable $exception) {
             error_log('[MessengerApi] Meta accepted outbound media message but local persistence failed: ' . $exception->getMessage());
             $now = $this->database->nowUtc();
             return $this->mapMessage([
                 'id' => $this->uuid4(), 'mid' => $mid, 'contact_id' => (string) $contact['id'], 'direction' => 'outbound',
-                'message_type' => $type, 'message_text' => '', 'attachment_url' => $localUrl, 'attachment_id' => $attachmentId,
+                'message_type' => $type, 'message_text' => '', 'attachment_url' => $attachmentUrl, 'attachment_id' => $attachmentId,
                 'media_mime_type' => $mime, 'file_name' => $fileName, 'status' => 'sent', 'reply_to_mid' => $replyToMid,
                 'message_at' => $now, 'created_at' => $now, 'updated_at' => $now,
             ]);
@@ -642,11 +640,7 @@ final class MessengerApi extends BaseService
             $type = trim((string) ($primary['type'] ?? '')) ?: (!empty($message['sticker_id']) ? 'sticker' : (!empty($message['quick_reply']) ? 'quick_reply' : 'text'));
             $attachmentUrl = (string) ($primary['payload']['url'] ?? '');
             $attachmentId = (string) ($primary['payload']['attachment_id'] ?? '');
-            $mediaMimeType = '';
-            if ($type === 'audio' && $attachmentUrl !== '') {
-                [$attachmentUrl, $mediaMimeType] = $this->cacheMessengerAudioUrl($attachmentUrl, 'voice-' . $mid);
-                if ($attachmentUrl !== (string) ($primary['payload']['url'] ?? '')) $attachments[0]['payload']['url'] = $attachmentUrl;
-            }
+            $mediaMimeType = trim((string) ($primary['payload']['mime_type'] ?? ''));
             $text = trim((string) ($message['text'] ?? ''));
             if ($text === '' && $attachments !== []) $text = $this->attachmentPreview($type);
             $direction = $isEcho ? 'outbound' : 'inbound';
@@ -1281,11 +1275,23 @@ final class MessengerApi extends BaseService
             'id' => (string) ($row['id'] ?? ''), 'mid' => (string) ($row['mid'] ?? ''), 'contactId' => (string) ($row['contact_id'] ?? ''),
             'direction' => (string) ($row['direction'] ?? ''), 'type' => (string) ($row['message_type'] ?? 'text'), 'text' => (string) ($row['message_text'] ?? ''),
             'attachmentUrl' => (string) ($row['attachment_url'] ?? ''), 'attachmentId' => (string) ($row['attachment_id'] ?? ''),
+            'spectrogramUrl' => $this->audioSpectrogramUrl($row),
             'attachments' => $attachments, 'card' => $card, 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''),
             'status' => (string) ($row['status'] ?? ''), 'errorCode' => (string) ($row['error_code'] ?? ''), 'errorMessage' => (string) ($row['error_message'] ?? ''),
             'replyToMid' => (string) ($row['reply_to_mid'] ?? ''), 'reaction' => (string) ($row['reaction'] ?? ''), 'reactionActor' => (string) ($row['reaction_actor'] ?? ''),
             'quickReplies' => $quickReplies, 'messageAt' => $this->toIso($row['message_at'] ?? null), 'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null),
         ];
+    }
+
+    private function audioSpectrogramUrl(array $row): string
+    {
+        $messageId = trim((string) ($row['id'] ?? ''));
+        $tenantId = (string) (TenantContext::tenantId() ?? '');
+        $secret = trim((string) $this->config->get('APP_JWT_SECRET', ''));
+        if (($row['message_type'] ?? '') !== 'audio' || !$this->isRemoteMessengerMediaUrl((string) ($row['attachment_url'] ?? '')) || $messageId === '' || $tenantId === '' || strlen($secret) < 32) return '';
+        $expires = (int) (floor(time() / 3600) * 3600 + 7200);
+        $signature = hash_hmac('sha256', $tenantId . "\n" . $messageId . "\n" . $expires, $secret);
+        return '/api/?action=serveMessengerAudio&messageId=' . rawurlencode($messageId) . '&expires=' . $expires . '&signature=' . $signature;
     }
 
     private function preview(string $text): string
