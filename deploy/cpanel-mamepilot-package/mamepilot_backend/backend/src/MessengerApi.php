@@ -371,6 +371,15 @@ final class MessengerApi extends BaseService
                 [':contact' => $contactId]
             ));
         }
+        // Messenger attachment URLs are hosted on Meta's CDN without browser
+        // CORS headers. Cache a few recent audio attachments locally so the
+        // player and spectrogram analyzer can read the same-origin media.
+        $cachedAudioCount = 0;
+        for ($index = count($rows) - 1; $index >= 0 && $cachedAudioCount < 3; $index--) {
+            if (($rows[$index]['message_type'] ?? '') !== 'audio' || !$this->isRemoteMessengerMediaUrl((string) ($rows[$index]['attachment_url'] ?? ''))) continue;
+            $cachedAudioCount++;
+            $rows[$index] = $this->cacheMessengerAudioRow($rows[$index]);
+        }
         $cursorAt = $updatedAfter;
         $cursorId = $updatedAfterId;
         foreach ($rows as $row) {
@@ -633,13 +642,18 @@ final class MessengerApi extends BaseService
             $type = trim((string) ($primary['type'] ?? '')) ?: (!empty($message['sticker_id']) ? 'sticker' : (!empty($message['quick_reply']) ? 'quick_reply' : 'text'));
             $attachmentUrl = (string) ($primary['payload']['url'] ?? '');
             $attachmentId = (string) ($primary['payload']['attachment_id'] ?? '');
+            $mediaMimeType = '';
+            if ($type === 'audio' && $attachmentUrl !== '') {
+                [$attachmentUrl, $mediaMimeType] = $this->cacheMessengerAudioUrl($attachmentUrl, 'voice-' . $mid);
+                if ($attachmentUrl !== (string) ($primary['payload']['url'] ?? '')) $attachments[0]['payload']['url'] = $attachmentUrl;
+            }
             $text = trim((string) ($message['text'] ?? ''));
             if ($text === '' && $attachments !== []) $text = $this->attachmentPreview($type);
             $direction = $isEcho ? 'outbound' : 'inbound';
             $this->insertMessage([
                 'id' => $this->uuid4(), 'contact_id' => $contact['id'], 'mid' => $mid, 'direction' => $direction,
                 'message_type' => $type, 'message_text' => $text, 'attachment_url' => $attachmentUrl ?: null,
-                'attachment_id' => $attachmentId ?: null, 'attachments_json' => $this->jsonEncode($attachments),
+                'attachment_id' => $attachmentId ?: null, 'attachments_json' => $this->jsonEncode($attachments), 'media_mime_type' => $mediaMimeType ?: null,
                 'status' => $direction === 'inbound' ? 'received' : 'sent',
                 'reply_to_mid' => $this->stringOrNull($message['reply_to']['mid'] ?? null),
                 'quick_reply_payload' => $this->stringOrNull($message['quick_reply']['payload'] ?? null),
@@ -703,6 +717,72 @@ final class MessengerApi extends BaseService
             return true;
         }
         return false;
+    }
+
+    private function isRemoteMessengerMediaUrl(string $url): bool
+    {
+        $parts = parse_url($url);
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        if (($parts['scheme'] ?? '') !== 'https') return false;
+        return $host === 'cdn.fbsbx.com' || str_ends_with($host, '.fbcdn.net');
+    }
+
+    /** @return array{0:string,1:string} */
+    private function cacheMessengerAudioUrl(string $url, string $fileName): array
+    {
+        if (!$this->isRemoteMessengerMediaUrl($url) || !function_exists('curl_init')) return [$url, ''];
+        $bytes = '';
+        $handle = curl_init($url);
+        curl_setopt_array($handle, [
+            CURLOPT_RETURNTRANSFER => false,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_HTTPHEADER => ['Accept: audio/*, video/mp4, application/octet-stream'],
+            CURLOPT_WRITEFUNCTION => static function ($curl, string $chunk) use (&$bytes): int {
+                if (strlen($bytes) + strlen($chunk) > self::MAX_MEDIA_BYTES) return 0;
+                $bytes .= $chunk;
+                return strlen($chunk);
+            },
+        ]);
+        $ok = curl_exec($handle);
+        $status = (int) curl_getinfo($handle, CURLINFO_HTTP_CODE);
+        curl_close($handle);
+        if ($ok === false || $status < 200 || $status >= 300 || $bytes === '') return [$url, ''];
+        $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+        if (!is_string($mime) || !in_array($mime, ['audio/aac', 'audio/mp4', 'audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/webm', 'video/mp4', 'video/webm'], true)) return [$url, ''];
+        try {
+            $localUrl = $this->saveUploadedFileFromDataUrl('data:' . $mime . ';base64,' . base64_encode($bytes), 'messenger', $fileName);
+            return [$localUrl, $mime];
+        } catch (\Throwable $exception) {
+            error_log('[MessengerApi] Could not cache inbound audio attachment: ' . $exception->getMessage());
+            return [$url, ''];
+        }
+    }
+
+    private function cacheMessengerAudioRow(array $row): array
+    {
+        $url = (string) ($row['attachment_url'] ?? '');
+        $fileName = trim((string) ($row['file_name'] ?? '')) ?: 'voice-' . (string) ($row['mid'] ?? 'message');
+        [$localUrl, $mime] = $this->cacheMessengerAudioUrl($url, $fileName);
+        if ($localUrl === $url) return $row;
+        $attachments = $this->jsonDecodeList($row['attachments_json'] ?? null);
+        foreach ($attachments as &$attachment) {
+            if (!is_array($attachment) || !is_array($attachment['payload'] ?? null)) continue;
+            if ((string) ($attachment['payload']['url'] ?? '') === $url) $attachment['payload']['url'] = $localUrl;
+        }
+        unset($attachment);
+        $now = $this->database->nowUtc();
+        $this->database->execute(
+            'UPDATE messenger_messages SET attachment_url = :url, media_mime_type = :mime, file_name = :file_name, attachments_json = :attachments, updated_at = :updated WHERE id = :id',
+            [':url' => $localUrl, ':mime' => $mime, ':file_name' => $fileName, ':attachments' => $this->jsonEncode($attachments), ':updated' => $now, ':id' => $row['id']]
+        );
+        $row['attachment_url'] = $localUrl;
+        $row['media_mime_type'] = $mime;
+        $row['file_name'] = $fileName;
+        $row['attachments_json'] = $this->jsonEncode($attachments);
+        $row['updated_at'] = $now;
+        return $row;
     }
 
     private function sendMessagePayload(array $contact, array $message, ?string $replyToMid): array
