@@ -97,17 +97,70 @@ function errorText(error: unknown) {
   const value = error instanceof Error ? error.message : '';
   return value && !/api|webhook|credential|token|configured|http|meta|graph/i.test(value) ? value : 'The message could not be sent. Please try again.';
 }
+async function extractAudioSpectrogram(src: string): Promise<number[][]> {
+  const response = await fetch(src, { credentials: 'same-origin' });
+  if (!response.ok) throw new Error('Voice audio is unavailable.');
+  const bytes = await response.arrayBuffer();
+  const context = new AudioContext();
+  try {
+    const audio = await context.decodeAudioData(bytes);
+    const frameCount = 160;
+    const windowSize = 256;
+    const binCount = 40;
+    const mono = new Float32Array(audio.length);
+    for (let channel = 0; channel < audio.numberOfChannels; channel++) {
+      const data = audio.getChannelData(channel);
+      for (let i = 0; i < data.length; i++) mono[i] += data[i] / audio.numberOfChannels;
+    }
+    const raw: number[][] = [];
+    let max = 0;
+    for (let frame = 0; frame < frameCount; frame++) {
+      const center = Math.floor((frame / Math.max(1, frameCount - 1)) * Math.max(0, mono.length - 1));
+      const values: number[] = [];
+      for (let bin = 1; bin <= binCount; bin++) {
+        let real = 0;
+        let imaginary = 0;
+        for (let sample = 0; sample < windowSize; sample++) {
+          const index = Math.max(0, Math.min(mono.length - 1, center + sample - windowSize / 2));
+          const window = 0.5 - 0.5 * Math.cos((2 * Math.PI * sample) / (windowSize - 1));
+          const value = mono[index] * window;
+          const angle = (2 * Math.PI * bin * sample) / windowSize;
+          real += value * Math.cos(angle);
+          imaginary -= value * Math.sin(angle);
+        }
+        const magnitude = Math.hypot(real, imaginary);
+        values.push(magnitude);
+        max = Math.max(max, magnitude);
+      }
+      raw.push(values);
+    }
+    if (max === 0) return raw.map((frame) => frame.map(() => 0));
+    return raw.map((frame) => frame.map((value) => {
+      const scaled = 255 * Math.log1p(value * 80 / max) / Math.log(81);
+      return Math.round(Math.max(0, Math.min(255, scaled)));
+    }));
+  } finally {
+    await context.close().catch(() => undefined);
+  }
+}
 const AudioMessagePlayer: React.FC<{ src: string; outgoing: boolean }> = ({ src, outgoing }) => {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playError, setPlayError] = useState(false);
+  const [spectrum, setSpectrum] = useState<number[][]>([]);
   const muted = outgoing ? 'text-white/75' : 'text-slate-500';
+  useEffect(() => {
+    let active = true;
+    setSpectrum([]);
+    void extractAudioSpectrogram(src).then((result) => { if (active) setSpectrum(result); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [src]);
   return <div className="flex w-full min-w-0 max-w-[320px] items-center gap-2" onClick={(event) => event.stopPropagation()}>
     <audio ref={audioRef} src={src} preload="none" className="hidden" onLoadedMetadata={(event) => { setDuration(event.currentTarget.duration || 0); setPlayError(false); }} onError={() => { setPlaying(false); setPlayError(true); }} onTimeUpdate={(event) => setCurrent(event.currentTarget.currentTime)} onPlay={() => { setPlayError(false); setPlaying(true); }} onPause={() => setPlaying(false)} onEnded={() => { setPlaying(false); setCurrent(0); if (audioRef.current) audioRef.current.currentTime = 0; }} />
     <button type="button" onClick={async () => { const audio = audioRef.current; if (!audio) return; if (!audio.paused) { audio.pause(); return; } setPlayError(false); try { await audio.play(); } catch (error) { if (error instanceof DOMException && error.name === 'AbortError') return; setPlaying(false); setPlayError(true); } }} aria-label={playing ? 'Pause voice message' : 'Play voice message'} className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${outgoing ? 'bg-white/15 text-white' : 'bg-[var(--primary-color,#0f2f57)] text-white'}`}>{playing ? <Pause size={16} /> : <Play size={16} />}</button>
-    <div className="min-w-0 flex-1"><div className="relative flex h-7 items-center gap-[2px]">{Array.from({ length: 32 }, (_, i) => <span key={i} className={`flex-1 rounded-full ${outgoing ? 'bg-white/30' : 'bg-slate-300'}`} style={{ height: `${20 + ((i * 19 + 7) % 70)}%`, backgroundColor: i / 32 < (duration ? current / duration : 0) ? (outgoing ? 'white' : 'var(--primary-color,#0f2f57)') : undefined }} />)}<input type="range" min={0} max={duration || 1} step={0.01} value={current} onChange={(event) => { const value = Number(event.target.value); setCurrent(value); if (audioRef.current) audioRef.current.currentTime = value; }} aria-label="Seek voice message" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></div><div className={`mt-0.5 flex justify-between text-[10px] tabular-nums ${muted}`}><span>{clockLabel(current)}</span><span>{clockLabel(duration)}</span></div>{playError && <a href={src} target="_blank" rel="noreferrer" className={`mt-1 block text-[10px] underline ${muted}`}>Audio could not play · Open voice message</a>}</div>
+    <div className="min-w-0 flex-1"><div className="relative flex h-7 items-center"><RecordedSpectrogram spectrum={spectrum} progress={duration ? current / duration : 0} /><input type="range" min={0} max={duration || 1} step={0.01} value={current} onChange={(event) => { const value = Number(event.target.value); setCurrent(value); if (audioRef.current) audioRef.current.currentTime = value; }} aria-label="Seek voice message" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></div><div className={`mt-0.5 flex justify-between text-[10px] tabular-nums ${muted}`}><span>{clockLabel(current)}</span><span>{clockLabel(duration)}</span></div>{playError && <a href={src} target="_blank" rel="noreferrer" className={`mt-1 block text-[10px] underline ${muted}`}>Audio could not play · Open voice message</a>}</div>
   </div>;
 };
 function templateFields(template?: InboxTemplate) {
