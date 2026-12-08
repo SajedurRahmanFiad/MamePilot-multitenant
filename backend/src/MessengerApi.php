@@ -346,10 +346,14 @@ final class MessengerApi extends BaseService
         $contactId = trim((string) ($params['contactId'] ?? ''));
         $contact = $this->database->fetchOne('SELECT * FROM messenger_contacts WHERE id = :id LIMIT 1', [':id' => $contactId]);
         if ($contact === null) throw new RuntimeException('Messenger conversation not found.');
-        $limit = min(250, max(20, (int) ($params['limit'] ?? 150)));
+        $limit = min(100, max(1, (int) ($params['limit'] ?? 15)));
         $updatedAfter = trim((string) ($params['updatedAfter'] ?? ''));
         $updatedAfterId = trim((string) ($params['updatedAfterId'] ?? ''));
+        $beforeMessageAt = trim((string) ($params['beforeMessageAt'] ?? ''));
+        $beforeId = trim((string) ($params['beforeId'] ?? ''));
         $incremental = $updatedAfter !== '';
+        $hasOlder = false;
+        $olderCursor = null;
         if ($incremental) {
             $updatedAfter = $this->normalizeDateTimeInput($updatedAfter);
             $rows = $this->database->fetchAll(
@@ -366,10 +370,26 @@ final class MessengerApi extends BaseService
                 ]
             );
         } else {
-            $rows = array_reverse($this->database->fetchAll(
-                'SELECT * FROM messenger_messages WHERE contact_id = :contact ORDER BY message_at DESC, created_at DESC, id DESC LIMIT ' . $limit,
-                [':contact' => $contactId]
-            ));
+            $bindings = [':contact' => $contactId];
+            $beforeSql = '';
+            if ($beforeMessageAt !== '') {
+                $beforeMessageAt = $this->normalizeDateTimeInput($beforeMessageAt);
+                $beforeSql = ' AND (message_at < :before_at_lt OR (message_at = :before_at_eq AND id < :before_id))';
+                $bindings[':before_at_lt'] = $beforeMessageAt;
+                $bindings[':before_at_eq'] = $beforeMessageAt;
+                $bindings[':before_id'] = $beforeId;
+            }
+            $rows = $this->database->fetchAll(
+                'SELECT * FROM messenger_messages WHERE contact_id = :contact' . $beforeSql . ' ORDER BY message_at DESC, id DESC LIMIT ' . ($limit + 1),
+                $bindings
+            );
+            $hasOlder = count($rows) > $limit;
+            $rows = array_slice($rows, 0, $limit);
+            if ($rows !== []) {
+                $oldest = $rows[array_key_last($rows)];
+                $olderCursor = ['messageAt' => $this->toIso($oldest['message_at'] ?? null), 'id' => (string) ($oldest['id'] ?? '')];
+            }
+            $rows = array_reverse($rows);
         }
         $settings = $this->settingsRow();
         foreach ($rows as &$row) $row = $this->resolveMissingAudioAttachment($row, $settings);
@@ -388,6 +408,8 @@ final class MessengerApi extends BaseService
             'contact' => $this->mapContact($contact, $settings),
             'data' => array_map(fn(array $row): array => $this->mapMessage($row), $rows),
             'incremental' => $incremental,
+            'hasOlder' => $incremental ? null : $hasOlder,
+            'olderCursor' => $incremental ? null : $olderCursor,
             'cursor' => [
                 'updatedAt' => $this->toIso($cursorAt) ?? $updatedAfter,
                 'id' => $cursorId,

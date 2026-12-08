@@ -1463,21 +1463,20 @@ export function useWhatsAppContacts(params?: { search?: string; filter?: 'all' |
   });
 }
 
-export function useWhatsAppMessages(contactId: string | null, enabled: boolean = true): UseQueryResult<{ contact: WhatsAppContact; data: WhatsAppMessage[]; incremental?: boolean; cursor?: { updatedAt: string; id: string } }, Error> {
+export function useWhatsAppMessages(contactId: string | null, enabled: boolean = true): UseQueryResult<{ contact: WhatsAppContact; data: WhatsAppMessage[]; incremental?: boolean; cursor?: { updatedAt: string; id: string }; hasOlder?: boolean; olderCursor?: { messageAt: string; id: string } | null }, Error> {
   const queryClient = useQueryClient();
   const queryKey = ['whatsapp', 'messages', contactId] as const;
   return useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
-      const cached = queryClient.getQueryData<{ contact: WhatsAppContact; data: WhatsAppMessage[]; cursor?: { updatedAt: string; id: string } }>(queryKey);
+      const cached = queryClient.getQueryData<{ contact: WhatsAppContact; data: WhatsAppMessage[]; cursor?: { updatedAt: string; id: string }; hasOlder?: boolean; olderCursor?: { messageAt: string; id: string } | null }>(queryKey);
       const response = await fetchWhatsAppMessages(contactId || '', cached?.cursor, { signal });
       if (!response.incremental || !cached) return response;
-      const messages = new Map(cached.data.map((message) => [message.id, message]));
+      const current = queryClient.getQueryData<typeof cached>(queryKey) || cached;
+      const messages = new Map(current.data.map((message) => [message.id, message]));
       response.data.forEach((message) => messages.set(message.id, message));
-      const data = Array.from(messages.values())
-        .sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')))
-        .slice(-150);
-      return { ...response, contact: response.contact || cached.contact, data };
+      const data = Array.from(messages.values()).sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')) || left.id.localeCompare(right.id));
+      return { ...response, contact: response.contact || current.contact, data, hasOlder: current.hasOlder, olderCursor: current.olderCursor };
     },
     staleTime: 2 * 1000,
     refetchInterval: enabled && Boolean(contactId) ? 5000 : false,
@@ -1506,21 +1505,20 @@ export function useMessengerContacts(params?: { search?: string; filter?: 'all' 
   return useQuery({ queryKey: ['messenger', 'contacts', params || {}], queryFn: ({ signal }) => fetchMessengerContacts(params, { signal }), staleTime: 2 * 1000, refetchInterval: enabled ? 5000 : false, enabled });
 }
 
-export function useMessengerMessages(contactId: string | null, enabled: boolean = true): UseQueryResult<{ contact: MessengerContact; data: MessengerMessage[]; incremental?: boolean; cursor?: { updatedAt: string; id: string } }, Error> {
+export function useMessengerMessages(contactId: string | null, enabled: boolean = true): UseQueryResult<{ contact: MessengerContact; data: MessengerMessage[]; incremental?: boolean; cursor?: { updatedAt: string; id: string }; hasOlder?: boolean; olderCursor?: { messageAt: string; id: string } | null }, Error> {
   const queryClient = useQueryClient();
   const queryKey = ['messenger', 'messages', contactId] as const;
   return useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
-      const cached = queryClient.getQueryData<{ contact: MessengerContact; data: MessengerMessage[]; cursor?: { updatedAt: string; id: string } }>(queryKey);
+      const cached = queryClient.getQueryData<{ contact: MessengerContact; data: MessengerMessage[]; cursor?: { updatedAt: string; id: string }; hasOlder?: boolean; olderCursor?: { messageAt: string; id: string } | null }>(queryKey);
       const response = await fetchMessengerMessages(contactId || '', cached?.cursor, { signal });
       if (!response.incremental || !cached) return response;
-      const messages = new Map(cached.data.map((message) => [message.id, message]));
+      const current = queryClient.getQueryData<typeof cached>(queryKey) || cached;
+      const messages = new Map(current.data.map((message) => [message.id, message]));
       response.data.forEach((message) => messages.set(message.id, message));
-      const data = Array.from(messages.values())
-        .sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')))
-        .slice(-200);
-      return { ...response, contact: response.contact || cached.contact, data };
+      const data = Array.from(messages.values()).sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')) || left.id.localeCompare(right.id));
+      return { ...response, contact: response.contact || current.contact, data, hasOlder: current.hasOlder, olderCursor: current.olderCursor };
     },
     staleTime: 2 * 1000,
     refetchInterval: enabled && Boolean(contactId) ? 4000 : false,

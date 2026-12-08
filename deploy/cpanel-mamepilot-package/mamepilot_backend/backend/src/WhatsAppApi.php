@@ -447,10 +447,14 @@ final class WhatsAppApi extends BaseService
         if ($contact === null) {
             throw new RuntimeException('WhatsApp contact not found.');
         }
-        $limit = min(250, max(20, (int) ($params['limit'] ?? 100)));
+        $limit = min(100, max(1, (int) ($params['limit'] ?? 15)));
         $updatedAfter = trim((string) ($params['updatedAfter'] ?? ''));
         $updatedAfterId = trim((string) ($params['updatedAfterId'] ?? ''));
+        $beforeMessageAt = trim((string) ($params['beforeMessageAt'] ?? ''));
+        $beforeId = trim((string) ($params['beforeId'] ?? ''));
         $incremental = $updatedAfter !== '';
+        $hasOlder = false;
+        $olderCursor = null;
         if ($incremental) {
             $updatedAfter = $this->normalizeDateTimeInput($updatedAfter);
             $rows = $this->database->fetchAll(
@@ -467,10 +471,25 @@ final class WhatsAppApi extends BaseService
                 ]
             );
         } else {
+            $bindings = [':contact_id' => $contactId];
+            $beforeSql = '';
+            if ($beforeMessageAt !== '') {
+                $beforeMessageAt = $this->normalizeDateTimeInput($beforeMessageAt);
+                $beforeSql = ' AND (message_at < :before_at_lt OR (message_at = :before_at_eq AND id < :before_id))';
+                $bindings[':before_at_lt'] = $beforeMessageAt;
+                $bindings[':before_at_eq'] = $beforeMessageAt;
+                $bindings[':before_id'] = $beforeId;
+            }
             $rows = $this->database->fetchAll(
-                'SELECT * FROM whatsapp_messages WHERE contact_id = :contact_id ORDER BY message_at DESC, created_at DESC, id DESC LIMIT ' . $limit,
-                [':contact_id' => $contactId]
+                'SELECT * FROM whatsapp_messages WHERE contact_id = :contact_id' . $beforeSql . ' ORDER BY message_at DESC, id DESC LIMIT ' . ($limit + 1),
+                $bindings
             );
+            $hasOlder = count($rows) > $limit;
+            $rows = array_slice($rows, 0, $limit);
+            if ($rows !== []) {
+                $oldest = $rows[array_key_last($rows)];
+                $olderCursor = ['messageAt' => $this->toIso($oldest['message_at'] ?? null), 'id' => (string) ($oldest['id'] ?? '')];
+            }
             $rows = array_reverse($rows);
         }
         $cursorAt = $updatedAfter;
@@ -487,6 +506,8 @@ final class WhatsAppApi extends BaseService
             'contact' => $this->mapContact($contact),
             'data' => array_map(fn(array $row): array => $this->mapMessage($row), $rows),
             'incremental' => $incremental,
+            'hasOlder' => $incremental ? null : $hasOlder,
+            'olderCursor' => $incremental ? null : $olderCursor,
             'cursor' => [
                 'updatedAt' => $this->toIso($cursorAt) ?? $updatedAfter,
                 'id' => $cursorId,
