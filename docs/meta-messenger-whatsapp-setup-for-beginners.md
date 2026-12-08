@@ -17,10 +17,11 @@ Meta renames dashboard sections from time to time. Use the linked Meta documenta
 
 Before making the Meta apps, collect these details from the person who manages MamePilot hosting:
 
-1. The public HTTPS address of the MamePilot login/settings page, such as `https://app.example.com`.
-2. The exact callback addresses shown in MamePilot's Messenger and WhatsApp settings. In central mode, the defaults are usually `https://YOUR-DOMAIN/api/messenger-webhook.php` and `https://YOUR-DOMAIN/api/whatsapp-webhook.php`; use the actual platform URLs, including any custom path.
-3. A working public privacy policy and business website for the Meta app records.
-4. Access to MamePilot Platform Admin, with the Developer permission that allows saving shared platform settings.
+1. MamePilot's main deployment address: **`https://app.fiad.me`**.
+2. Tenant workspaces use subdomains beneath it, for example **`https://shop1.app.fiad.me`**, **`https://shop2.app.fiad.me`**, and so on. The tenant subdomain is the part that changes; the ending **`.app.fiad.me`** is shared.
+3. The exact callback addresses shown in MamePilot's Messenger and WhatsApp settings. In central mode, they are usually `https://app.fiad.me/api/messenger-webhook.php` and `https://app.fiad.me/api/whatsapp-webhook.php`; use the actual platform URLs, including any custom path.
+4. A working public privacy policy and business website for the Meta app records.
+5. Access to MamePilot Platform Admin, with the Developer permission that allows saving shared platform settings.
 
 The website and both webhook addresses must be publicly reachable over HTTPS. Do not use a computer-only address such as `localhost` for a live Meta configuration.
 
@@ -46,10 +47,11 @@ This section sets up a client-facing Facebook Page connection. It is separate fr
 
 1. Open the **MamePilot Messenger** app in Meta for Developers.
 2. Add/configure the Messenger Platform product and Facebook Login for Business. Pick the login method that supports business asset selection; do not use a plain personal Facebook login flow.
-3. In **Facebook Login for Business > Settings**, enter the public MamePilot settings-page domain in **Allowed domains** and add the exact HTTPS redirect/callback address used by the Settings connection flow to **Valid OAuth redirect URIs**. Enable the OAuth and JavaScript SDK options Meta requires for the flow. Save.
-4. In **Facebook Login for Business > Configurations**, create a configuration for Messenger Page onboarding. Give it a recognizable name, such as **MamePilot Messenger Pages**.
-5. Select only the Facebook Page assets and permissions required for MamePilot's Messenger inbox. The implementation needs to list the Pages the user shares and subscribe the selected Page to Messenger events. The relevant permissions normally include `pages_show_list`, `pages_messaging`, `pages_read_engagement`, `pages_manage_metadata`, and `business_management` when the chosen configuration requires it. Review the permissions in the actual configuration and request no unrelated permissions.
-6. Save the configuration and copy its numeric **Configuration ID**. This is the Messenger configuration ID, not the App ID.
+3. In **Facebook Login for Business > Settings**, set the website domain and login allowlist as described in [Which MamePilot domain goes in each Meta field?](#which-mamepilot-domain-goes-in-each-meta-field) below. Enable the OAuth and JavaScript SDK options Meta requires for the flow. Save.
+4. In **Facebook Login for Business > Configurations**, create a configuration for Messenger Page onboarding. When Meta asks for a configuration type/variation, choose **General**. This is expected: **WhatsApp Embedded Signup** is the special WhatsApp setup flow and belongs in the separate WhatsApp app. Give the Messenger configuration a recognizable name, such as **MamePilot Messenger Pages**.
+5. Choose **User access token** for the access-token type. MamePilot asks a person who manages the Page to connect it, then uses the returned user authorization to find the selected Page.
+6. Under assets, include **Pages**. Select the permissions needed by MamePilot's Messenger inbox: `pages_show_list`, `pages_messaging`, `pages_read_engagement`, and `pages_manage_metadata`. Meta currently lists `business_management` as a dependency for several of these Messenger permissions, so include it if Meta requires it in the configuration. Do not select the WhatsApp Embedded Signup variation or unrelated assets such as ad accounts and catalogs. Meta's configuration builder defines the assets and permissions requested during login; the app must also receive the required access through App Review before ordinary client businesses can use it.
+7. Save the configuration and copy its numeric **Configuration ID**. This is the Messenger configuration ID, not the App ID.
 
 Meta documentation: [Facebook Login for Business](https://developers.facebook.com/documentation/facebook-login/facebook-login-for-business/), [Messenger Platform overview](https://developers.facebook.com/documentation/business-messaging/messenger-platform/overview), and [Messenger webhooks](https://developers.facebook.com/documentation/business-messaging/messenger-platform/webhooks).
 
@@ -88,7 +90,7 @@ Embedded Signup is the Meta-hosted guided setup that appears inside MamePilot wh
 
 1. Open the **MamePilot WhatsApp** app in Meta for Developers.
 2. Confirm that the app has completed Tech Provider onboarding or is proceeding through the approved onboarding track.
-3. Open **Facebook Login for Business > Settings**. Add the MamePilot settings-page domain to **Allowed domains** and its exact HTTPS address to **Valid OAuth redirect URIs**. Enable the settings required by the current Embedded Signup documentation, including OAuth login, web OAuth, HTTPS, strict redirect matching, embedded browser login, and JavaScript SDK login, where shown.
+3. Open **Facebook Login for Business > Settings**. Set the website domain and login allowlist as described below. Enable the settings required by the current Embedded Signup documentation, including OAuth login, web OAuth, HTTPS, strict redirect matching, embedded browser login, and JavaScript SDK login, where shown.
 4. Open **Facebook Login for Business > Configurations** and choose **Create from template**.
 5. Select **WhatsApp Embedded Signup Configuration With 60 Expiration Token** if that template is available. Otherwise create a configuration and explicitly choose the **WhatsApp Embedded Signup** variation. For current v4, select **Embedded Signup** and add the **Cloud API** product. Use WhatsApp's business-app onboarding option only if you want clients to connect an existing WhatsApp Business mobile-app number (Coexistence); that option has extra eligibility and phone confirmation steps.
 6. Keep the selection limited to WhatsApp assets and permissions needed for the service. For Cloud API, Meta lists the WhatsApp account/Messaging account assets and `whatsapp_business_management` plus `whatsapp_business_messaging` as required permissions. Do not add catalogs, ad accounts, or Pages unless MamePilot is intentionally offering those features in this flow.
@@ -99,6 +101,40 @@ Embedded Signup is the Meta-hosted guided setup that appears inside MamePilot wh
 Meta's current v4 guide says v2 and v3 reached their deprecation date on **October 15, 2026**. Use v4 for new setup. The guide also requires Tech Provider/Solution Partner status, a valid SSL certificate, and the `account_update` webhook for customer onboarding. As of this guide's check, Meta lists Graph API **v27.0** as the latest version; check Meta's changelog before future upgrades.
 
 References: [Embedded Signup implementation](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/implementation/), [Embedded Signup v4](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/version-4/), [Embedded Signup versions](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/versions/), and [Onboarding customers as a Tech Provider](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-customers-as-a-tech-provider/).
+
+## Which MamePilot domain goes in each Meta field?
+
+This is the part that can be confusing when each customer has a different workspace address. For MamePilot, the main site is **`app.fiad.me`** and customer workspaces are subdomains such as **`shop1.app.fiad.me`**. Use the following distinctions:
+
+| Meta field | What to enter for MamePilot | Why |
+| --- | --- | --- |
+| **App Domains** (under App settings > Basic) | `app.fiad.me` | This identifies the parent domain for the MamePilot website. Do not enter a customer's domain here. |
+| **Allowed Domains for the JavaScript SDK** (Facebook Login for Business settings) | Add `app.fiad.me`. Because clients launch the connection while using their tenant subdomain, also allow the tenant hostnames if Meta does not accept and apply a wildcard entry. | Meta checks the website that actually opened the login flow. The main site and a tenant site are different hostnames. |
+| **Valid OAuth Redirect URIs** | The exact HTTPS redirect URI used by the login flow. This is not the webhook URL. See the important multi-tenant note below. | Meta checks OAuth return addresses separately from the JavaScript SDK's allowed website domains. |
+| **Messenger webhook Callback URL** | The full Messenger webhook URL shown in MamePilot settings, commonly `https://app.fiad.me/api/messenger-webhook.php`. | Meta sends Messenger events to this server endpoint. |
+| **WhatsApp webhook Callback URL** | The full WhatsApp webhook URL shown in MamePilot settings, commonly `https://app.fiad.me/api/whatsapp-webhook.php`. | Meta sends WhatsApp events to this server endpoint. |
+
+### Do not enter these as if they were interchangeable
+
+- `app.fiad.me` is a **hostname**. It is the main MamePilot site.
+- `*.app.fiad.me` is **wildcard notation** meaning “any tenant name under this ending.” It is useful for describing the tenant pattern, but Meta may not accept wildcard notation in every field. Do not assume that entering it once automatically covers every tenant. If you try it in the JavaScript SDK allowed-domain field, save and confirm Meta accepts it; then test the flow from a real tenant subdomain.
+- A **Valid OAuth Redirect URI** is a full HTTPS URI, not just a hostname and not a webhook. With strict matching enabled, Meta expects the URI to match the one actually used by the login flow. Do not put `https://*.app.fiad.me` there unless Meta explicitly accepts it and a live test confirms it works.
+- A **webhook URL** is a server address where Meta delivers events after connection. It is not the address where the browser returns after login.
+
+### Important note for MamePilot's tenant subdomains
+
+MamePilot currently starts Messenger and WhatsApp login from the tenant page the person is using. For Messenger, the browser's current origin is also sent during the server-side code exchange. For example, if the client is using `https://shop1.app.fiad.me`, the login starts on that hostname. Meta's Embedded Signup instructions require the website that launches the flow to be listed, and strict OAuth redirect checking can require an exact redirect URI.
+
+Therefore, **do not assume that registering only `app.fiad.me` is enough for every `*.app.fiad.me` tenant**, and do not assume the wildcard will work in the redirect URI field. First test with one tenant hostname, such as `shop1.app.fiad.me`, and register the exact values Meta accepts. If Meta does not accept one wildcard entry for tenant hosts, the current tenant-origin flow may require each tenant hostname to be added to the relevant allowlist/redirect entries. For a large or growing number of tenant subdomains, the durable fix is to have MamePilot launch OAuth from one fixed canonical host and safely return the user to their tenant afterward; that requires an application change and should be completed before relying on a manual per-tenant allowlist at scale.
+
+For the test tenant `shop1.app.fiad.me`, the values to compare are:
+
+- Main site/App Domain: `app.fiad.me`
+- Tenant page that launches signup: `https://shop1.app.fiad.me`
+- Candidate tenant redirect URI: `https://shop1.app.fiad.me` (use only if this matches the URI observed/used by the actual flow)
+- Webhook callbacks: the fixed `https://app.fiad.me/...` server paths shown in MamePilot Settings
+
+Meta's [Embedded Signup guide](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/implementation/) says to add every domain where Embedded Signup is hosted to both **Allowed domains** and **Valid OAuth redirect URIs**, and that only HTTPS domains are supported. Meta also documents that a strict OAuth redirect must match the configured redirect address. If the dashboard's current labels or validation behave differently, follow what Meta accepts and verify with a test account before adding clients.
 
 ## Part 6 — Request production access
 
