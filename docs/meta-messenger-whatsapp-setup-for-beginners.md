@@ -104,37 +104,38 @@ References: [Embedded Signup implementation](https://developers.facebook.com/doc
 
 ## Which MamePilot domain goes in each Meta field?
 
-This is the part that can be confusing when each customer has a different workspace address. For MamePilot, the main site is **`app.fiad.me`** and customer workspaces are subdomains such as **`shop1.app.fiad.me`**. Use the following distinctions:
+MamePilot's platform address is **`app.fiad.me`**. Each customer has a workspace address such as **`shop1.app.fiad.me`**. These addresses are used in different Meta settings, so use the right one for each field.
 
-| Meta field | What to enter for MamePilot | Why |
+| Meta field | Messenger app value | Why |
 | --- | --- | --- |
-| **App Domains** (under App settings > Basic) | `app.fiad.me` | This identifies the parent domain for the MamePilot website. Do not enter a customer's domain here. |
-| **Allowed Domains for the JavaScript SDK** (Facebook Login for Business settings) | Add `app.fiad.me`. Because clients launch the connection while using their tenant subdomain, also allow the tenant hostnames if Meta does not accept and apply a wildcard entry. | Meta checks the website that actually opened the login flow. The main site and a tenant site are different hostnames. |
-| **Valid OAuth Redirect URIs** | The exact HTTPS redirect URI used by the login flow. This is not the webhook URL. See the important multi-tenant note below. | Meta checks OAuth return addresses separately from the JavaScript SDK's allowed website domains. |
-| **Messenger webhook Callback URL** | The full Messenger webhook URL shown in MamePilot settings, commonly `https://app.fiad.me/api/messenger-webhook.php`. | Meta sends Messenger events to this server endpoint. |
-| **WhatsApp webhook Callback URL** | The full WhatsApp webhook URL shown in MamePilot settings, commonly `https://app.fiad.me/api/whatsapp-webhook.php`. | Meta sends WhatsApp events to this server endpoint. |
+| **App Domains** (App settings > Basic) | `app.fiad.me` | This is the parent domain of MamePilot. Do not add a customer's workspace here. |
+| **Allowed Domains for the JavaScript SDK** (Facebook Login for Business > Settings) | `app.fiad.me` plus each tenant hostname that opens Messenger login, such as `shop1.app.fiad.me`. Enter hostname only, without `https://` or `/`. | The login button runs in the tenant's browser page. Meta checks that exact hostname. Add a tenant hostname when you onboard it. |
+| **Valid OAuth Redirect URIs** (Messenger app) | `https://app.fiad.me/` including the final slash | Messenger uses this one fixed platform address for OAuth code exchange across all tenants. |
+| **Messenger webhook Callback URL** | The full URL shown in MamePilot Messenger settings, usually `https://app.fiad.me/api/messenger-webhook.php` | Meta sends Messenger events to this server address. It is not the login redirect. |
+| **WhatsApp webhook Callback URL** | The full URL shown in MamePilot WhatsApp settings, usually `https://app.fiad.me/api/whatsapp-webhook.php` | Meta sends WhatsApp events to this server address. It is not the login redirect. |
 
-### Do not enter these as if they were interchangeable
+### Do not confuse these addresses
 
-- `app.fiad.me` is a **hostname**. It is the main MamePilot site.
-- `*.app.fiad.me` is **wildcard notation** meaning “any tenant name under this ending.” It is useful for describing the tenant pattern, but Meta may not accept wildcard notation in every field. Do not assume that entering it once automatically covers every tenant. If you try it in the JavaScript SDK allowed-domain field, save and confirm Meta accepts it; then test the flow from a real tenant subdomain.
-- A **Valid OAuth Redirect URI** is a full HTTPS URI, not just a hostname and not a webhook. With strict matching enabled, Meta expects the URI to match the one actually used by the login flow. Do not put `https://*.app.fiad.me` there unless Meta explicitly accepts it and a live test confirms it works.
-- A **webhook URL** is a server address where Meta delivers events after connection. It is not the address where the browser returns after login.
+- `app.fiad.me` is the main platform hostname.
+- `*.app.fiad.me` describes the tenant naming pattern. Meta recommends absolute hostnames for the JavaScript SDK allowlist, so add each actual tenant hostname there instead of relying on a wildcard.
+- A **Valid OAuth Redirect URI** is a full HTTPS address. For Messenger, use exactly `https://app.fiad.me/`. Do not add the webhook URL in this field.
+- A **webhook URL** receives messages and other events after the account is connected.
 
-### Important note for MamePilot's tenant subdomains
+### Messenger setup for many tenant workspaces
 
-MamePilot currently starts Messenger and WhatsApp login from the tenant page the person is using. For Messenger, the browser's current origin is also sent during the server-side code exchange. For example, if the client is using `https://shop1.app.fiad.me`, the login starts on that hostname. Meta's Embedded Signup instructions require the website that launches the flow to be listed, and strict OAuth redirect checking can require an exact redirect URI.
+The client opens Messenger login from their tenant workspace, so Meta's JavaScript SDK allowlist still needs that tenant hostname. For example, add `shop1.app.fiad.me` for the `shop1` tenant. Repeat this when a new tenant hostname is onboarded. Do not add the HTTPS scheme or trailing slash in this allowlist field.
 
-Therefore, **do not assume that registering only `app.fiad.me` is enough for every `*.app.fiad.me` tenant**, and do not assume the wildcard will work in the redirect URI field. First test with one tenant hostname, such as `shop1.app.fiad.me`, and register the exact values Meta accepts. If Meta does not accept one wildcard entry for tenant hosts, the current tenant-origin flow may require each tenant hostname to be added to the relevant allowlist/redirect entries. For a large or growing number of tenant subdomains, the durable fix is to have MamePilot launch OAuth from one fixed canonical host and safely return the user to their tenant afterward; that requires an application change and should be completed before relying on a manual per-tenant allowlist at scale.
+The OAuth code exchange uses the platform's one fixed address, `https://app.fiad.me/`, no matter which tenant started the login. Add that exact address once to the Messenger app's **Valid OAuth Redirect URIs** field. MamePilot passes it to Meta as the fallback redirect address and uses the same address when it exchanges the returned login code.
 
-For the test tenant `shop1.app.fiad.me`, the values to compare are:
+The WhatsApp Embedded Signup flow has separate requirements. Follow Meta's WhatsApp instructions for the hostnames where that flow is opened; do not copy Messenger's fixed redirect value into the WhatsApp app unless Meta's WhatsApp instructions call for it.
 
-- Main site/App Domain: `app.fiad.me`
-- Tenant page that launches signup: `https://shop1.app.fiad.me`
-- Candidate tenant redirect URI: `https://shop1.app.fiad.me` (use only if this matches the URI observed/used by the actual flow)
-- Webhook callbacks: the fixed `https://app.fiad.me/...` server paths shown in MamePilot Settings
+For a tenant such as `shop1.app.fiad.me`, the Messenger values are:
 
-Meta's [Embedded Signup guide](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/implementation/) says to add every domain where Embedded Signup is hosted to both **Allowed domains** and **Valid OAuth redirect URIs**, and that only HTTPS domains are supported. Meta also documents that a strict OAuth redirect must match the configured redirect address. If the dashboard's current labels or validation behave differently, follow what Meta accepts and verify with a test account before adding clients.
+- JavaScript SDK allowed hostname: `shop1.app.fiad.me`
+- Valid OAuth Redirect URI: `https://app.fiad.me/`
+- Webhook callback: the fixed Messenger URL shown in MamePilot settings
+
+Meta's [Login Security documentation](https://developers.facebook.com/documentation/facebook-login/security) explains the JavaScript SDK host allowlist and the `fallback_redirect_uri` option for applications with many possible login-page addresses. Meta's [WhatsApp Embedded Signup implementation guide](https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/implementation/) describes WhatsApp's separate host and redirect requirements.
 
 ## Part 6 — Request production access
 

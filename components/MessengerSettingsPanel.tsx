@@ -36,6 +36,12 @@ const EMPTY_SETTINGS: MessengerSettings = {
 
 const EMPTY_PROFILE: MessengerProfileSettings = { greeting: '', getStartedEnabled: false, iceBreakers: [] };
 
+const messengerOAuthRedirectUri = (() => {
+  const rootDomain = String(import.meta.env.VITE_PLATFORM_ROOT_DOMAIN || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  if (!rootDomain || rootDomain === 'localhost') return `${window.location.origin}/`;
+  return `https://${rootDomain}/`;
+})();
+
 const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connectionOnly = false }) => {
   const toast = useToastNotifications();
   const { data, isPending, error } = useMessengerSettings(true);
@@ -131,13 +137,13 @@ const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connec
       sdk.login((response: any) => {
         const code = String(response?.authResponse?.code || '');
         if (!code) { setLoginError('Meta login was cancelled or did not return an authorization code.'); return; }
-        void completeBusinessLogin.mutateAsync({ code, redirectUri: window.location.origin }).then((connected) => {
+        void completeBusinessLogin.mutateAsync({ code }).then((connected) => {
           setSettings(connected);
           setConnectionWarning(connected.connectionWarning || '');
         }).catch((err) => {
           setLoginError(err instanceof Error ? err.message : 'Could not connect the Facebook Page.');
         });
-      }, { config_id: settings.loginConfigId, response_type: 'code', override_default_response_type: true, scope: 'pages_show_list,pages_messaging,pages_manage_metadata,pages_read_engagement' });
+      }, { config_id: settings.loginConfigId, response_type: 'code', override_default_response_type: true, fallback_redirect_uri: messengerOAuthRedirectUri, scope: 'pages_show_list,pages_messaging,pages_manage_metadata,pages_read_engagement' });
     } catch (err) { setLoginError(err instanceof Error ? err.message : 'Could not start Meta login.'); }
   };
 

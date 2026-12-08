@@ -66,10 +66,10 @@ final class MessengerApi extends BaseService
             throw new RuntimeException('Messenger Login for Business is not configured by the platform administrator yet.');
         }
         $graphVersion = $this->normalizeGraphVersion($shared['graphVersion'] ?? self::DEFAULT_GRAPH_VERSION);
-        $redirectUri = trim((string) ($params['redirectUri'] ?? ''));
-        $requestHost = strtolower(trim((string) ($_SERVER['HTTP_HOST'] ?? '')));
-        if ($redirectUri === '' || filter_var($redirectUri, FILTER_VALIDATE_URL) === false || strtolower((string) parse_url($redirectUri, PHP_URL_SCHEME)) !== 'https' || $requestHost === '' || strtolower((string) parse_url($redirectUri, PHP_URL_HOST)) !== strtolower((string) preg_replace('/:\d+$/', '', $requestHost))) {
-            throw new RuntimeException('Messenger login returned an invalid redirect address.');
+        $platformUrl = rtrim(trim((string) $this->config->get('APP_FRONTEND_URL', '')), '/');
+        $redirectUri = $platformUrl . '/';
+        if (filter_var($platformUrl, FILTER_VALIDATE_URL) === false || strtolower((string) parse_url($platformUrl, PHP_URL_SCHEME)) !== 'https' || trim((string) parse_url($platformUrl, PHP_URL_HOST)) === '') {
+            throw new RuntimeException('The platform address is not ready for Messenger login. Ask an administrator to check the platform URL setting.');
         }
         try {
             $tokenResponse = $this->graphRequestWithToken('GET', '/oauth/access_token', null, null, $graphVersion, [
@@ -77,7 +77,18 @@ final class MessengerApi extends BaseService
             ]);
         } catch (\Throwable $exception) {
             error_log('[Messenger connect] Meta login confirmation failed: ' . $exception->getMessage());
-            throw new RuntimeException('Meta could not confirm this login. Please check the Messenger app setup and try connecting again.');
+            if (preg_match('/redirect_uri|verification code|36008/i', $exception->getMessage()) === 1) {
+                try {
+                    $tokenResponse = $this->graphRequestWithToken('GET', '/oauth/access_token', null, null, $graphVersion, [
+                        'client_id' => $appId, 'client_secret' => $appSecret, 'code' => $code,
+                    ]);
+                } catch (\Throwable $fallbackException) {
+                    error_log('[Messenger connect] Meta login confirmation without redirect address failed: ' . $fallbackException->getMessage());
+                    throw new RuntimeException('Meta could not confirm this login. Check that ' . $redirectUri . ' is saved under Valid OAuth Redirect URIs in the Messenger app, then try again.');
+                }
+            } else {
+                throw new RuntimeException('Meta could not confirm this login. Please check the Messenger app setup and try connecting again.');
+            }
         }
         $userToken = trim((string) ($tokenResponse['access_token'] ?? ''));
         if ($userToken === '') throw new RuntimeException('Meta could not exchange the Messenger login code. Try connecting again.');
@@ -1019,7 +1030,11 @@ final class MessengerApi extends BaseService
         if ($raw === false || $error !== '') throw new RuntimeException('Meta Messenger API request failed: ' . $error);
         $decoded = json_decode((string) $raw, true);
         if ($status < 200 || $status >= 300 || !is_array($decoded) || isset($decoded['error'])) {
-            throw new RuntimeException($this->metaError($decoded, 'Meta Messenger API request failed.') . ($status > 0 ? ' (HTTP ' . $status . ')' : ''));
+            $error = is_array($decoded['error'] ?? null) ? $decoded['error'] : [];
+            $code = trim((string) ($error['code'] ?? ''));
+            $subcode = trim((string) ($error['error_subcode'] ?? ''));
+            $metaCode = $code !== '' ? ' [Meta error ' . $code . ($subcode !== '' ? '/' . $subcode : '') . ']' : '';
+            throw new RuntimeException($this->metaError($decoded, 'Meta Messenger API request failed.') . $metaCode . ($status > 0 ? ' (HTTP ' . $status . ')' : ''));
         }
         return $decoded;
     }
