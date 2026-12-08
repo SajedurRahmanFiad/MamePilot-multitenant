@@ -119,8 +119,6 @@ const PrintBill = lazyPage(() => import('./pages/PrintBill'));
 const WalletPage = lazyPage(() => import('./pages/Wallet'));
 const Undoer = lazyPage(() => import('./pages/Undoer'));
 const GrowYourBusiness = lazyPage(() => import('./pages/GrowYourBusiness'));
-const WhatsAppPage = lazyPage(() => import('./pages/WhatsApp'));
-const MessengerPage = lazyPage(() => import('./pages/Messenger'));
 const InboxPage = lazyPage(() => import('./pages/Inbox'));
 const SuperAdmin = lazyPage(() => import('./pages/SuperAdmin'));
 
@@ -401,10 +399,10 @@ const AppRouter: React.FC<{ user: any; profile: any }> = ({ user, profile }) => 
         isAuthenticated ? (hasCapability('grow_your_business') ? <Layout><GrowYourBusiness /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
       } />
       <Route path="/whatsapp" element={
-        isAuthenticated ? (hasCapability('whatsapp') ? <Layout><WhatsAppPage /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
+        <Navigate to="/inbox" replace />
       } />
       <Route path="/messenger" element={
-        isAuthenticated ? (hasCapability('messenger') ? <Layout><MessengerPage /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
+        <Navigate to="/inbox" replace />
       } />
       <Route path="/inbox" element={
         isAuthenticated ? (hasCapability('messenger') || hasCapability('whatsapp') ? <Layout><InboxPage /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />

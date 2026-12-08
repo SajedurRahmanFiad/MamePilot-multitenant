@@ -106,27 +106,6 @@ const rawSidebarConfig: SidebarConfigItem[] = [
         visible: ({ can, hasCapability }) => can('fraudChecker.check') && hasCapability('fraud_checker'),
       },
       {
-        key: 'inbox',
-        label: 'Inbox',
-        to: '/inbox',
-        icon: ICONS.Messenger,
-        visible: ({ hasCapability }) => hasCapability('messenger') || hasCapability('whatsapp'),
-      },
-      {
-        key: 'whatsapp',
-        label: 'WhatsApp',
-        to: '/whatsapp',
-        icon: ICONS.WhatsApp,
-        visible: ({ hasCapability }) => hasCapability('whatsapp'),
-      },
-      {
-        key: 'messenger',
-        label: 'Messenger',
-        to: '/messenger',
-        icon: ICONS.Messenger,
-        visible: ({ hasCapability }) => hasCapability('messenger'),
-      },
-      {
         key: 'auto_calling',
         label: 'Auto Calling',
         to: '/auto-calling',
@@ -141,6 +120,13 @@ const rawSidebarConfig: SidebarConfigItem[] = [
         visible: ({ can, hasCapability }) => can('orders.view') && hasCapability('sms'),
       },
     ],
+  },
+  {
+    key: 'inbox',
+    label: 'Inbox',
+    to: '/inbox',
+    icon: ICONS.Messenger,
+    visible: ({ hasCapability }) => hasCapability('messenger') || hasCapability('whatsapp'),
   },
   {
     key: 'wallet',
