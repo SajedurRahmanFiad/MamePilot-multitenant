@@ -281,6 +281,7 @@ final class FeatureAccess
         'fetchWhatsAppMessages' => 'whatsapp',
         'createWhatsAppConversation' => 'whatsapp',
         'markWhatsAppConversationRead' => 'whatsapp',
+        'sendWhatsAppTypingIndicator' => 'whatsapp',
         'sendWhatsAppMessage' => 'whatsapp',
         'sendWhatsAppMediaMessage' => 'whatsapp',
         'sendWhatsAppReaction' => 'whatsapp',

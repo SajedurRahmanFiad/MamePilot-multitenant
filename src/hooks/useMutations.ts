@@ -105,6 +105,7 @@ import {
   createWhatsAppConversation,
   markWhatsAppConversationRead,
   sendWhatsAppMessage,
+  sendWhatsAppTypingIndicator,
   sendWhatsAppMediaMessage,
   sendWhatsAppReaction,
   sendWhatsAppTemplate,
@@ -3067,6 +3068,10 @@ export function useMarkWhatsAppConversationRead(): UseMutationResult<{ ok: boole
 export function useSendWhatsAppMessage(): UseMutationResult<WhatsAppMessage, Error, { contactId: string; text: string; replyToMessageId?: string }, unknown> {
   const queryClient = useQueryClient();
   return useMutation({ mutationFn: sendWhatsAppMessage, onSuccess: (_data, variables) => { queryClient.invalidateQueries({ queryKey: ['whatsapp', 'contacts'] }); queryClient.invalidateQueries({ queryKey: ['whatsapp', 'messages', variables.contactId] }); } });
+}
+
+export function useSendWhatsAppTypingIndicator() {
+  return useMutation({ mutationFn: sendWhatsAppTypingIndicator });
 }
 
 export function useSendWhatsAppMediaMessage(): UseMutationResult<WhatsAppMessage, Error, { contactId: string; dataUrl: string; fileName: string; mimeType: string; caption?: string; replyToMessageId?: string }, unknown> {

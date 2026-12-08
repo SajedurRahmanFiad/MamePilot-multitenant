@@ -563,6 +563,28 @@ final class WhatsAppApi extends BaseService
     }
 
     /** @return array<string, mixed> */
+    public function sendWhatsAppTypingIndicator(array $params): array
+    {
+        $this->currentUser();
+        $this->ensureTables();
+        $contact = $this->resolveContact($params);
+        $settings = $this->settingsRow();
+        if (!$this->isConfigured($settings)) throw new RuntimeException('WhatsApp is not configured.');
+        $latest = $this->database->fetchOne(
+            "SELECT wa_message_id FROM whatsapp_messages WHERE contact_id = :contact_id AND direction = 'inbound' AND wa_message_id IS NOT NULL ORDER BY message_at DESC LIMIT 1",
+            [':contact_id' => $contact['id']]
+        );
+        if ($latest === null || trim((string) $latest['wa_message_id']) === '') return ['ok' => false, 'reason' => 'no_inbound_message'];
+        $this->graphRequest('POST', '/' . rawurlencode((string) $settings['phone_number_id']) . '/messages', [
+            'messaging_product' => 'whatsapp',
+            'status' => 'read',
+            'message_id' => (string) $latest['wa_message_id'],
+            'typing_indicator' => ['type' => 'text'],
+        ], $settings);
+        return ['ok' => true, 'contactId' => (string) $contact['id']];
+    }
+
+    /** @return array<string, mixed> */
     public function sendWhatsAppMessage(array $params): array
     {
         $user = $this->currentUser();

@@ -97,6 +97,7 @@ final class ServiceLifecycle
         'updateWalletSettings',
         'createWhatsAppConversation',
         'markWhatsAppConversationRead',
+        'sendWhatsAppTypingIndicator',
         'sendWhatsAppMessage',
         'sendWhatsAppMediaMessage',
         'sendWhatsAppReaction',
