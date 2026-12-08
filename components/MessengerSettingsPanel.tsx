@@ -126,11 +126,12 @@ const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connec
         sdk.init({ appId: settings.loginAppId, autoLogAppEvents: true, xfbml: false, version: settings.graphVersion || 'v26.0' });
         sdk.__mamePilotInitialized = true;
       }
-      sdk.login(async (response: any) => {
+      sdk.login((response: any) => {
         const code = String(response?.authResponse?.code || '');
         if (!code) { setLoginError('Meta login was cancelled or did not return an authorization code.'); return; }
-        try { await completeBusinessLogin.mutateAsync({ code, redirectUri: window.location.origin }); }
-        catch (err) { setLoginError(err instanceof Error ? err.message : 'Could not connect the Facebook Page.'); }
+        void completeBusinessLogin.mutateAsync({ code, redirectUri: window.location.origin }).catch((err) => {
+          setLoginError(err instanceof Error ? err.message : 'Could not connect the Facebook Page.');
+        });
       }, { config_id: settings.loginConfigId, response_type: 'code', override_default_response_type: true, scope: 'pages_show_list,pages_messaging,pages_manage_metadata,pages_read_engagement' });
     } catch (err) { setLoginError(err instanceof Error ? err.message : 'Could not start Meta login.'); }
   };
