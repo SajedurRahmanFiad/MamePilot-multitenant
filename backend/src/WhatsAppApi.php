@@ -597,6 +597,7 @@ final class WhatsAppApi extends BaseService
         $dataUrl = trim((string) ($params['dataUrl'] ?? ''));
         $fileName = trim((string) ($params['fileName'] ?? 'attachment'));
         $mime = strtolower(trim((string) ($params['mimeType'] ?? 'application/octet-stream')));
+        $mime = trim(explode(';', $mime, 2)[0]);
         $decoded = $this->decodeDataUrl($dataUrl);
         if ($decoded === null) {
             throw new RuntimeException('The selected WhatsApp file could not be read.');

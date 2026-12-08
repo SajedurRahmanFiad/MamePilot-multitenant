@@ -534,7 +534,9 @@ abstract class BaseService
 
     protected function decodeDataUrl(string $value): ?array
     {
-        if (!preg_match('/^\s*data:([^;]+);base64,(.+)$/i', trim($value), $matches)) {
+        // FileReader includes optional MIME parameters such as `;codecs=opus`
+        // before `;base64`. Keep the media type while accepting those parameters.
+        if (!preg_match('/^\s*data:([^;,]+)(?:;[^,]*)?;base64,(.+)$/is', trim($value), $matches)) {
             return null;
         }
 

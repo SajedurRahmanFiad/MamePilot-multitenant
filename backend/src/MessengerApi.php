@@ -443,6 +443,7 @@ final class MessengerApi extends BaseService
         $dataUrl = trim((string) ($params['dataUrl'] ?? ''));
         $fileName = trim((string) ($params['fileName'] ?? 'attachment')) ?: 'attachment';
         $requestedMime = strtolower(trim((string) ($params['mimeType'] ?? 'application/octet-stream')));
+        $requestedMime = trim(explode(';', $requestedMime, 2)[0]);
         $decoded = $this->decodeDataUrl($dataUrl);
         if ($decoded === null) throw new RuntimeException('The selected Messenger file could not be read.');
         [$decodedMime, $bytes] = $decoded;
