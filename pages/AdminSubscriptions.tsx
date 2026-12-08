@@ -175,13 +175,16 @@ const AdminSubscriptions: React.FC = () => {
   const monthlyAmount = Number(overview?.pricingMetadata?.monthly ?? capabilitySettings?.pricingMetadata?.monthly ?? overview?.totalAmount ?? 0);
   const yearlyAmount = Number(overview?.pricingMetadata?.yearly ?? capabilitySettings?.pricingMetadata?.yearly ?? overview?.yearlyAmount ?? monthlyAmount * 12);
   const selectedAmount = interval === 'yearly' ? yearlyAmount : monthlyAmount;
-  const status = overview?.state === 'expired'
-    ? 'expired'
-    : overview?.subscriptionStatus || overview?.state || 'unconfigured';
   const renewalDate = overview?.currentPeriodEnd || overview?.dueAt || capabilitySettings?.renewalDate;
   const renewalTimestamp = renewalDate ? Date.parse(renewalDate) : Number.NaN;
-  const isWithinRenewalWindow = Number.isFinite(renewalTimestamp)
-    && renewalTimestamp - Date.now() <= 5 * 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  const isExpired = overview?.state === 'expired'
+    || (Number.isFinite(renewalTimestamp) && renewalTimestamp <= now);
+  const isExpiring = !isExpired && (overview?.state === 'warning'
+    || (Number.isFinite(renewalTimestamp)
+      && renewalTimestamp - now <= 5 * 24 * 60 * 60 * 1000));
+  const status = isExpired ? 'expired' : isExpiring ? 'expiring' : 'active';
+  const isWithinRenewalWindow = isExpiring;
   const renewalHeading = isWithinRenewalWindow ? 'Renew Your Subscription' : 'Extend your subscription';
   const processingPayment = overview?.currentPayment?.status === 'processing';
 
@@ -330,15 +333,15 @@ const AdminSubscriptions: React.FC = () => {
           </div>
           <span
             className={`inline-flex w-fit items-center gap-2 rounded-full px-4 py-2 text-xs font-black uppercase tracking-[0.18em] ${
-              status === 'active' || status === 'trial'
+              status === 'active'
                 ? 'bg-emerald-400/20 text-emerald-200'
-                : status === 'expired' || status === 'suspended'
+                : status === 'expired'
                   ? 'bg-red-400/20 text-red-200'
-                  : 'bg-white/15 text-white/80'
+                  : 'bg-amber-400/20 text-amber-100'
             }`}
           >
-            <span className={`h-2 w-2 rounded-full ${status === 'active' || status === 'trial' ? 'bg-emerald-400 animate-pulse' : 'bg-white/40'}`} />
-            {status.replace(/_/g, ' ')}
+            <span className={`h-2 w-2 rounded-full ${status === 'active' ? 'bg-emerald-400 animate-pulse' : status === 'expiring' ? 'bg-amber-300' : 'bg-white/40'}`} />
+            {status}
           </span>
         </div>
       </section>
