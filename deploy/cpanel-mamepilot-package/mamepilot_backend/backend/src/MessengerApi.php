@@ -66,17 +66,38 @@ final class MessengerApi extends BaseService
             throw new RuntimeException('Messenger Login for Business is not configured by the platform administrator yet.');
         }
         $graphVersion = $this->normalizeGraphVersion($shared['graphVersion'] ?? self::DEFAULT_GRAPH_VERSION);
-        $redirectUri = trim((string) ($params['redirectUri'] ?? ''));
-        $requestHost = strtolower(trim((string) ($_SERVER['HTTP_HOST'] ?? '')));
-        if ($redirectUri === '' || filter_var($redirectUri, FILTER_VALIDATE_URL) === false || strtolower((string) parse_url($redirectUri, PHP_URL_SCHEME)) !== 'https' || $requestHost === '' || strtolower((string) parse_url($redirectUri, PHP_URL_HOST)) !== strtolower((string) preg_replace('/:\d+$/', '', $requestHost))) {
-            throw new RuntimeException('Messenger login returned an invalid redirect address.');
+        $platformUrl = rtrim(trim((string) $this->config->get('APP_FRONTEND_URL', '')), '/');
+        $redirectUri = $platformUrl . '/';
+        if (filter_var($platformUrl, FILTER_VALIDATE_URL) === false || strtolower((string) parse_url($platformUrl, PHP_URL_SCHEME)) !== 'https' || trim((string) parse_url($platformUrl, PHP_URL_HOST)) === '') {
+            throw new RuntimeException('The platform address is not ready for Messenger login. Ask an administrator to check the platform URL setting.');
         }
-        $tokenResponse = $this->graphRequestWithToken('GET', '/oauth/access_token', null, null, $graphVersion, [
-            'client_id' => $appId, 'client_secret' => $appSecret, 'code' => $code, 'redirect_uri' => $redirectUri,
-        ]);
+        try {
+            $tokenResponse = $this->graphRequestWithToken('GET', '/oauth/access_token', null, null, $graphVersion, [
+                'client_id' => $appId, 'client_secret' => $appSecret, 'code' => $code, 'redirect_uri' => $redirectUri,
+            ]);
+        } catch (\Throwable $exception) {
+            error_log('[Messenger connect] Meta login confirmation failed: ' . $exception->getMessage());
+            if (preg_match('/redirect_uri|verification code|36008/i', $exception->getMessage()) === 1) {
+                try {
+                    $tokenResponse = $this->graphRequestWithToken('GET', '/oauth/access_token', null, null, $graphVersion, [
+                        'client_id' => $appId, 'client_secret' => $appSecret, 'code' => $code,
+                    ]);
+                } catch (\Throwable $fallbackException) {
+                    error_log('[Messenger connect] Meta login confirmation without redirect address failed: ' . $fallbackException->getMessage());
+                    throw new RuntimeException('Meta could not confirm this login. Check that ' . $redirectUri . ' is saved under Valid OAuth Redirect URIs in the Messenger app, then try again.');
+                }
+            } else {
+                throw new RuntimeException('Meta could not confirm this login. Please check the Messenger app setup and try connecting again.');
+            }
+        }
         $userToken = trim((string) ($tokenResponse['access_token'] ?? ''));
         if ($userToken === '') throw new RuntimeException('Meta could not exchange the Messenger login code. Try connecting again.');
-        $pages = $this->graphRequestWithToken('GET', '/me/accounts', null, $userToken, $graphVersion, ['fields' => 'id,name,access_token', 'limit' => 100]);
+        try {
+            $pages = $this->graphRequestWithToken('GET', '/me/accounts', null, $userToken, $graphVersion, ['fields' => 'id,name,access_token', 'limit' => 100]);
+        } catch (\Throwable $exception) {
+            error_log('[Messenger connect] Meta Page sharing failed: ' . $exception->getMessage());
+            throw new RuntimeException('Meta could not share a Facebook Page. Reconnect and allow access to the Page and its messages.');
+        }
         $items = array_values(array_filter($pages['data'] ?? [], static fn($page) => is_array($page) && trim((string) ($page['id'] ?? '')) !== '' && trim((string) ($page['access_token'] ?? '')) !== ''));
         if ($items === []) throw new RuntimeException('Meta did not return a Facebook Page with Messenger access. Check the Login for Business asset configuration and permissions.');
         if (count($items) > 1) throw new RuntimeException('More than one Page was shared. Configure the Messenger Login for Business flow to share the intended Page only, then connect again.');
@@ -89,16 +110,24 @@ final class MessengerApi extends BaseService
             'graph_version' => $graphVersion,
             'page_name' => trim((string) ($page['name'] ?? '')),
         ]);
-        $settings = $this->requireConfiguredSettings(true);
-        $this->graphRequest('POST', '/' . rawurlencode((string) $page['id']) . '/subscribed_apps', null, $settings, ['subscribed_fields' => implode(',', self::SUBSCRIBED_FIELDS)]);
-        $subscription = $this->subscriptionState($settings);
+        $settings = $this->requireConfiguredSettings();
+        $subscription = ['subscribed' => false, 'fields' => []];
+        $connectionWarning = null;
+        try {
+            $this->graphRequest('POST', '/' . rawurlencode((string) $page['id']) . '/subscribed_apps', null, $settings, ['subscribed_fields' => implode(',', self::SUBSCRIBED_FIELDS)]);
+            $subscription = $this->subscriptionState($settings);
+            if (!$subscription['subscribed']) $connectionWarning = 'Your Facebook Page is connected, but Meta has not confirmed message delivery yet. Use Retry message setup below.';
+        } catch (\Throwable $exception) {
+            error_log('[Messenger connect] Page message delivery setup failed: ' . $exception->getMessage());
+            $connectionWarning = 'Your Facebook Page is connected, but message delivery could not be turned on yet. Use Retry message setup below.';
+        }
         $this->database->execute('UPDATE messenger_settings SET subscribed = :subscribed, subscribed_fields = :fields, updated_at = :updated WHERE id = :id', [
             ':subscribed' => $subscription['subscribed'] ? 1 : 0,
             ':fields' => $this->jsonEncode($subscription['fields']),
             ':updated' => $this->database->nowUtc(), ':id' => self::SETTINGS_ID,
         ]);
         $this->registerCentralMetaAsset('messenger', (string) $page['id'], true);
-        return $this->settingsResponse($this->settingsRow());
+        return $this->settingsResponse($this->settingsRow()) + ['connectionWarning' => $connectionWarning];
     }
 
     public function disconnectMessengerAccount(array $params = []): array
@@ -177,7 +206,7 @@ final class MessengerApi extends BaseService
     {
         $this->requireAdmin();
         $this->ensureTables();
-        $settings = $this->requireConfiguredSettings(true);
+        $settings = $this->requireConfiguredSettings();
         $pageId = (string) $settings['page_id'];
         $this->graphRequest('POST', '/' . rawurlencode($pageId) . '/subscribed_apps', null, $settings, [
             'subscribed_fields' => implode(',', self::SUBSCRIBED_FIELDS),
@@ -968,6 +997,46 @@ final class MessengerApi extends BaseService
         } finally {
             @unlink($temporary);
         }
+    }
+
+    /** @return array<string, mixed> */
+    private function graphRequestWithToken(string $method, string $path, ?array $body, ?string $accessToken, string $graphVersion, array $query = []): array
+    {
+        if (!function_exists('curl_init')) throw new RuntimeException('PHP cURL is required for Messenger.');
+        $url = 'https://graph.facebook.com/' . $this->normalizeGraphVersion($graphVersion) . '/' . ltrim($path, '/');
+        if ($query !== []) $url .= '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+
+        $headers = ['Accept: application/json'];
+        if ($accessToken !== null && trim($accessToken) !== '') $headers[] = 'Authorization: Bearer ' . trim($accessToken);
+        $options = [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 15,
+            CURLOPT_TIMEOUT => 45,
+            CURLOPT_CUSTOMREQUEST => strtoupper($method),
+            CURLOPT_HTTPHEADER => $headers,
+        ];
+        if ($body !== null) {
+            $headers[] = 'Content-Type: application/json';
+            $options[CURLOPT_HTTPHEADER] = $headers;
+            $options[CURLOPT_POSTFIELDS] = $this->jsonEncode($body);
+        }
+
+        $handle = curl_init($url);
+        curl_setopt_array($handle, $options);
+        $raw = curl_exec($handle);
+        $error = curl_error($handle);
+        $status = (int) curl_getinfo($handle, CURLINFO_HTTP_CODE);
+        curl_close($handle);
+        if ($raw === false || $error !== '') throw new RuntimeException('Meta Messenger API request failed: ' . $error);
+        $decoded = json_decode((string) $raw, true);
+        if ($status < 200 || $status >= 300 || !is_array($decoded) || isset($decoded['error'])) {
+            $error = is_array($decoded['error'] ?? null) ? $decoded['error'] : [];
+            $code = trim((string) ($error['code'] ?? ''));
+            $subcode = trim((string) ($error['error_subcode'] ?? ''));
+            $metaCode = $code !== '' ? ' [Meta error ' . $code . ($subcode !== '' ? '/' . $subcode : '') . ']' : '';
+            throw new RuntimeException($this->metaError($decoded, 'Meta Messenger API request failed.') . $metaCode . ($status > 0 ? ' (HTTP ' . $status . ')' : ''));
+        }
+        return $decoded;
     }
 
     private function graphRequest(string $method, string $path, ?array $body, ?array $settings, array $query = [], int $timeoutSeconds = 60): array

@@ -63,7 +63,6 @@ final class PlatformApi
             }
             $settings['metaMessaging']['hasVerifyToken'] = trim((string) ($settings['metaMessaging']['verifyToken'] ?? '')) !== '';
             unset($settings['metaMessaging']['appSecret']);
-            $settings['metaMessaging']['verifyToken'] = '';
         }
         return ['settings' => $settings];
     }

@@ -36,6 +36,18 @@ use App\TenantOnboardingPolicy;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 
+// The VPS serves the frontend and central API from /api/. Route Meta's
+// verification/event callbacks before the normal action-based API router.
+$requestPath = parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+if (in_array($requestPath, ['/api/messenger-webhook.php', '/messenger-webhook.php'], true)) {
+    require __DIR__ . '/messenger-webhook.php';
+    exit;
+}
+if (in_array($requestPath, ['/api/whatsapp-webhook.php', '/whatsapp-webhook.php'], true)) {
+    require __DIR__ . '/whatsapp-webhook.php';
+    exit;
+}
+
 if (Http::method() === 'OPTIONS') {
     Http::ok(['ok' => true]);
     exit;
