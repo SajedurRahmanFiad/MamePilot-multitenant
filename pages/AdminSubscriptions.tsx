@@ -175,7 +175,9 @@ const AdminSubscriptions: React.FC = () => {
   const monthlyAmount = Number(overview?.pricingMetadata?.monthly ?? capabilitySettings?.pricingMetadata?.monthly ?? overview?.totalAmount ?? 0);
   const yearlyAmount = Number(overview?.pricingMetadata?.yearly ?? capabilitySettings?.pricingMetadata?.yearly ?? overview?.yearlyAmount ?? monthlyAmount * 12);
   const selectedAmount = interval === 'yearly' ? yearlyAmount : monthlyAmount;
-  const status = overview?.subscriptionStatus || overview?.state || 'unconfigured';
+  const status = overview?.state === 'expired'
+    ? 'expired'
+    : overview?.subscriptionStatus || overview?.state || 'unconfigured';
   const renewalDate = overview?.currentPeriodEnd || overview?.dueAt || capabilitySettings?.renewalDate;
   const renewalTimestamp = renewalDate ? Date.parse(renewalDate) : Number.NaN;
   const isWithinRenewalWindow = Number.isFinite(renewalTimestamp)

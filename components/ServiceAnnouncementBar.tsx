@@ -1,5 +1,5 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { ICONS } from '../constants';
 import { hasAdminAccess } from '../types';
 import { useServiceSubscriptionOverview } from '../src/hooks/useQueries';
@@ -7,7 +7,6 @@ import { useAuth } from '../src/contexts/AuthProvider';
 import { formatDate } from '../utils';
 
 const ServiceAnnouncementBar: React.FC = () => {
-  const navigate = useNavigate();
   const { user } = useAuth();
   const isAdminAccessUser = hasAdminAccess(user?.role);
   const { data: overview } = useServiceSubscriptionOverview(!!user);
@@ -53,12 +52,12 @@ const ServiceAnnouncementBar: React.FC = () => {
           <p>{message}</p>
         </div>
         {isAdminAccessUser && (
-          <button
-            onClick={() => navigate('/subscriptions')}
+          <Link
+            to="/subscriptions"
             className="rounded-full bg-white/15 px-4 py-1.5 text-xs font-black uppercase tracking-[0.18em] text-white transition-all hover:bg-white/25"
           >
             Open Subscriptions
-          </button>
+          </Link>
         )}
       </div>
     </div>
