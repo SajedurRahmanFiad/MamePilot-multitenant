@@ -552,11 +552,13 @@ const Inbox: React.FC = () => {
   };
   const resizeComposerInput = (input = composerInputRef.current) => {
     if (!input) return;
-    input.style.height = '0px';
-    const nextHeight = Math.max(24, Math.min(input.scrollHeight, 96));
+    // Reset before measuring so the scrollHeight reflects the current draft
+    // and the field can shrink after a line is removed.
+    input.style.height = 'auto';
+    const contentHeight = input.scrollHeight;
+    const nextHeight = Math.max(24, Math.min(contentHeight, 96));
     input.style.height = `${nextHeight}px`;
-    input.style.overflowY = input.scrollHeight > 96 ? 'auto' : 'hidden';
-    if (composerContainerRef.current) composerContainerRef.current.style.height = `${Math.max(44, nextHeight + 18)}px`;
+    input.style.overflowY = contentHeight > 96 ? 'auto' : 'hidden';
   };
   useLayoutEffect(() => { resizeComposerInput(); }, [draft, selectedId]);
   const scrollToRepliedMessage = (messageId: string) => {
