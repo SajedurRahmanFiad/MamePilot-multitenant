@@ -787,7 +787,7 @@ const Inbox: React.FC = () => {
           const repliedIsImage = Boolean(repliedMessage && repliedMediaUrl && (repliedMessage.type === 'image' || repliedMessage.mimeType?.startsWith('image/')));
           const replyPreview = repliedMessage ? (repliedMessage.text || ('caption' in repliedMessage ? repliedMessage.caption : '') || messagePreview(repliedMessage)) : '';
           const date = message.messageAt ? new Date(message.messageAt) : null;
-          const previousDate = index > 0 && messages[index - 1].messageAt ? new Date(messages[index - 1].messageAt!) : null;
+          const previousDate = index > 0 && visibleMessages[index - 1]?.messageAt ? new Date(visibleMessages[index - 1].messageAt!) : null;
           const showTimeDivider = Boolean(date && previousDate && !Number.isNaN(date.getTime()) && date.getTime() - previousDate.getTime() >= 15 * 60 * 1000);
           const senderLabel = outgoing ? (message.createdByName || (message.createdBy ? 'MamePilot team member' : 'MamePilot')) : (selectedContact?.name || 'Contact');
           const reactionButton = <button type="button" onClick={(event) => { event.stopPropagation(); setReactionPickerMessage(reactionPickerMessage === message.id ? null : message.id); }} aria-label="Add reaction" title="React" className="rounded-full bg-white p-2 text-slate-500 shadow-md ring-1 ring-slate-200 transition hover:text-[var(--primary-color,#0f2f57)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]"><Heart size={16} /></button>;
