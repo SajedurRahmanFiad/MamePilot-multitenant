@@ -458,10 +458,10 @@ final class WhatsAppApi extends BaseService
         if ($incremental) {
             $updatedAfter = $this->normalizeDateTimeInput($updatedAfter);
             $rows = $this->database->fetchAll(
-                'SELECT * FROM whatsapp_messages
-                 WHERE contact_id = :contact_id
-                   AND (updated_at > :updated_after_gt OR (updated_at = :updated_after_eq AND id > :updated_after_id))
-                 ORDER BY updated_at ASC, id ASC
+                'SELECT m.*, u.name AS created_by_name FROM whatsapp_messages m LEFT JOIN users u ON u.id = m.created_by
+                 WHERE m.contact_id = :contact_id
+                   AND (m.updated_at > :updated_after_gt OR (m.updated_at = :updated_after_eq AND m.id > :updated_after_id))
+                 ORDER BY m.updated_at ASC, m.id ASC
                  LIMIT ' . $limit,
                 [
                     ':contact_id' => $contactId,
@@ -475,13 +475,13 @@ final class WhatsAppApi extends BaseService
             $beforeSql = '';
             if ($beforeMessageAt !== '') {
                 $beforeMessageAt = $this->normalizeDateTimeInput($beforeMessageAt);
-                $beforeSql = ' AND (message_at < :before_at_lt OR (message_at = :before_at_eq AND id < :before_id))';
+                $beforeSql = ' AND (m.message_at < :before_at_lt OR (m.message_at = :before_at_eq AND m.id < :before_id))';
                 $bindings[':before_at_lt'] = $beforeMessageAt;
                 $bindings[':before_at_eq'] = $beforeMessageAt;
                 $bindings[':before_id'] = $beforeId;
             }
             $rows = $this->database->fetchAll(
-                'SELECT * FROM whatsapp_messages WHERE contact_id = :contact_id' . $beforeSql . ' ORDER BY message_at DESC, id DESC LIMIT ' . ($limit + 1),
+                'SELECT m.*, u.name AS created_by_name FROM whatsapp_messages m LEFT JOIN users u ON u.id = m.created_by WHERE m.contact_id = :contact_id' . $beforeSql . ' ORDER BY m.message_at DESC, m.id DESC LIMIT ' . ($limit + 1),
                 $bindings
             );
             $hasOlder = count($rows) > $limit;
@@ -1428,13 +1428,19 @@ final class WhatsAppApi extends BaseService
     private function mapMessage(array $row): array
     {
         $payload = json_decode((string) ($row['payload_json'] ?? ''), true);
+        $createdBy = (string) ($row['created_by'] ?? '');
+        $createdByName = trim((string) ($row['created_by_name'] ?? ''));
+        if ($createdBy !== '' && $createdByName === '') {
+            $user = $this->database->fetchOne('SELECT name FROM users WHERE id = :id LIMIT 1', [':id' => $createdBy]);
+            $createdByName = trim((string) ($user['name'] ?? ''));
+        }
         $type = (string) ($row['message_type'] ?? 'text');
         $legacyReaction = is_array($payload) ? $payload['reaction'] ?? '' : '';
         if (is_array($legacyReaction)) $legacyReaction = $legacyReaction['emoji'] ?? '';
         $pageReaction = is_array($payload) && $type !== 'reaction' ? (string) ($payload['pageReaction'] ?? (is_string($legacyReaction) ? $legacyReaction : '')) : '';
         $contactReaction = is_array($payload) ? (string) ($payload['contactReaction'] ?? ($type === 'reaction' ? ($payload['reaction']['emoji'] ?? '') : '')) : '';
         $reactionTargetId = is_array($payload) && is_array($payload['reaction'] ?? null) ? (string) ($payload['reaction']['message_id'] ?? '') : '';
-        return ['id' => (string) ($row['id'] ?? ''), 'waMessageId' => (string) ($row['wa_message_id'] ?? ''), 'contactId' => (string) ($row['contact_id'] ?? ''), 'direction' => (string) ($row['direction'] ?? ''), 'type' => $type, 'text' => (string) ($row['message_text'] ?? ''), 'caption' => (string) ($row['caption'] ?? ''), 'mediaId' => (string) ($row['media_id'] ?? ''), 'mediaUrl' => (string) ($row['media_url'] ?? ''), 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''), 'status' => (string) ($row['status'] ?? ''), 'errorCode' => (string) ($row['error_code'] ?? ''), 'errorMessage' => (string) ($row['error_message'] ?? ''), 'reaction' => (string) ($type === 'reaction' ? $contactReaction : $pageReaction), 'reactionTargetId' => $reactionTargetId, 'reactions' => array_values(array_filter([$pageReaction !== '' ? ['emoji' => $pageReaction, 'actor' => 'page'] : null, $contactReaction !== '' ? ['emoji' => $contactReaction, 'actor' => 'contact'] : null])), 'replyToMessageId' => (string) ($row['reply_to_message_id'] ?? ''), 'messageAt' => $this->toIso($row['message_at'] ?? null), 'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null)];
+        return ['id' => (string) ($row['id'] ?? ''), 'waMessageId' => (string) ($row['wa_message_id'] ?? ''), 'contactId' => (string) ($row['contact_id'] ?? ''), 'direction' => (string) ($row['direction'] ?? ''), 'type' => $type, 'text' => (string) ($row['message_text'] ?? ''), 'caption' => (string) ($row['caption'] ?? ''), 'mediaId' => (string) ($row['media_id'] ?? ''), 'mediaUrl' => (string) ($row['media_url'] ?? ''), 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''), 'status' => (string) ($row['status'] ?? ''), 'errorCode' => (string) ($row['error_code'] ?? ''), 'errorMessage' => (string) ($row['error_message'] ?? ''), 'reaction' => (string) ($type === 'reaction' ? $contactReaction : $pageReaction), 'reactionTargetId' => $reactionTargetId, 'reactions' => array_values(array_filter([$pageReaction !== '' ? ['emoji' => $pageReaction, 'actor' => 'page'] : null, $contactReaction !== '' ? ['emoji' => $contactReaction, 'actor' => 'contact'] : null])), 'replyToMessageId' => (string) ($row['reply_to_message_id'] ?? ''), 'createdBy' => $createdBy !== '' ? $createdBy : null, 'createdByName' => $createdByName, 'messageAt' => $this->toIso($row['message_at'] ?? null), 'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null)];
     }
 
     private function preview(string $text): string

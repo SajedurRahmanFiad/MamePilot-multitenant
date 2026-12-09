@@ -2070,6 +2070,8 @@ export interface WhatsAppMessage {
   replyToMessageId: string;
   errorCode: string;
   errorMessage: string;
+  createdBy?: string | null;
+  createdByName?: string;
   messageAt: string | null;
   createdAt?: string | null;
   updatedAt?: string | null;
@@ -2161,6 +2163,8 @@ export interface MessengerMessage {
   reaction: string;
   reactionActor: string;
   reactions?: Array<{ emoji: string; actor: 'page' | 'contact' | string }>;
+  createdBy?: string | null;
+  createdByName?: string;
   quickReplies: Array<{ title: string; payload?: string; imageUrl?: string }>;
   messageAt: string | null;
   createdAt?: string | null;

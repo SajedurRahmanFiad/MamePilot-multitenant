@@ -357,10 +357,10 @@ final class MessengerApi extends BaseService
         if ($incremental) {
             $updatedAfter = $this->normalizeDateTimeInput($updatedAfter);
             $rows = $this->database->fetchAll(
-                'SELECT * FROM messenger_messages
-                 WHERE contact_id = :contact
-                   AND (updated_at > :updated_after_gt OR (updated_at = :updated_after_eq AND id > :updated_after_id))
-                 ORDER BY updated_at ASC, id ASC
+                'SELECT m.*, u.name AS created_by_name FROM messenger_messages m LEFT JOIN users u ON u.id = m.created_by
+                 WHERE m.contact_id = :contact
+                   AND (m.updated_at > :updated_after_gt OR (m.updated_at = :updated_after_eq AND m.id > :updated_after_id))
+                 ORDER BY m.updated_at ASC, m.id ASC
                  LIMIT ' . $limit,
                 [
                     ':contact' => $contactId,
@@ -374,13 +374,13 @@ final class MessengerApi extends BaseService
             $beforeSql = '';
             if ($beforeMessageAt !== '') {
                 $beforeMessageAt = $this->normalizeDateTimeInput($beforeMessageAt);
-                $beforeSql = ' AND (message_at < :before_at_lt OR (message_at = :before_at_eq AND id < :before_id))';
+                $beforeSql = ' AND (m.message_at < :before_at_lt OR (m.message_at = :before_at_eq AND m.id < :before_id))';
                 $bindings[':before_at_lt'] = $beforeMessageAt;
                 $bindings[':before_at_eq'] = $beforeMessageAt;
                 $bindings[':before_id'] = $beforeId;
             }
             $rows = $this->database->fetchAll(
-                'SELECT * FROM messenger_messages WHERE contact_id = :contact' . $beforeSql . ' ORDER BY message_at DESC, id DESC LIMIT ' . ($limit + 1),
+                'SELECT m.*, u.name AS created_by_name FROM messenger_messages m LEFT JOIN users u ON u.id = m.created_by WHERE m.contact_id = :contact' . $beforeSql . ' ORDER BY m.message_at DESC, m.id DESC LIMIT ' . ($limit + 1),
                 $bindings
             );
             $hasOlder = count($rows) > $limit;
@@ -1261,6 +1261,12 @@ final class MessengerApi extends BaseService
 
     private function mapMessage(array $row): array
     {
+        $createdBy = (string) ($row['created_by'] ?? '');
+        $createdByName = trim((string) ($row['created_by_name'] ?? ''));
+        if ($createdBy !== '' && $createdByName === '') {
+            $user = $this->database->fetchOne('SELECT name FROM users WHERE id = :id LIMIT 1', [':id' => $createdBy]);
+            $createdByName = trim((string) ($user['name'] ?? ''));
+        }
         $quickReplies = [];
         foreach ($this->jsonDecodeList($row['quick_replies_json'] ?? null) as $reply) {
             if (!is_array($reply)) continue;
@@ -1314,6 +1320,7 @@ final class MessengerApi extends BaseService
             'attachments' => $attachments, 'card' => $card, 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''),
             'status' => (string) ($row['status'] ?? ''), 'errorCode' => (string) ($row['error_code'] ?? ''), 'errorMessage' => (string) ($row['error_message'] ?? ''),
             'replyToMid' => (string) ($row['reply_to_mid'] ?? ''), 'reaction' => (string) ($row['reaction'] ?? ''), 'reactionActor' => (string) ($row['reaction_actor'] ?? ''),
+            'createdBy' => $createdBy !== '' ? $createdBy : null, 'createdByName' => $createdByName,
             'reactions' => array_values(array_filter([
                 trim((string) (($row['page_reaction'] ?? '') ?: (($row['reaction_actor'] ?? '') === 'page' ? ($row['reaction'] ?? '') : ''))) !== '' ? ['emoji' => (string) (($row['page_reaction'] ?? '') ?: $row['reaction']), 'actor' => 'page'] : null,
                 ($row['reaction_actor'] ?? '') === 'contact' && trim((string) ($row['reaction'] ?? '')) !== '' ? ['emoji' => (string) $row['reaction'], 'actor' => 'contact'] : null,
