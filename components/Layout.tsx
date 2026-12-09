@@ -668,7 +668,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
         </>
       )}
 
-      <div className={`flex-1 flex flex-col min-w-0 h-screen overflow-hidden ${!hideSidebar ? 'md:pl-28' : ''}`}>
+      <div className={`flex-1 flex flex-col min-w-0 ${isConversationPage ? 'h-full min-h-0' : 'h-screen'} overflow-hidden ${!hideSidebar ? 'md:pl-28' : ''}`}>
         <ServiceAnnouncementBar />
         <header className={`flex-shrink-0 sticky top-0 z-40 px-3 sm:px-6 h-20 flex items-center`}>
           <div className="flex-1 min-w-0 flex items-center">

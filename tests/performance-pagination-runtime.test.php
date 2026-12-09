@@ -264,6 +264,85 @@ try {
     performancePaginationAssert(!empty($waDelta['data'][0]['updatedAt']), 'WhatsApp DTO updatedAt.');
     performancePaginationAssert(!empty($messengerDelta['data'][0]['updatedAt']), 'Messenger DTO updatedAt.');
 
+    for ($index = 0; $index < 18; $index++) {
+        $direction = $index % 2 === 0 ? 'inbound' : 'outbound';
+        $status = $direction === 'inbound' ? 'received' : 'sent';
+        $messageAt = sprintf('2038-02-04 12:%02d:%02d', intdiv($index, 60), $index % 60);
+        $database->execute(
+            'INSERT INTO whatsapp_messages (
+                id, contact_id, wa_message_id, direction, message_type,
+                message_text, status, message_at, created_by, created_at, updated_at
+             ) VALUES (
+                :id, :contact_id, :external_id, :direction, \'text\',
+                :text, :status, :message_at, :created_by, :created_at, :updated_at
+             )',
+            [
+                ':id' => substr('wa-page-' . $index . '-' . $stamp, 0, 64),
+                ':contact_id' => $waContactIds[0],
+                ':external_id' => 'wamid-page-' . $index . '-' . $stamp,
+                ':direction' => $direction,
+                ':text' => 'WA page message ' . $index,
+                ':status' => $status,
+                ':message_at' => $messageAt,
+                ':created_by' => $actor['id'],
+                ':created_at' => $messageAt,
+                ':updated_at' => $messageAt,
+            ]
+        );
+        $database->execute(
+            'INSERT INTO messenger_messages (
+                id, contact_id, mid, direction, message_type,
+                message_text, status, message_at, created_by, created_at, updated_at
+             ) VALUES (
+                :id, :contact_id, :external_id, :direction, \'text\',
+                :text, :status, :message_at, :created_by, :created_at, :updated_at
+             )',
+            [
+                ':id' => substr('messenger-page-' . $index . '-' . $stamp, 0, 64),
+                ':contact_id' => $messengerContactIds[0],
+                ':external_id' => 'mid-page-' . $index . '-' . $stamp,
+                ':direction' => $direction,
+                ':text' => 'Messenger page message ' . $index,
+                ':status' => $status,
+                ':message_at' => $messageAt,
+                ':created_by' => $actor['id'],
+                ':created_at' => $messageAt,
+                ':updated_at' => $messageAt,
+            ]
+        );
+    }
+
+    $waFirstPage = $whatsApp->fetchWhatsAppMessages(['contactId' => $waContactIds[0], 'limit' => 15]);
+    $messengerFirstPage = $messenger->fetchMessengerMessages(['contactId' => $messengerContactIds[0], 'limit' => 15]);
+    foreach ([$waFirstPage, $messengerFirstPage] as $firstPage) {
+        $directions = array_column($firstPage['data'], 'direction');
+        performancePaginationAssert(count($firstPage['data']) === 15, 'Message page contains exactly 15 mixed-direction messages.');
+        performancePaginationAssert(!empty($firstPage['hasOlder']), 'Mixed-direction message page reports older messages.');
+        performancePaginationAssert(in_array('inbound', $directions, true) && in_array('outbound', $directions, true), 'Message page includes inbound and outbound messages.');
+    }
+
+    $waOlderPage = $whatsApp->fetchWhatsAppMessages([
+        'contactId' => $waContactIds[0],
+        'limit' => 15,
+        'beforeMessageAt' => $waFirstPage['olderCursor']['messageAt'],
+        'beforeId' => $waFirstPage['olderCursor']['id'],
+    ]);
+    $messengerOlderPage = $messenger->fetchMessengerMessages([
+        'contactId' => $messengerContactIds[0],
+        'limit' => 15,
+        'beforeMessageAt' => $messengerFirstPage['olderCursor']['messageAt'],
+        'beforeId' => $messengerFirstPage['olderCursor']['id'],
+    ]);
+    foreach ([[$waFirstPage, $waOlderPage], [$messengerFirstPage, $messengerOlderPage]] as [$firstPage, $olderPage]) {
+        $directions = array_column($olderPage['data'], 'direction');
+        $firstPageIds = array_column($firstPage['data'], 'id');
+        $olderPageIds = array_column($olderPage['data'], 'id');
+        performancePaginationAssert(count($olderPage['data']) === 7, 'Older message page contains the remaining messages.');
+        performancePaginationAssert(empty($olderPage['hasOlder']), 'Final message page reports no older messages.');
+        performancePaginationAssert(in_array('inbound', $directions, true) && in_array('outbound', $directions, true), 'Older page includes inbound and outbound messages.');
+        performancePaginationAssert(count(array_intersect($firstPageIds, $olderPageIds)) === 0, 'Message pages do not overlap.');
+    }
+
     // Meta Ads: page/count, raw-search forwarding, and the lightweight source
     // ad selector used by order forms/details.
     $connectionId = substr('meta-connection-' . $stamp, 0, 64);
