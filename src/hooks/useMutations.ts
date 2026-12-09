@@ -3062,7 +3062,7 @@ export function useCreateWhatsAppConversation(): UseMutationResult<WhatsAppConta
 
 export function useMarkWhatsAppConversationRead(): UseMutationResult<{ ok: boolean; contactId: string }, Error, string, unknown> {
   const queryClient = useQueryClient();
-  return useMutation({ mutationFn: markWhatsAppConversationRead, onSuccess: (_data, contactId) => { queryClient.invalidateQueries({ queryKey: ['whatsapp', 'contacts'] }); queryClient.invalidateQueries({ queryKey: ['whatsapp', 'messages', contactId] }); } });
+  return useMutation({ mutationFn: markWhatsAppConversationRead, onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['whatsapp', 'contacts'] }); } });
 }
 
 export function useSendWhatsAppMessage(): UseMutationResult<WhatsAppMessage, Error, { contactId: string; text: string; replyToMessageId?: string }, unknown> {
@@ -3131,7 +3131,7 @@ export function useUpdateMessengerProfile(): UseMutationResult<MessengerProfileS
 
 export function useMarkMessengerConversationRead() {
   const queryClient = useQueryClient();
-  return useMutation({ mutationFn: markMessengerConversationRead, onSuccess: (_data, contactId) => invalidateMessengerConversation(queryClient, contactId) });
+  return useMutation({ mutationFn: markMessengerConversationRead, onSuccess: () => queryClient.invalidateQueries({ queryKey: ['messenger', 'contacts'] }) });
 }
 
 export function useSendMessengerSenderAction() {
