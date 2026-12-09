@@ -431,9 +431,16 @@ const Inbox: React.FC = () => {
     initialDataUpdatedAt: 0,
     staleTime: 60_000,
   });
+  const replyMessageByPlatformId = useMemo(() => {
+    const messages = new Map<string, InboxMessage>();
+    replyReferenceMessages.forEach((message) => {
+      const id = platformMessageId(message);
+      if (id) messages.set(id, message);
+    });
+    return messages;
+  }, [replyReferenceMessages]);
   const visibleMessages = useMemo(() => {
-    const combined = [...baseMessages, ...(replyTargetsQuery.data || [])]
-      .filter((message): message is InboxMessage => Boolean(message && typeof message === 'object'));
+    const combined = baseMessages.filter((message): message is InboxMessage => Boolean(message && typeof message === 'object'));
     const reactionEvents = selected?.channel === 'whatsapp' ? combined.filter((message) => message.type === 'reaction' && 'reactionTargetId' in message && message.reactionTargetId) as WhatsAppMessage[] : [];
     return combined.filter((message) => !(selected?.channel === 'whatsapp' && message.type === 'reaction')).map((message) => {
       if (selected?.channel !== 'whatsapp' || !('waMessageId' in message)) return message;
@@ -445,7 +452,7 @@ const Inbox: React.FC = () => {
       });
       return { ...message, reactions } as InboxMessage;
     }).sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')) || left.id.localeCompare(right.id));
-  }, [baseMessages, replyTargetsQuery.data, selected?.channel]);
+  }, [baseMessages, selected?.channel]);
   const selectedContact = selected?.contact || null;
   activeConversationKeyRef.current = selected ? `${selected.channel}:${selected.contact.id}` : null;
   const lastOutboundMessage = useMemo(() => [...visibleMessages].reverse().find((message) => message.direction === 'outbound') || null, [visibleMessages]);
@@ -485,15 +492,15 @@ const Inbox: React.FC = () => {
   const listError = (!messengerEnabled || messengerQuery.isError) && (!whatsappEnabled || whatsappQuery.isError);
   const refreshing = messengerQuery.isFetching || whatsappQuery.isFetching;
   const unreadConversationsCount = conversations.filter(({ contact }) => contact.unreadCount > 0).length;
-  const loadOlderMessages = async () => {
-    if (!selected || olderLoadLockRef.current) return;
+  const loadOlderMessages = async (): Promise<boolean> => {
+    if (!selected || olderLoadLockRef.current) return false;
     const queryKey = selected.channel === 'messenger'
       ? ['messenger', 'messages', selected.contact.id] as const
       : ['whatsapp', 'messages', selected.contact.id] as const;
     const cached = queryClient.getQueryData<InboxMessagePage>(queryKey);
     const cursor = cached?.olderCursor;
     const scroll = scrollRef.current;
-    if (!cached?.hasOlder || !cursor?.messageAt || !cursor.id || !scroll) return;
+    if (!cached?.hasOlder || !cursor?.messageAt || !cursor.id || !scroll) return false;
     olderLoadLockRef.current = true;
     setLoadingOlderMessages(true);
     const conversationKey = `${selected.channel}:${selected.contact.id}`;
@@ -501,7 +508,8 @@ const Inbox: React.FC = () => {
       const older = selected.channel === 'messenger'
         ? await fetchMessengerMessages(selected.contact.id, { beforeMessageAt: cursor.messageAt, beforeId: cursor.id })
         : await fetchWhatsAppMessages(selected.contact.id, { beforeMessageAt: cursor.messageAt, beforeId: cursor.id });
-      if (older.data.length > 0 && activeConversationKeyRef.current === conversationKey) {
+      const loadedMessages = older.data.length > 0;
+      if (loadedMessages && activeConversationKeyRef.current === conversationKey) {
         const scrollRect = scroll.getBoundingClientRect();
         const visibleNode = Array.from(scroll.querySelectorAll<HTMLElement>('[data-inbox-message-id]'))
           .find((node) => node.getBoundingClientRect().bottom > scrollRect.top);
@@ -516,9 +524,11 @@ const Inbox: React.FC = () => {
         const data = Array.from(combined.values()).sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')) || left.id.localeCompare(right.id));
         return { ...current, data, hasOlder: older.hasOlder ?? false, olderCursor: older.olderCursor ?? null };
       });
+      return loadedMessages;
     } catch (error) {
       prependAnchorRef.current = null;
       console.warn('Could not load older inbox messages:', error);
+      return false;
     } finally {
       olderLoadLockRef.current = false;
       setLoadingOlderMessages(false);
@@ -744,8 +754,23 @@ const Inbox: React.FC = () => {
     input.style.overflowY = contentHeight > 96 ? 'auto' : 'hidden';
   };
   useLayoutEffect(() => { resizeComposerInput(); }, [draft, selectedId]);
-  const scrollToRepliedMessage = (messageId: string) => {
-    const node = document.querySelector(`[data-inbox-message-id="${CSS.escape(messageId)}"]`);
+  const scrollToRepliedMessage = async (messageId: string) => {
+    const nodeSelector = `[data-inbox-message-id="${CSS.escape(messageId)}"]`;
+    let node = document.querySelector(nodeSelector);
+    const conversationKey = activeConversationKeyRef.current;
+    const queryKey = selected?.channel === 'messenger'
+      ? ['messenger', 'messages', selected.contact.id] as const
+      : selected?.channel === 'whatsapp'
+        ? ['whatsapp', 'messages', selected.contact.id] as const
+        : null;
+    while (!node && conversationKey && queryKey && activeConversationKeyRef.current === conversationKey) {
+      const current = queryClient.getQueryData<InboxMessagePage>(queryKey);
+      if (!current?.hasOlder || olderLoadLockRef.current) break;
+      const loaded = await loadOlderMessages();
+      if (!loaded) break;
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      node = document.querySelector(nodeSelector);
+    }
     if (!node) return;
     const bubble = node.querySelector('.inbox-message-body');
     const animateBubble = () => {
@@ -933,7 +958,7 @@ const Inbox: React.FC = () => {
           const messageReactions = reactionsFor(message);
           const ownReaction = messageReactions.find((item) => item.actor === 'page')?.emoji || '';
           const replyToId = replyTargetId(message);
-          const repliedMessage = replyToId ? visibleMessages.find((candidate) => platformMessageId(candidate) === replyToId) : undefined;
+          const repliedMessage = replyToId ? replyMessageByPlatformId.get(replyToId) : undefined;
           const repliedMediaUrl = repliedMessage
             ? 'mediaUrl' in repliedMessage
               ? repliedMessage.mediaUrl
