@@ -314,7 +314,7 @@ const AppRouter: React.FC<{ user: any; profile: any }> = ({ user, profile }) => 
     <>
       <PipraPayReturnHandler />
       <Suspense fallback={<RouteFallback />}>
-        <Routes>
+        <Routes key={location.pathname}>
         <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
         <Route path="/maintenance" element={
           maintenanceEnabled ? <MaintenancePage /> : (isAuthenticated ? <Navigate to={defaultProtectedRoute} replace /> : <Navigate to="/login" replace />)
