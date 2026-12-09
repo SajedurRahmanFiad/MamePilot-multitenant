@@ -463,7 +463,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
     <div className={`${theme.colors.bg.secondary} flex overflow-hidden`} style={isConversationPage ? { minHeight: '0', height: 'var(--conversation-viewport-height, 100dvh)' } : { minHeight: '100vh' }}>
       <div
         className={`fixed inset-0 z-[45] bg-gray-900/40 backdrop-blur-sm transition-opacity duration-300 md:duration-200 ease-in-out motion-reduce:transition-none ${
-          isSidebarOpen || isDockExpanded ? 'opacity-100' : 'opacity-0 invisible pointer-events-none'
+          isSidebarOpen || isDockPinned ? 'opacity-100' : 'opacity-0 invisible pointer-events-none'
         }`}
         onClick={closeSidebar}
       />
@@ -659,6 +659,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                           children={item.children}
                           expandOnFocus={focusedGroupKey === item.key}
                           onCollapsedGroupClick={() => { setFocusedGroupKey(item.key); setIsDockPinned(true); }}
+                          onClick={() => { setIsDockPinned(false); setIsDockHovered(false); setFocusedGroupKey(null); }}
                         />
                       </div>
                     </React.Fragment>
@@ -679,6 +680,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                         children={item.children}
                         expandOnFocus={focusedGroupKey === item.key}
                         onCollapsedGroupClick={() => { setFocusedGroupKey(item.key); setIsDockPinned(true); }}
+                        onClick={() => { setIsDockPinned(false); setIsDockHovered(false); setFocusedGroupKey(null); }}
                       />
                     </div>
                   ))}
