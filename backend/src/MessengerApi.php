@@ -428,7 +428,7 @@ final class MessengerApi extends BaseService
             // Local read state is still valuable if Meta no longer accepts an old action.
         }
         $now = $this->database->nowUtc();
-        $this->database->execute("UPDATE messenger_messages SET status = 'read', updated_at = :updated WHERE contact_id = :contact AND direction = 'inbound'", [':updated' => $now, ':contact' => $contact['id']]);
+        $this->database->execute("UPDATE messenger_messages SET status = 'read', updated_at = :updated WHERE contact_id = :contact AND direction = 'inbound' AND status <> 'read'", [':updated' => $now, ':contact' => $contact['id']]);
         $this->database->execute('UPDATE messenger_contacts SET unread_count = 0, updated_at = :updated WHERE id = :id', [':updated' => $now, ':id' => $contact['id']]);
         return ['ok' => true, 'contactId' => (string) $contact['id']];
     }

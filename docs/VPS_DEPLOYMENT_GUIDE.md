@@ -151,11 +151,11 @@ Then use the repository release command:
 npm run release:push
 ```
 
-The script increases the patch version, builds the frontend, regenerates `backend/database/schema-only.sql`, prepares the release package, commits the repository changes, and pushes the release to GitHub. Check that the final output says the release completed and note the version and commit hash.
+`npm run release:push` now runs the complete manual VPS release: it checks SSH access and protected runtime files, builds the frontend for `app.fiad.me`, regenerates the production-safe `backend/database/schema-only.sql`, prepares the release package, commits and pushes the release, preserves any dirty VPS checkout in a named stash, fast-forwards the VPS, builds and publishes the frontend while excluding uploads, applies the central platform schema, updates every active tenant from `schema-only.sql`, runs pending tenant migrations, and checks the platform health endpoint. Keep the deployment console open and review each tenant result. The command fails immediately if any step fails or the VPS commit does not match the pushed commit.
 
-Pushing to GitHub does not itself update this VPS. The current VPS is configured for manual deployment (`UPDATE_ENABLED=0`), which avoids unreviewed automatic pulls. Use the following server redeployment steps after the push.
+The following section documents the individual server commands used by the release script and is also useful for recovery when a deployment stops partway through.
 
-## 10. Redeploy the VPS after a release
+## 10. VPS redeployment steps used by the release command
 
 First open PowerShell and connect:
 
@@ -163,7 +163,7 @@ First open PowerShell and connect:
 ssh -i "$env:USERPROFILE\.ssh\id_ed25519" fiad@160.236.59.24
 ```
 
-On the VPS, check the checkout and `.env` before changing anything:
+The release script checks the checkout and `.env` before changing anything. To inspect manually, use:
 
 ```bash
 cd /var/www/mamepilot/source

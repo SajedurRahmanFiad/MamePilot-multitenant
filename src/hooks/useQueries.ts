@@ -1463,6 +1463,23 @@ export function useWhatsAppContacts(params?: { search?: string; filter?: 'all' |
   });
 }
 
+function mergeConversationMessageUpdates<T extends { id: string; messageAt?: string | null; createdAt?: string | null }>(current: T[], updates: T[]): T[] {
+  const messages = new Map(current.map((message) => [message.id, message]));
+  const latestLoadedAt = current.reduce((latest, message) => {
+    const at = String(message.messageAt || message.createdAt || '');
+    return at > latest ? at : latest;
+  }, '');
+  updates.forEach((message) => {
+    if (messages.has(message.id)) {
+      messages.set(message.id, message);
+      return;
+    }
+    const at = String(message.messageAt || message.createdAt || '');
+    if (!latestLoadedAt || at >= latestLoadedAt) messages.set(message.id, message);
+  });
+  return Array.from(messages.values()).sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')) || left.id.localeCompare(right.id));
+}
+
 export function useWhatsAppMessages(contactId: string | null, enabled: boolean = true): UseQueryResult<{ contact: WhatsAppContact; data: WhatsAppMessage[]; incremental?: boolean; cursor?: { updatedAt: string; id: string }; hasOlder?: boolean; olderCursor?: { messageAt: string; id: string } | null }, Error> {
   const queryClient = useQueryClient();
   const queryKey = ['whatsapp', 'messages', contactId] as const;
@@ -1473,9 +1490,7 @@ export function useWhatsAppMessages(contactId: string | null, enabled: boolean =
       const response = await fetchWhatsAppMessages(contactId || '', cached?.cursor, { signal });
       if (!response.incremental || !cached) return response;
       const current = queryClient.getQueryData<typeof cached>(queryKey) || cached;
-      const messages = new Map(current.data.map((message) => [message.id, message]));
-      response.data.forEach((message) => messages.set(message.id, message));
-      const data = Array.from(messages.values()).sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')) || left.id.localeCompare(right.id));
+      const data = mergeConversationMessageUpdates(current.data, response.data);
       return { ...response, contact: response.contact || current.contact, data, hasOlder: current.hasOlder, olderCursor: current.olderCursor };
     },
     staleTime: 2 * 1000,
@@ -1515,9 +1530,7 @@ export function useMessengerMessages(contactId: string | null, enabled: boolean 
       const response = await fetchMessengerMessages(contactId || '', cached?.cursor, { signal });
       if (!response.incremental || !cached) return response;
       const current = queryClient.getQueryData<typeof cached>(queryKey) || cached;
-      const messages = new Map(current.data.map((message) => [message.id, message]));
-      response.data.forEach((message) => messages.set(message.id, message));
-      const data = Array.from(messages.values()).sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')) || left.id.localeCompare(right.id));
+      const data = mergeConversationMessageUpdates(current.data, response.data);
       return { ...response, contact: response.contact || current.contact, data, hasOlder: current.hasOlder, olderCursor: current.olderCursor };
     },
     staleTime: 2 * 1000,
