@@ -660,7 +660,7 @@ const App: React.FC = () => {
           <ToastProvider>
             <SearchProvider>
               <RealtimeProvider>
-                <HashRouter>
+                <HashRouter useTransitions={false}>
                 <SubscriptionReadOnlyProvider>
                   <Suspense fallback={<RouteFallback />}>
                     <TenantOnboardingGuard><AppContent /></TenantOnboardingGuard>
