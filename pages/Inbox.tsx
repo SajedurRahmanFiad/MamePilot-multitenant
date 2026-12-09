@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, AudioLines, FileText, Heart, ImagePlus, Loader2, MessageCircle, Paperclip, Pause, Play, RefreshCw, Reply, Search, Send, StopCircle, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { MessengerContact, MessengerMessage, WhatsAppContact, WhatsAppMessage } from '../types';
@@ -7,7 +7,7 @@ import { theme } from '../theme';
 import { useMessengerContacts, useMessengerMessages, useWhatsAppContacts, useWhatsAppMessages, useWhatsAppTemplates } from '../src/hooks/useQueries';
 import { useCreateWhatsAppConversation, useMarkMessengerConversationRead, useMarkWhatsAppConversationRead, useSendMessengerMediaMessage, useSendMessengerMessage, useSendMessengerReaction, useSendWhatsAppMediaMessage, useSendWhatsAppMessage, useSendWhatsAppReaction, useSendWhatsAppTemplate, useSendMessengerSenderAction, useSendWhatsAppTypingIndicator } from '../src/hooks/useMutations';
 import { useCapabilities } from '../src/hooks/useCapabilities';
-import { fetchMessengerMessages, fetchWhatsAppMessages } from '../src/services/supabaseQueries';
+import { fetchMessengerMessages, fetchMessengerMessagesByIds, fetchWhatsAppMessages, fetchWhatsAppMessagesByIds } from '../src/services/supabaseQueries';
 import { useAuth } from '../src/contexts/AuthProvider';
 
 type Channel = 'messenger' | 'whatsapp';
@@ -99,6 +99,8 @@ function messagePreview(message: InboxMessage) {
   if (message.type === 'template') return 'Saved message';
   return 'Attachment';
 }
+function platformMessageId(message: InboxMessage) { return 'mid' in message ? message.mid : message.waMessageId; }
+function replyTargetId(message: InboxMessage) { return 'replyToMid' in message ? message.replyToMid : message.replyToMessageId; }
 function mergePrefetchedMessages<T extends { id: string; messageAt?: string | null; createdAt?: string | null }>(current: T[], updates: T[]) {
   const merged = new Map(current.map((message) => [message.id, message]));
   const latestLoadedAt = current.reduce((latest, message) => {
@@ -369,10 +371,64 @@ const Inbox: React.FC = () => {
   }, [searchParams, conversations]);
 
   const messageQuery = selected?.channel === 'messenger' ? messengerMessages : whatsappMessages;
-  const messages: InboxMessage[] = (Array.isArray(messageQuery.data?.data) ? messageQuery.data.data : [])
-    .filter((message): message is InboxMessage => Boolean(message && typeof message === 'object'));
+  const messages = useMemo<InboxMessage[]>(() => (Array.isArray(messageQuery.data?.data) ? messageQuery.data.data : [])
+    .filter((message): message is InboxMessage => Boolean(message && typeof message === 'object')), [messageQuery.data?.data]);
+  const baseMessages = useMemo(() => {
+    const combined = new Map<string, InboxMessage>();
+    messages.forEach((message) => combined.set(message.id, message));
+    optimisticMessages.forEach((message) => {
+      if (!combined.has(message.id)) combined.set(message.id, message);
+    });
+    return Array.from(combined.values());
+  }, [messages, optimisticMessages]);
+  const replyTargetQueryPrefix = ['inbox', 'reply-targets', selected?.channel ?? null, selected?.contact.id ?? null] as const;
+  const getCachedReplyTargets = () => {
+    const targets = new Map<string, InboxMessage>();
+    queryClient.getQueriesData<InboxMessage[]>({ queryKey: replyTargetQueryPrefix }).forEach(([, data]) => {
+      data?.forEach((message) => {
+        const id = platformMessageId(message);
+        if (id) targets.set(id, message);
+      });
+    });
+    return Array.from(targets.values());
+  };
+  const cachedReplyTargets = getCachedReplyTargets();
+  const replyReferenceMessages = useMemo(() => {
+    const references = new Map<string, InboxMessage>();
+    baseMessages.forEach((message) => references.set(message.id, message));
+    cachedReplyTargets.forEach((message) => {
+      if (!references.has(message.id)) references.set(message.id, message);
+    });
+    return Array.from(references.values());
+  }, [baseMessages, cachedReplyTargets]);
+  const unloadedReplyIds = useMemo(() => {
+    const loadedIds = new Set(replyReferenceMessages.map(platformMessageId).filter(Boolean));
+    return Array.from(new Set(replyReferenceMessages.map(replyTargetId).filter((id) => id && !loadedIds.has(id)))).sort();
+  }, [replyReferenceMessages]);
+  const replyTargetsQuery = useQuery<InboxMessage[]>({
+    queryKey: [...replyTargetQueryPrefix, unloadedReplyIds],
+    queryFn: async ({ signal }) => {
+      if (!selected) return [];
+      const cached = getCachedReplyTargets();
+      const cachedIds = new Set(cached.map(platformMessageId));
+      const idsToLoad = unloadedReplyIds.filter((id) => !cachedIds.has(id));
+      const batches: string[][] = [];
+      for (let offset = 0; offset < idsToLoad.length; offset += 100) batches.push(idsToLoad.slice(offset, offset + 100));
+      const fetched = (await Promise.all(batches.map((ids) => selected.channel === 'messenger'
+        ? fetchMessengerMessagesByIds(selected.contact.id, ids, { signal })
+        : fetchWhatsAppMessagesByIds(selected.contact.id, ids, { signal })))).flat();
+      const merged = new Map<string, InboxMessage>();
+      cached.forEach((message) => merged.set(message.id, message));
+      fetched.forEach((message) => merged.set(message.id, message));
+      return Array.from(merged.values());
+    },
+    enabled: Boolean(selected && unloadedReplyIds.length > 0),
+    initialData: getCachedReplyTargets,
+    initialDataUpdatedAt: 0,
+    staleTime: 60_000,
+  });
   const visibleMessages = useMemo(() => {
-    const combined = [...messages, ...optimisticMessages.filter((local) => !messages.some((server) => server.id === local.id))]
+    const combined = [...baseMessages, ...(replyTargetsQuery.data || [])]
       .filter((message): message is InboxMessage => Boolean(message && typeof message === 'object'));
     const reactionEvents = selected?.channel === 'whatsapp' ? combined.filter((message) => message.type === 'reaction' && 'reactionTargetId' in message && message.reactionTargetId) as WhatsAppMessage[] : [];
     return combined.filter((message) => !(selected?.channel === 'whatsapp' && message.type === 'reaction')).map((message) => {
@@ -385,7 +441,7 @@ const Inbox: React.FC = () => {
       });
       return { ...message, reactions } as InboxMessage;
     }).sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')) || left.id.localeCompare(right.id));
-  }, [messages, optimisticMessages, selected?.channel]);
+  }, [baseMessages, replyTargetsQuery.data, selected?.channel]);
   const selectedContact = selected?.contact || null;
   activeConversationKeyRef.current = selected ? `${selected.channel}:${selected.contact.id}` : null;
   const lastOutboundMessage = useMemo(() => [...visibleMessages].reverse().find((message) => message.direction === 'outbound') || null, [visibleMessages]);
@@ -872,8 +928,8 @@ const Inbox: React.FC = () => {
           const shownBody = isAudio || (isImage && body.trim().toLowerCase() === 'photo') ? '' : body;
           const messageReactions = reactionsFor(message);
           const ownReaction = messageReactions.find((item) => item.actor === 'page')?.emoji || '';
-          const replyToId = selected.channel === 'messenger' ? (message as MessengerMessage).replyToMid : (message as WhatsAppMessage).replyToMessageId;
-          const repliedMessage = replyToId ? visibleMessages.find((candidate) => selected.channel === 'messenger' ? (candidate as MessengerMessage).mid === replyToId : (candidate as WhatsAppMessage).waMessageId === replyToId) : undefined;
+          const replyToId = replyTargetId(message);
+          const repliedMessage = replyToId ? visibleMessages.find((candidate) => platformMessageId(candidate) === replyToId) : undefined;
           const repliedMediaUrl = repliedMessage
             ? 'mediaUrl' in repliedMessage
               ? repliedMessage.mediaUrl
@@ -896,6 +952,12 @@ const Inbox: React.FC = () => {
                 <button type="button" aria-label={`${repliedIsImage ? 'View replied image' : 'View replied message'} from ${repliedMessage.direction === 'outbound' ? 'you' : selectedContact.name}`} title="Go to replied message" onClick={(event) => { event.stopPropagation(); scrollToRepliedMessage(repliedMessage.id); }} className={`relative z-0 -mb-2.5 block max-w-full text-left text-xs transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 ${repliedIsImage ? 'overflow-hidden rounded-xl bg-slate-500/20 p-1' : 'rounded-xl bg-slate-300/75 px-3 pt-2 pb-5 text-slate-700'}`}>
                   {repliedIsImage && repliedMediaUrl ? <img src={repliedMediaUrl} alt="" className="max-h-24 max-w-44 rounded-lg object-cover opacity-70" /> : <span className="block max-w-64 truncate opacity-80">{replyPreview}</span>}
                 </button>
+              </div>}
+              {replyToId && !repliedMessage && <div className={`flex max-w-[min(18rem,84vw)] flex-col ${outgoing ? 'items-end' : 'items-start'}`}>
+                <span className={`mb-1 px-1 text-[10px] font-medium leading-4 text-slate-500 ${outgoing ? 'text-right' : 'text-left'}`}>{outgoing ? `You replied to ${selectedContact.name}` : `${selectedContact.name} replied to you`}</span>
+                {replyTargetsQuery.isError
+                  ? <button type="button" onClick={(event) => { event.stopPropagation(); void replyTargetsQuery.refetch(); }} className="min-h-6 rounded-xl bg-amber-50 px-3 py-1 text-left text-xs text-amber-800 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2">Could not load the original message. Retry</button>
+                  : <span role={replyTargetsQuery.isFetching ? 'status' : undefined} aria-live={replyTargetsQuery.isFetching ? 'polite' : undefined} className="rounded-xl bg-slate-200/75 px-3 py-2 text-xs text-slate-600">{replyTargetsQuery.isFetching ? 'Loading replied message…' : 'Original message is unavailable.'}</span>}
               </div>}
               <div className={`inbox-message-body relative z-10 ${isImage || isAudio || isFileAttachment ? '' : `rounded-xl px-3.5 py-2.5 shadow-sm ${outgoing ? 'rounded-br-sm bg-[var(--primary-color,#0f2f57)] text-white' : 'rounded-bl-sm border border-slate-100 bg-white text-slate-800'}`}`} onMouseEnter={(event) => { setActiveReactionMessage(message.id); const scrollRect = scrollRef.current?.getBoundingClientRect(); setTooltipBelowMessageId(scrollRect && event.currentTarget.getBoundingClientRect().top - scrollRect.top < 40 ? message.id : null); }} onMouseLeave={() => { setActiveReactionMessage((id) => id === message.id ? null : id); setTooltipBelowMessageId((id) => id === message.id ? null : id); }} onPointerDown={(event) => { if (event.button !== 0 || (event.target as HTMLElement).closest('button,input,a')) return; dragStartRef.current = { id: message.id, x: event.clientX, outgoing, target: event.currentTarget }; dragDistanceRef.current = 0; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={(event) => { const start = dragStartRef.current; if (!start || start.id !== message.id) return; const raw = event.clientX - start.x; const signed = start.outgoing ? Math.min(0, raw) : Math.max(0, raw); dragDistanceRef.current = signed; const resisted = Math.sign(signed) * Math.min(78, 78 * (1 - Math.exp(-Math.abs(signed) / 58))); setDraggedMessageId(message.id); setDragOffset(resisted); }} onPointerUp={() => { const start = dragStartRef.current; if (start?.id === message.id && Math.abs(dragDistanceRef.current) >= 72) setReplyTarget(message); dragStartRef.current = null; dragDistanceRef.current = 0; setDraggedMessageId(null); setDragOffset(0); }} onPointerCancel={() => { dragStartRef.current = null; dragDistanceRef.current = 0; setDraggedMessageId(null); setDragOffset(0); }} style={{ touchAction: 'pan-y' }}>
                 {messageActions}{isImage ? <button type="button" onClick={(event) => { event.stopPropagation(); setImagePreview({ url: mediaUrl!, alt: shownBody || 'Shared image' }); setImageZoom(1); }} className="block cursor-zoom-in"><img src={mediaUrl!} alt={shownBody || 'Shared image'} className="max-h-72 max-w-full rounded-xl object-contain" /></button> : isAudio && mediaUrl ? <AudioMessagePlayer src={mediaUrl} audioAnalysisSrc={audioAnalysisSrc} /> : isFileAttachment ? <a href={mediaUrl} target="_blank" rel="noreferrer" className={`flex max-w-[min(20rem,78vw)] items-center gap-3 rounded-xl border px-3.5 py-3 text-left shadow-sm ${outgoing ? 'rounded-br-sm border-[var(--primary-dark,#0c203b)] bg-[var(--primary-color,#0f2f57)]' : 'rounded-bl-sm border-slate-200 bg-white'}`}><FileText size={24} className={`shrink-0 ${outgoing ? 'text-white' : 'text-[var(--primary-color,#0f2f57)]'}`} /><span className="flex min-w-0 flex-col"><span className={`truncate text-sm font-semibold ${outgoing ? 'text-white' : 'text-slate-800'}`}>{'fileName' in message && message.fileName ? message.fileName : 'Attachment'}</span><span className={`mt-0.5 text-xs ${outgoing ? 'text-white/75' : 'text-slate-500'}`}>{fileTypeLabel('fileName' in message ? message.fileName || '' : '', message.mimeType || '')}{message.fileSize ? ` · ${fileSizeLabel(message.fileSize)}` : ''}</span></span></a> : null}

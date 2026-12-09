@@ -447,6 +447,42 @@ final class WhatsAppApi extends BaseService
         if ($contact === null) {
             throw new RuntimeException('WhatsApp contact not found.');
         }
+        $messageIds = $params['messageIds'] ?? [];
+        if (!is_array($messageIds)) {
+            throw new RuntimeException('Message references must be a list.');
+        }
+        if (count($messageIds) > 100) {
+            throw new RuntimeException('A message reference lookup is limited to 100 messages.');
+        }
+        $messageIds = array_values(array_unique(array_map(static function ($messageId): string {
+            if (!is_string($messageId) || trim($messageId) === '' || strlen(trim($messageId)) > 255) {
+                throw new RuntimeException('A message reference is invalid.');
+            }
+            return trim($messageId);
+        }, $messageIds)));
+        if ($messageIds !== []) {
+            $bindings = [':contact_id' => $contactId];
+            $placeholders = [];
+            foreach ($messageIds as $index => $messageId) {
+                $placeholder = ':message_id_' . $index;
+                $placeholders[] = $placeholder;
+                $bindings[$placeholder] = $messageId;
+            }
+            $rows = $this->database->fetchAll(
+                'SELECT m.*, u.name AS created_by_name FROM whatsapp_messages m LEFT JOIN users u ON u.id = m.created_by
+                 WHERE m.contact_id = :contact_id AND m.wa_message_id IN (' . implode(', ', $placeholders) . ')
+                 ORDER BY m.message_at ASC, m.id ASC',
+                $bindings
+            );
+            return [
+                'contact' => $this->mapContact($contact),
+                'data' => array_map(fn(array $row): array => $this->mapMessage($row), $rows),
+                'incremental' => false,
+                'hasOlder' => false,
+                'olderCursor' => null,
+                'cursor' => ['updatedAt' => '', 'id' => ''],
+            ];
+        }
         $limit = min(100, max(1, (int) ($params['limit'] ?? 15)));
         $updatedAfter = trim((string) ($params['updatedAfter'] ?? ''));
         $updatedAfterId = trim((string) ($params['updatedAfterId'] ?? ''));

@@ -658,6 +658,7 @@ final class AgentToolRegistry
 
         if (in_array($action, ['fetchWhatsAppMessages', 'fetchMessengerMessages'], true)) return $strictObject([
             'contactId' => ['type' => 'string', 'minLength' => 1], 'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100], 'before' => ['type' => 'string'],
+            'messageIds' => ['type' => 'array', 'minItems' => 1, 'maxItems' => 100, 'items' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 255]],
         ], ['contactId']);
         if (in_array($action, ['fetchWhatsAppContacts', 'fetchMessengerContacts'], true)) return $strictObject([
             'search' => ['type' => 'string'], 'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100],
