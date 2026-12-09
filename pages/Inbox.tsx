@@ -99,6 +99,22 @@ function messagePreview(message: InboxMessage) {
   if (message.type === 'template') return 'Saved message';
   return 'Attachment';
 }
+function fileSizeLabel(bytes: number | undefined) {
+  if (!bytes || bytes < 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
+  return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
+}
+function fileTypeLabel(fileName: string, mimeType: string) {
+  const extension = fileName.split('.').pop()?.trim().toLowerCase() || '';
+  const commonTypes: Record<string, string> = { pdf: 'PDF', doc: 'Word document', docx: 'Word document', xls: 'Excel spreadsheet', xlsx: 'Excel spreadsheet', zip: 'ZIP archive', txt: 'Text file', csv: 'CSV file', png: 'PNG image', jpg: 'JPEG image', jpeg: 'JPEG image', gif: 'GIF image', webp: 'WebP image', mp4: 'MP4 video', mov: 'MOV video' };
+  if (commonTypes[extension]) return commonTypes[extension];
+  const subtype = mimeType.split('/').pop()?.split(';')[0]?.trim();
+  return subtype ? subtype.replace(/^x-/, '').replace(/[.+_-]/g, ' ').toUpperCase() : 'File';
+}
 function errorText(error: unknown) {
   const value = error instanceof Error ? error.message : '';
   return value && !/api|webhook|credential|token|configured|http|meta|graph/i.test(value) ? value : 'The message could not be sent. Please try again.';
@@ -521,7 +537,7 @@ const Inbox: React.FC = () => {
     if (!selected) return '';
     const id = `pending-${crypto.randomUUID()}`;
     const type = item ? (item.file.type.startsWith('image/') ? 'image' : item.file.type.startsWith('audio/') ? 'audio' : item.file.type.startsWith('video/') ? 'video' : 'file') : 'text';
-    const common = { id, direction: 'outbound', type, text, status: 'sending', messageAt: new Date().toISOString(), createdAt: new Date().toISOString(), createdBy: currentUser?.id || null, createdByName: currentUser?.name || 'You', reaction: '', errorMessage: '', fileName: item?.file.name || '', mimeType: item?.file.type || '' };
+    const common = { id, direction: 'outbound', type, text, status: 'sending', messageAt: new Date().toISOString(), createdAt: new Date().toISOString(), createdBy: currentUser?.id || null, createdByName: currentUser?.name || 'You', reaction: '', errorMessage: '', fileName: item?.file.name || '', mimeType: item?.file.type || '', fileSize: item?.file.size || 0 };
     const optimistic = selected.channel === 'whatsapp'
       ? { ...common, waMessageId: id, contactId: selected.contact.id, caption: '', mediaId: '', mediaUrl: item?.previewUrl || '' } as unknown as InboxMessage
       : { ...common, mid: id, contactId: selected.contact.id, attachmentUrl: item?.previewUrl || '', attachmentId: '', attachments: [], replyToMid: '', reactionActor: '', quickReplies: [] } as unknown as InboxMessage;
@@ -571,7 +587,7 @@ const Inbox: React.FC = () => {
           sentBlobUrlsRef.current.add(localAudioUrl);
           (sentMessage as MessengerMessage).attachmentUrl = localAudioUrl;
         }
-        settleOptimisticMessage(pendingId, sentMessage);
+        settleOptimisticMessage(pendingId, { ...sentMessage, fileSize: sentMessage.fileSize || item.file.size } as InboxMessage);
         URL.revokeObjectURL(item.previewUrl);
         sentBlobUrlsRef.current.delete(item.previewUrl);
         setAttachments((current) => current.filter((attachment) => attachment.id !== item.id));
@@ -786,6 +802,7 @@ const Inbox: React.FC = () => {
           const body = message.text || caption;
           const isImage = Boolean(mediaUrl && (message.type === 'image' || message.mimeType?.startsWith('image/')));
           const isAudio = message.type === 'audio' || Boolean(message.mimeType?.startsWith('audio/')) || ('attachments' in message && Boolean(message.attachments?.some((attachment) => attachment.type === 'audio' && attachment.url)));
+           const isFileAttachment = Boolean(mediaUrl && !isImage && !isAudio);
           const shownBody = isAudio || (isImage && body.trim().toLowerCase() === 'photo') ? '' : body;
           const messageReactions = reactionsFor(message);
           const ownReaction = messageReactions.find((item) => item.actor === 'page')?.emoji || '';
@@ -814,9 +831,9 @@ const Inbox: React.FC = () => {
                   {repliedIsImage && repliedMediaUrl ? <img src={repliedMediaUrl} alt="" className="max-h-24 max-w-44 rounded-lg object-cover opacity-70" /> : <span className="block max-w-64 truncate opacity-80">{replyPreview}</span>}
                 </button>
               </div>}
-              <div className={`inbox-message-body relative z-10 ${isImage || isAudio ? '' : `rounded-xl px-3.5 py-2.5 shadow-sm ${outgoing ? 'rounded-br-sm bg-[var(--primary-color,#0f2f57)] text-white' : 'rounded-bl-sm border border-slate-100 bg-white text-slate-800'}`}`} onMouseEnter={(event) => { setActiveReactionMessage(message.id); const scrollRect = scrollRef.current?.getBoundingClientRect(); setTooltipBelowMessageId(scrollRect && event.currentTarget.getBoundingClientRect().top - scrollRect.top < 40 ? message.id : null); }} onMouseLeave={() => { setActiveReactionMessage((id) => id === message.id ? null : id); setTooltipBelowMessageId((id) => id === message.id ? null : id); }} onPointerDown={(event) => { if (event.button !== 0 || (event.target as HTMLElement).closest('button,input,a')) return; dragStartRef.current = { id: message.id, x: event.clientX, outgoing, target: event.currentTarget }; dragDistanceRef.current = 0; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={(event) => { const start = dragStartRef.current; if (!start || start.id !== message.id) return; const raw = event.clientX - start.x; const signed = start.outgoing ? Math.min(0, raw) : Math.max(0, raw); dragDistanceRef.current = signed; const resisted = Math.sign(signed) * Math.min(78, 78 * (1 - Math.exp(-Math.abs(signed) / 58))); setDraggedMessageId(message.id); setDragOffset(resisted); }} onPointerUp={() => { const start = dragStartRef.current; if (start?.id === message.id && Math.abs(dragDistanceRef.current) >= 72) setReplyTarget(message); dragStartRef.current = null; dragDistanceRef.current = 0; setDraggedMessageId(null); setDragOffset(0); }} onPointerCancel={() => { dragStartRef.current = null; dragDistanceRef.current = 0; setDraggedMessageId(null); setDragOffset(0); }} style={{ touchAction: 'pan-y' }}>
-                {messageActions}{isImage ? <button type="button" onClick={(event) => { event.stopPropagation(); setImagePreview({ url: mediaUrl!, alt: shownBody || 'Shared image' }); setImageZoom(1); }} className="block cursor-zoom-in"><img src={mediaUrl!} alt={shownBody || 'Shared image'} className="max-h-72 max-w-full rounded-xl object-contain" /></button> : isAudio && mediaUrl ? <AudioMessagePlayer src={mediaUrl} audioAnalysisSrc={audioAnalysisSrc} /> : mediaUrl ? <a href={mediaUrl} target="_blank" rel="noreferrer" className={`mb-2 flex items-center gap-2 rounded-xl p-2 text-xs font-bold ${outgoing ? 'bg-white/15' : 'bg-slate-50'}`}><FileText size={17} />{'fileName' in message ? message.fileName || 'Open attachment' : 'Open attachment'}</a> : null}
-                {shownBody && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{shownBody}</p>}{!shownBody && !mediaUrl && !isAudio && <p className="text-sm">{messagePreview(message)}</p>}
+              <div className={`inbox-message-body relative z-10 ${isImage || isAudio || isFileAttachment ? '' : `rounded-xl px-3.5 py-2.5 shadow-sm ${outgoing ? 'rounded-br-sm bg-[var(--primary-color,#0f2f57)] text-white' : 'rounded-bl-sm border border-slate-100 bg-white text-slate-800'}`}`} onMouseEnter={(event) => { setActiveReactionMessage(message.id); const scrollRect = scrollRef.current?.getBoundingClientRect(); setTooltipBelowMessageId(scrollRect && event.currentTarget.getBoundingClientRect().top - scrollRect.top < 40 ? message.id : null); }} onMouseLeave={() => { setActiveReactionMessage((id) => id === message.id ? null : id); setTooltipBelowMessageId((id) => id === message.id ? null : id); }} onPointerDown={(event) => { if (event.button !== 0 || (event.target as HTMLElement).closest('button,input,a')) return; dragStartRef.current = { id: message.id, x: event.clientX, outgoing, target: event.currentTarget }; dragDistanceRef.current = 0; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={(event) => { const start = dragStartRef.current; if (!start || start.id !== message.id) return; const raw = event.clientX - start.x; const signed = start.outgoing ? Math.min(0, raw) : Math.max(0, raw); dragDistanceRef.current = signed; const resisted = Math.sign(signed) * Math.min(78, 78 * (1 - Math.exp(-Math.abs(signed) / 58))); setDraggedMessageId(message.id); setDragOffset(resisted); }} onPointerUp={() => { const start = dragStartRef.current; if (start?.id === message.id && Math.abs(dragDistanceRef.current) >= 72) setReplyTarget(message); dragStartRef.current = null; dragDistanceRef.current = 0; setDraggedMessageId(null); setDragOffset(0); }} onPointerCancel={() => { dragStartRef.current = null; dragDistanceRef.current = 0; setDraggedMessageId(null); setDragOffset(0); }} style={{ touchAction: 'pan-y' }}>
+                {messageActions}{isImage ? <button type="button" onClick={(event) => { event.stopPropagation(); setImagePreview({ url: mediaUrl!, alt: shownBody || 'Shared image' }); setImageZoom(1); }} className="block cursor-zoom-in"><img src={mediaUrl!} alt={shownBody || 'Shared image'} className="max-h-72 max-w-full rounded-xl object-contain" /></button> : isAudio && mediaUrl ? <AudioMessagePlayer src={mediaUrl} audioAnalysisSrc={audioAnalysisSrc} /> : isFileAttachment ? <a href={mediaUrl} target="_blank" rel="noreferrer" className="flex max-w-[min(20rem,78vw)] items-center gap-3 py-1 text-left"><FileText size={24} className="shrink-0 text-[var(--primary-color,#0f2f57)]" /><span className="flex min-w-0 flex-col"><span className="truncate text-sm font-semibold text-slate-800">{'fileName' in message && message.fileName ? message.fileName : 'Attachment'}</span><span className="mt-0.5 text-xs text-slate-500">{fileTypeLabel('fileName' in message ? message.fileName || '' : '', message.mimeType || '')}{message.fileSize ? ` · ${fileSizeLabel(message.fileSize)}` : ''}</span></span></a> : null}
+                {shownBody && !isFileAttachment && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{shownBody}</p>}{!shownBody && !mediaUrl && !isAudio && <p className="text-sm">{messagePreview(message)}</p>}
                 {message.errorMessage && <p className="mt-1 text-[10px] text-red-200">{message.errorMessage}</p>}
               </div>
               {messageReactions.length > 0 && <div className={`relative z-20 flex ${outgoing ? 'justify-end' : 'justify-start'} -mt-1`}><span role="img" aria-label={`Reactions: ${messageReactions.map((item) => `${item.emoji} ${item.actor === 'page' ? 'You' : selectedContact.name}`).join(', ')}`} title={messageReactions.map((item) => `${item.emoji} ${item.actor === 'page' ? 'You' : selectedContact.name}`).join(', ')} className="inline-flex h-7 items-center rounded-full border border-slate-200 bg-white px-1.5 shadow-sm">{Array.from(new Set(messageReactions.map((item) => item.emoji))).map((emoji, index) => { const count = messageReactions.filter((item) => item.emoji === emoji).length; return <span key={emoji} className={`relative flex h-5 min-w-5 items-center justify-center rounded-full bg-white text-sm leading-none ${index ? '-ml-2.5' : ''}`} style={{ zIndex: index + 1 }}>{emoji}{count > 1 && <span className="ml-0.5 text-[10px] font-semibold text-slate-500">{count}</span>}</span>; })}</span></div>}

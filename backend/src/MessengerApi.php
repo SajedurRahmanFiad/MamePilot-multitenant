@@ -504,14 +504,14 @@ final class MessengerApi extends BaseService
         $storedMime = $localUrl !== '' ? $uploadMime : $mime;
         if ($localUrl !== '' && str_starts_with($uploadMime, 'image/') && preg_match('/\.webp(?:[?#]|$)/i', $localUrl) === 1) $storedMime = 'image/webp';
         try {
-            return $this->mapMessage($this->storeOutboundMessage($contact, $mid, $type, '', $storedUrl !== '' ? $storedUrl : null, $attachmentId, $storedMime, 'sent', $user['id'] ?? null, $replyToMid, $fileName));
+            return $this->mapMessage($this->storeOutboundMessage($contact, $mid, $type, '', $storedUrl !== '' ? $storedUrl : null, $attachmentId, $storedMime, 'sent', $user['id'] ?? null, $replyToMid, $fileName, ['fileSize' => strlen($bytes)]));
         } catch (\Throwable $exception) {
             error_log('[MessengerApi] Meta accepted outbound media message but local persistence failed: ' . $exception->getMessage());
             $now = $this->database->nowUtc();
             return $this->mapMessage([
                 'id' => $this->uuid4(), 'mid' => $mid, 'contact_id' => (string) $contact['id'], 'direction' => 'outbound',
                 'message_type' => $type, 'message_text' => '', 'attachment_url' => $storedUrl, 'attachment_id' => $attachmentId,
-                'media_mime_type' => $storedMime, 'file_name' => $fileName, 'status' => 'sent', 'reply_to_mid' => $replyToMid,
+                'media_mime_type' => $storedMime, 'file_name' => $fileName, 'status' => 'sent', 'reply_to_mid' => $replyToMid, 'payload_json' => $this->jsonEncode(['fileSize' => strlen($bytes)]),
                 'message_at' => $now, 'created_at' => $now, 'updated_at' => $now,
             ]);
         }
@@ -1317,7 +1317,7 @@ final class MessengerApi extends BaseService
             'direction' => (string) ($row['direction'] ?? ''), 'type' => (string) ($row['message_type'] ?? 'text'), 'text' => (string) ($row['message_text'] ?? ''),
             'attachmentUrl' => (string) ($row['attachment_url'] ?? ''), 'attachmentId' => (string) ($row['attachment_id'] ?? ''),
             'audioSourceUrl' => $this->audioSourceUrl($row),
-            'attachments' => $attachments, 'card' => $card, 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''),
+            'attachments' => $attachments, 'card' => $card, 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''), 'fileSize' => (int) ($payloadJson['fileSize'] ?? 0),
             'status' => (string) ($row['status'] ?? ''), 'errorCode' => (string) ($row['error_code'] ?? ''), 'errorMessage' => (string) ($row['error_message'] ?? ''),
             'replyToMid' => (string) ($row['reply_to_mid'] ?? ''), 'reaction' => (string) ($row['reaction'] ?? ''), 'reactionActor' => (string) ($row['reaction_actor'] ?? ''),
             'createdBy' => $createdBy !== '' ? $createdBy : null, 'createdByName' => $createdByName,

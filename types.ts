@@ -2063,6 +2063,7 @@ export interface WhatsAppMessage {
   mediaUrl: string;
   mimeType: string;
   fileName: string;
+  fileSize?: number;
   status: string;
   reaction: string;
   reactions?: Array<{ emoji: string; actor: 'page' | 'contact' | string }>;
@@ -2156,6 +2157,7 @@ export interface MessengerMessage {
   card?: MessengerCard | null;
   mimeType: string;
   fileName: string;
+  fileSize?: number;
   status: string;
   errorCode: string;
   errorMessage: string;
