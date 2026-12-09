@@ -401,12 +401,16 @@ const Inbox: React.FC = () => {
     });
     return Array.from(references.values());
   }, [baseMessages, cachedReplyTargets]);
+  const replyReferenceIds = useMemo(
+    () => Array.from(new Set(replyReferenceMessages.map(replyTargetId).filter((id): id is string => Boolean(id)))).sort(),
+    [replyReferenceMessages],
+  );
   const unloadedReplyIds = useMemo(() => {
     const loadedIds = new Set(replyReferenceMessages.map(platformMessageId).filter(Boolean));
-    return Array.from(new Set(replyReferenceMessages.map(replyTargetId).filter((id) => id && !loadedIds.has(id)))).sort();
-  }, [replyReferenceMessages]);
+    return replyReferenceIds.filter((id) => !loadedIds.has(id));
+  }, [replyReferenceIds, replyReferenceMessages]);
   const replyTargetsQuery = useQuery<InboxMessage[]>({
-    queryKey: [...replyTargetQueryPrefix, unloadedReplyIds],
+    queryKey: [...replyTargetQueryPrefix, replyReferenceIds],
     queryFn: async ({ signal }) => {
       if (!selected) return [];
       const cached = getCachedReplyTargets();
