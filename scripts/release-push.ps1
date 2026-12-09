@@ -155,7 +155,7 @@ Write-Host 'Publishing frontend files while preserving uploads...'
 $null = Invoke-VpsCommand "cd $vpsSource && test -w $vpsPublic && rsync -a --delete --exclude=uploads/ $vpsSource/dist/ $vpsPublic/"
 
 Write-Host 'Applying central and tenant database schema updates...'
-$null = Invoke-VpsCommand "cd $vpsSource && php -l backend/src/MessengerApi.php && php backend/bin/platform_install.php && php backend/bin/update_tenant_schemas.php && php backend/bin/migrate_tenants.php"
+$null = Invoke-VpsCommand "cd $vpsSource && php -l backend/src/MessengerApi.php && php -l backend/src/WhatsAppApi.php && php backend/bin/platform_install.php && php backend/bin/update_tenant_schemas.php && php backend/bin/migrate_tenants.php"
 
 Write-Host 'Checking the deployed application health...'
 $health = Invoke-VpsCommand 'curl -fsS https://app.fiad.me/api/?action=health'

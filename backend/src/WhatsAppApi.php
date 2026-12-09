@@ -674,8 +674,9 @@ final class WhatsAppApi extends BaseService
         $response = $this->graphRequest('POST', '/' . rawurlencode((string) $settings['phone_number_id']) . '/messages', $body, $settings);
         $messageId = (string) (($response['messages'][0]['id'] ?? '') ?: $this->uuid4());
         $localUrl = $this->saveUploadedFileFromDataUrl('data:' . $mime . ';base64,' . base64_encode($bytes), 'whatsapp', $fileName);
+        $storedMime = str_starts_with($mime, 'image/') && preg_match('/\.webp(?:[?#]|$)/i', $localUrl) === 1 ? 'image/webp' : $mime;
         $caption = trim((string) ($params['caption'] ?? ''));
-        $row = $this->storeOutboundMessage($contact, $messageId, $messageType, $caption, $caption, $mediaId, $localUrl, 'accepted', $user['id'] ?? null, $mime, $fileName, ['replyToMessageId' => $replyToMessageId]);
+        $row = $this->storeOutboundMessage($contact, $messageId, $messageType, $caption, $caption, $mediaId, $localUrl, 'accepted', $user['id'] ?? null, $storedMime, $fileName, ['replyToMessageId' => $replyToMessageId]);
         return $this->mapMessage($row);
     }
 

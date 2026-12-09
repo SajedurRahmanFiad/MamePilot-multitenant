@@ -474,6 +474,7 @@ final class MessengerApi extends BaseService
         [$decodedMime, $bytes] = $decoded;
         $mime = $requestedMime === '' || $requestedMime === 'application/octet-stream' ? $decodedMime : $requestedMime;
         if (strlen($bytes) > self::MAX_MEDIA_BYTES) throw new RuntimeException('Messenger attachments in this inbox are limited to 25 MB.');
+        $uploadMime = $mime;
         $type = $this->mediaMessageType($mime);
         $settings = $this->requireConfiguredSettings();
         $attachmentId = $this->uploadAttachment($bytes, $mime, $fileName, $type, $settings);
@@ -493,15 +494,24 @@ final class MessengerApi extends BaseService
             // must not turn a successful send into a duplicate-prone API error.
             error_log('[MessengerApi] Could not resolve accepted media attachment URL: ' . $exception->getMessage());
         }
+        $localUrl = '';
         try {
-            return $this->mapMessage($this->storeOutboundMessage($contact, $mid, $type, '', $attachmentUrl !== '' ? $attachmentUrl : null, $attachmentId, $mime, 'sent', $user['id'] ?? null, $replyToMid, $fileName));
+            $localUrl = $this->saveUploadedFileFromDataUrl('data:' . $uploadMime . ';base64,' . base64_encode($bytes), 'messenger', $fileName);
+        } catch (\Throwable $exception) {
+            error_log('[MessengerApi] Meta accepted outbound media but local file storage failed: ' . $exception->getMessage());
+        }
+        $storedUrl = $localUrl !== '' ? $localUrl : $attachmentUrl;
+        $storedMime = $localUrl !== '' ? $uploadMime : $mime;
+        if ($localUrl !== '' && str_starts_with($uploadMime, 'image/') && preg_match('/\.webp(?:[?#]|$)/i', $localUrl) === 1) $storedMime = 'image/webp';
+        try {
+            return $this->mapMessage($this->storeOutboundMessage($contact, $mid, $type, '', $storedUrl !== '' ? $storedUrl : null, $attachmentId, $storedMime, 'sent', $user['id'] ?? null, $replyToMid, $fileName));
         } catch (\Throwable $exception) {
             error_log('[MessengerApi] Meta accepted outbound media message but local persistence failed: ' . $exception->getMessage());
             $now = $this->database->nowUtc();
             return $this->mapMessage([
                 'id' => $this->uuid4(), 'mid' => $mid, 'contact_id' => (string) $contact['id'], 'direction' => 'outbound',
-                'message_type' => $type, 'message_text' => '', 'attachment_url' => $attachmentUrl, 'attachment_id' => $attachmentId,
-                'media_mime_type' => $mime, 'file_name' => $fileName, 'status' => 'sent', 'reply_to_mid' => $replyToMid,
+                'message_type' => $type, 'message_text' => '', 'attachment_url' => $storedUrl, 'attachment_id' => $attachmentId,
+                'media_mime_type' => $storedMime, 'file_name' => $fileName, 'status' => 'sent', 'reply_to_mid' => $replyToMid,
                 'message_at' => $now, 'created_at' => $now, 'updated_at' => $now,
             ]);
         }
