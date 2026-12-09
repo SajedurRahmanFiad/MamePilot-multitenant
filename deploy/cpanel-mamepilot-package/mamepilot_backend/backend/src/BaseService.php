@@ -551,7 +551,7 @@ abstract class BaseService
         return [$mimeType, $decoded];
     }
 
-    protected function saveUploadedFileFromDataUrl(string $dataUrl, string $category, ?string $originalFileName = null): string
+    protected function saveUploadedFileFromDataUrl(string $dataUrl, string $category, ?string $originalFileName = null, bool $preserveOriginalImage = false): string
     {
         $decoded = $this->decodeDataUrl($dataUrl);
         if ($decoded === null) throw new \RuntimeException('The uploaded file data is invalid. Please select the file again.');
@@ -596,7 +596,7 @@ abstract class BaseService
         $fileName = $this->uniqueUploadFilename($this->extensionFromMimeType($mimeType, $originalFileName), $originalFileName);
         $targetPath = $uploadDir . DIRECTORY_SEPARATOR . $fileName;
 
-        if ($this->isImageMimeType($mimeType)) {
+        if ($this->isImageMimeType($mimeType) && !$preserveOriginalImage) {
             $webpFileName = $this->uniqueUploadFilename('webp', $originalFileName);
             $webpTargetPath = $uploadDir . DIRECTORY_SEPARATOR . $webpFileName;
             if ($this->saveImageAsWebp($data, $webpTargetPath)) {

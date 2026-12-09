@@ -3074,7 +3074,7 @@ export function useSendWhatsAppTypingIndicator() {
   return useMutation({ mutationFn: sendWhatsAppTypingIndicator });
 }
 
-export function useSendWhatsAppMediaMessage(): UseMutationResult<WhatsAppMessage, Error, { contactId: string; dataUrl: string; fileName: string; mimeType: string; caption?: string; replyToMessageId?: string }, unknown> {
+export function useSendWhatsAppMediaMessage(): UseMutationResult<WhatsAppMessage, Error, { contactId: string; dataUrl: string; fileName: string; mimeType: string; asDocument?: boolean; caption?: string; replyToMessageId?: string }, unknown> {
   const queryClient = useQueryClient();
   return useMutation({ mutationFn: sendWhatsAppMediaMessage, onSuccess: (_data, variables) => { queryClient.invalidateQueries({ queryKey: ['whatsapp', 'contacts'] }); queryClient.invalidateQueries({ queryKey: ['whatsapp', 'messages', variables.contactId] }); } });
 }

@@ -644,6 +644,7 @@ final class WhatsAppApi extends BaseService
         $fileName = trim((string) ($params['fileName'] ?? 'attachment'));
         $mime = strtolower(trim((string) ($params['mimeType'] ?? 'application/octet-stream')));
         $mime = trim(explode(';', $mime, 2)[0]);
+        $asDocument = filter_var($params['asDocument'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $decoded = $this->decodeDataUrl($dataUrl);
         if ($decoded === null) {
             throw new RuntimeException('The selected WhatsApp file could not be read.');
@@ -655,7 +656,7 @@ final class WhatsAppApi extends BaseService
         if (strlen($bytes) > self::MAX_MEDIA_BYTES) {
             throw new RuntimeException('WhatsApp media is limited to 16 MB in this inbox.');
         }
-        $messageType = $this->mediaMessageType($mime);
+        $messageType = $asDocument ? 'document' : $this->mediaMessageType($mime);
         $replyToMessageId = $this->validatedReplyMessageId($contact, $params['replyToMessageId'] ?? null);
         $settings = $this->requireConfiguredSettings();
         $mediaId = $this->uploadMedia($bytes, $mime, $fileName, $settings);
@@ -673,10 +674,10 @@ final class WhatsAppApi extends BaseService
         if ($replyToMessageId !== null) $body['context'] = ['message_id' => $replyToMessageId];
         $response = $this->graphRequest('POST', '/' . rawurlencode((string) $settings['phone_number_id']) . '/messages', $body, $settings);
         $messageId = (string) (($response['messages'][0]['id'] ?? '') ?: $this->uuid4());
-        $localUrl = $this->saveUploadedFileFromDataUrl('data:' . $mime . ';base64,' . base64_encode($bytes), 'whatsapp', $fileName);
-        $storedMime = str_starts_with($mime, 'image/') && preg_match('/\.webp(?:[?#]|$)/i', $localUrl) === 1 ? 'image/webp' : $mime;
+        $localUrl = $this->saveUploadedFileFromDataUrl('data:' . $mime . ';base64,' . base64_encode($bytes), 'whatsapp', $fileName, $asDocument);
+        $storedMime = !$asDocument && str_starts_with($mime, 'image/') && preg_match('/\.webp(?:[?#]|$)/i', $localUrl) === 1 ? 'image/webp' : $mime;
         $caption = trim((string) ($params['caption'] ?? ''));
-        $row = $this->storeOutboundMessage($contact, $messageId, $messageType, $caption, $caption, $mediaId, $localUrl, 'accepted', $user['id'] ?? null, $storedMime, $fileName, ['replyToMessageId' => $replyToMessageId, 'fileSize' => strlen($bytes)]);
+        $row = $this->storeOutboundMessage($contact, $messageId, $messageType, $caption, $caption, $mediaId, $localUrl, 'accepted', $user['id'] ?? null, $storedMime, $fileName, ['replyToMessageId' => $replyToMessageId, 'fileSize' => strlen($bytes), 'isDocument' => $asDocument]);
         return $this->mapMessage($row);
     }
 
@@ -1440,7 +1441,7 @@ final class WhatsAppApi extends BaseService
         $pageReaction = is_array($payload) && $type !== 'reaction' ? (string) ($payload['pageReaction'] ?? (is_string($legacyReaction) ? $legacyReaction : '')) : '';
         $contactReaction = is_array($payload) ? (string) ($payload['contactReaction'] ?? ($type === 'reaction' ? ($payload['reaction']['emoji'] ?? '') : '')) : '';
         $reactionTargetId = is_array($payload) && is_array($payload['reaction'] ?? null) ? (string) ($payload['reaction']['message_id'] ?? '') : '';
-        return ['id' => (string) ($row['id'] ?? ''), 'waMessageId' => (string) ($row['wa_message_id'] ?? ''), 'contactId' => (string) ($row['contact_id'] ?? ''), 'direction' => (string) ($row['direction'] ?? ''), 'type' => $type, 'text' => (string) ($row['message_text'] ?? ''), 'caption' => (string) ($row['caption'] ?? ''), 'mediaId' => (string) ($row['media_id'] ?? ''), 'mediaUrl' => (string) ($row['media_url'] ?? ''), 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''), 'fileSize' => (int) (is_array($payload) ? ($payload['fileSize'] ?? 0) : 0), 'status' => (string) ($row['status'] ?? ''), 'errorCode' => (string) ($row['error_code'] ?? ''), 'errorMessage' => (string) ($row['error_message'] ?? ''), 'reaction' => (string) ($type === 'reaction' ? $contactReaction : $pageReaction), 'reactionTargetId' => $reactionTargetId, 'reactions' => array_values(array_filter([$pageReaction !== '' ? ['emoji' => $pageReaction, 'actor' => 'page'] : null, $contactReaction !== '' ? ['emoji' => $contactReaction, 'actor' => 'contact'] : null])), 'replyToMessageId' => (string) ($row['reply_to_message_id'] ?? ''), 'createdBy' => $createdBy !== '' ? $createdBy : null, 'createdByName' => $createdByName, 'messageAt' => $this->toIso($row['message_at'] ?? null), 'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null)];
+        return ['id' => (string) ($row['id'] ?? ''), 'waMessageId' => (string) ($row['wa_message_id'] ?? ''), 'contactId' => (string) ($row['contact_id'] ?? ''), 'direction' => (string) ($row['direction'] ?? ''), 'type' => $type, 'text' => (string) ($row['message_text'] ?? ''), 'caption' => (string) ($row['caption'] ?? ''), 'mediaId' => (string) ($row['media_id'] ?? ''), 'mediaUrl' => (string) ($row['media_url'] ?? ''), 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''), 'fileSize' => (int) (is_array($payload) ? ($payload['fileSize'] ?? 0) : 0), 'isDocument' => (bool) (is_array($payload) && ($payload['isDocument'] ?? $type === 'document')), 'status' => (string) ($row['status'] ?? ''), 'errorCode' => (string) ($row['error_code'] ?? ''), 'errorMessage' => (string) ($row['error_message'] ?? ''), 'reaction' => (string) ($type === 'reaction' ? $contactReaction : $pageReaction), 'reactionTargetId' => $reactionTargetId, 'reactions' => array_values(array_filter([$pageReaction !== '' ? ['emoji' => $pageReaction, 'actor' => 'page'] : null, $contactReaction !== '' ? ['emoji' => $contactReaction, 'actor' => 'contact'] : null])), 'replyToMessageId' => (string) ($row['reply_to_message_id'] ?? ''), 'createdBy' => $createdBy !== '' ? $createdBy : null, 'createdByName' => $createdByName, 'messageAt' => $this->toIso($row['message_at'] ?? null), 'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null)];
     }
 
     private function preview(string $text): string

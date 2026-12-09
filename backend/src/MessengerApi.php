@@ -469,13 +469,14 @@ final class MessengerApi extends BaseService
         $fileName = trim((string) ($params['fileName'] ?? 'attachment')) ?: 'attachment';
         $requestedMime = strtolower(trim((string) ($params['mimeType'] ?? 'application/octet-stream')));
         $requestedMime = trim(explode(';', $requestedMime, 2)[0]);
+        $asDocument = filter_var($params['asDocument'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $decoded = $this->decodeDataUrl($dataUrl);
         if ($decoded === null) throw new RuntimeException('The selected Messenger file could not be read.');
         [$decodedMime, $bytes] = $decoded;
         $mime = $requestedMime === '' || $requestedMime === 'application/octet-stream' ? $decodedMime : $requestedMime;
         if (strlen($bytes) > self::MAX_MEDIA_BYTES) throw new RuntimeException('Messenger attachments in this inbox are limited to 25 MB.');
         $uploadMime = $mime;
-        $type = $this->mediaMessageType($mime);
+        $type = $asDocument ? 'file' : $this->mediaMessageType($mime);
         $settings = $this->requireConfiguredSettings();
         $attachmentId = $this->uploadAttachment($bytes, $mime, $fileName, $type, $settings);
         $replyToMid = $this->validReplyMid($contact, $params['replyToMid'] ?? null);
@@ -496,22 +497,22 @@ final class MessengerApi extends BaseService
         }
         $localUrl = '';
         try {
-            $localUrl = $this->saveUploadedFileFromDataUrl('data:' . $uploadMime . ';base64,' . base64_encode($bytes), 'messenger', $fileName);
+            $localUrl = $this->saveUploadedFileFromDataUrl('data:' . $uploadMime . ';base64,' . base64_encode($bytes), 'messenger', $fileName, $asDocument);
         } catch (\Throwable $exception) {
             error_log('[MessengerApi] Meta accepted outbound media but local file storage failed: ' . $exception->getMessage());
         }
         $storedUrl = $localUrl !== '' ? $localUrl : $attachmentUrl;
         $storedMime = $localUrl !== '' ? $uploadMime : $mime;
-        if ($localUrl !== '' && str_starts_with($uploadMime, 'image/') && preg_match('/\.webp(?:[?#]|$)/i', $localUrl) === 1) $storedMime = 'image/webp';
+        if (!$asDocument && $localUrl !== '' && str_starts_with($uploadMime, 'image/') && preg_match('/\.webp(?:[?#]|$)/i', $localUrl) === 1) $storedMime = 'image/webp';
         try {
-            return $this->mapMessage($this->storeOutboundMessage($contact, $mid, $type, '', $storedUrl !== '' ? $storedUrl : null, $attachmentId, $storedMime, 'sent', $user['id'] ?? null, $replyToMid, $fileName, ['fileSize' => strlen($bytes)]));
+            return $this->mapMessage($this->storeOutboundMessage($contact, $mid, $type, '', $storedUrl !== '' ? $storedUrl : null, $attachmentId, $storedMime, 'sent', $user['id'] ?? null, $replyToMid, $fileName, ['fileSize' => strlen($bytes), 'isDocument' => $asDocument]));
         } catch (\Throwable $exception) {
             error_log('[MessengerApi] Meta accepted outbound media message but local persistence failed: ' . $exception->getMessage());
             $now = $this->database->nowUtc();
             return $this->mapMessage([
                 'id' => $this->uuid4(), 'mid' => $mid, 'contact_id' => (string) $contact['id'], 'direction' => 'outbound',
                 'message_type' => $type, 'message_text' => '', 'attachment_url' => $storedUrl, 'attachment_id' => $attachmentId,
-                'media_mime_type' => $storedMime, 'file_name' => $fileName, 'status' => 'sent', 'reply_to_mid' => $replyToMid, 'payload_json' => $this->jsonEncode(['fileSize' => strlen($bytes)]),
+                'media_mime_type' => $storedMime, 'file_name' => $fileName, 'status' => 'sent', 'reply_to_mid' => $replyToMid, 'payload_json' => $this->jsonEncode(['fileSize' => strlen($bytes), 'isDocument' => $asDocument]),
                 'message_at' => $now, 'created_at' => $now, 'updated_at' => $now,
             ]);
         }
@@ -1317,7 +1318,7 @@ final class MessengerApi extends BaseService
             'direction' => (string) ($row['direction'] ?? ''), 'type' => (string) ($row['message_type'] ?? 'text'), 'text' => (string) ($row['message_text'] ?? ''),
             'attachmentUrl' => (string) ($row['attachment_url'] ?? ''), 'attachmentId' => (string) ($row['attachment_id'] ?? ''),
             'audioSourceUrl' => $this->audioSourceUrl($row),
-            'attachments' => $attachments, 'card' => $card, 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''), 'fileSize' => (int) ($payloadJson['fileSize'] ?? 0),
+            'attachments' => $attachments, 'card' => $card, 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''), 'fileSize' => (int) ($payloadJson['fileSize'] ?? 0), 'isDocument' => (bool) ($payloadJson['isDocument'] ?? false),
             'status' => (string) ($row['status'] ?? ''), 'errorCode' => (string) ($row['error_code'] ?? ''), 'errorMessage' => (string) ($row['error_message'] ?? ''),
             'replyToMid' => (string) ($row['reply_to_mid'] ?? ''), 'reaction' => (string) ($row['reaction'] ?? ''), 'reactionActor' => (string) ($row['reaction_actor'] ?? ''),
             'createdBy' => $createdBy !== '' ? $createdBy : null, 'createdByName' => $createdByName,
