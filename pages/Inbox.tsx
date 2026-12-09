@@ -99,6 +99,17 @@ function messagePreview(message: InboxMessage) {
   if (message.type === 'template') return 'Saved message';
   return 'Attachment';
 }
+function mergePrefetchedMessages<T extends { id: string; messageAt?: string | null; createdAt?: string | null }>(current: T[], updates: T[]) {
+  const merged = new Map(current.map((message) => [message.id, message]));
+  const latestLoadedAt = current.reduce((latest, message) => {
+    const at = String(message.messageAt || message.createdAt || '');
+    return at > latest ? at : latest;
+  }, '');
+  updates.forEach((message) => {
+    if (merged.has(message.id) || !latestLoadedAt || String(message.messageAt || message.createdAt || '') >= latestLoadedAt) merged.set(message.id, message);
+  });
+  return Array.from(merged.values()).sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')) || left.id.localeCompare(right.id));
+}
 function fileSizeLabel(bytes: number | undefined) {
   if (!bytes || bytes < 0) return '';
   if (bytes < 1024) return `${bytes} B`;
@@ -261,6 +272,8 @@ const Inbox: React.FC = () => {
   const activeConversationKeyRef = useRef<string | null>(null);
   const selectedRef = useRef<InboxContact | null>(selected);
   const pendingSelectionKeyRef = useRef<string | null>(null);
+  const prefetchedConversationVersionRef = useRef(new Map<string, string>());
+  const prefetchingConversationKeysRef = useRef(new Set<string>());
   selectedRef.current = selected;
   const initialScrollConversationRef = useRef<string | null>(null);
   const composerExpanded = draft.length > 0;
@@ -291,6 +304,54 @@ const Inbox: React.FC = () => {
     if (channelFilter !== 'messenger' && canWhatsApp) (whatsappQuery.data?.data || []).forEach((contact) => combined.push({ channel: 'whatsapp', contact }));
     return combined.sort((a, b) => new Date(b.contact.lastMessageAt || b.contact.createdAt || 0).getTime() - new Date(a.contact.lastMessageAt || a.contact.createdAt || 0).getTime());
   }, [messengerQuery.data, whatsappQuery.data, channelFilter, canMessenger, canWhatsApp]);
+
+  const selectedConversationKey = selected ? `${selected.channel}:${selected.contact.id}` : null;
+  useEffect(() => {
+    const backgroundCandidates = conversations.filter(({ channel, contact }, index) => index < 8 || contact.unreadCount > 0);
+    backgroundCandidates.forEach(({ channel, contact }) => {
+      const conversationKey = `${channel}:${contact.id}`;
+      if (conversationKey === selectedConversationKey) return;
+      const messageVersion = String(contact.lastMessageAt || '');
+      const queryKey = channel === 'messenger'
+        ? ['messenger', 'messages', contact.id] as const
+        : ['whatsapp', 'messages', contact.id] as const;
+      const cached = queryClient.getQueryData<InboxMessagePage>(queryKey);
+      const latestCachedTime = cached?.data.reduce((latest, message) => {
+        const at = Date.parse(String(message.messageAt || message.createdAt || ''));
+        return Number.isFinite(at) ? Math.max(latest, at) : latest;
+      }, 0) || 0;
+      const contactMessageTime = Date.parse(messageVersion);
+      if (cached && (!Number.isFinite(contactMessageTime) || latestCachedTime >= contactMessageTime)) {
+        prefetchedConversationVersionRef.current.set(conversationKey, messageVersion);
+        return;
+      }
+      if (prefetchedConversationVersionRef.current.get(conversationKey) === messageVersion || prefetchingConversationKeysRef.current.has(conversationKey)) return;
+
+      prefetchingConversationKeysRef.current.add(conversationKey);
+      void queryClient.prefetchQuery({
+        queryKey,
+        queryFn: async ({ signal }) => {
+          const cached = queryClient.getQueryData<InboxMessagePage>(queryKey);
+          const response = channel === 'messenger'
+            ? await fetchMessengerMessages(contact.id, cached?.cursor, { signal })
+            : await fetchWhatsAppMessages(contact.id, cached?.cursor, { signal });
+          if (!response.incremental || !cached) return response;
+          const current = queryClient.getQueryData<InboxMessagePage>(queryKey) || cached;
+          return {
+            ...response,
+            contact: response.contact || current.contact,
+            data: mergePrefetchedMessages(current.data, response.data),
+            hasOlder: current.hasOlder,
+            olderCursor: current.olderCursor,
+          };
+        },
+        staleTime: 0,
+      }).then(() => {
+        const latestCached = queryClient.getQueryData<InboxMessagePage>(queryKey);
+        if (latestCached) prefetchedConversationVersionRef.current.set(conversationKey, String(latestCached.contact?.lastMessageAt || ''));
+      }).catch(() => {}).finally(() => prefetchingConversationKeysRef.current.delete(conversationKey));
+    });
+  }, [conversations, queryClient, selectedConversationKey]);
 
   useEffect(() => {
     const contactId = searchParams.get('contactId');
@@ -790,7 +851,7 @@ const Inbox: React.FC = () => {
           : conversations.length === 0 ? <div className="px-6 py-14 text-center"><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400"><MessageCircle size={22} /></div><p className="mt-4 text-sm font-bold text-slate-700">No conversations found</p><p className="mt-1 text-xs leading-relaxed text-slate-400">New Messenger and WhatsApp messages will appear here.</p></div>
           : conversations.map(({ channel, contact }) => { const isSelected = selected?.channel === channel && selected.contact.id === contact.id; const channelIcon = channel === 'messenger' ? '/channel-icons/messenger.png' : '/channel-icons/whatsapp.png'; return <button key={`${channel}:${contact.id}`} type="button" onClick={() => { stickToBottomRef.current = true; pendingSelectionKeyRef.current = `${channel}:${contact.id}`; setSelected({ channel, contact }); setSearchParams({ channel, contactId: contact.id }); setDraft(''); setSendError(''); }} aria-current={isSelected ? 'true' : undefined} className={`relative flex w-full items-center gap-3 p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isSelected ? 'bg-slate-200/80' : contact.unreadCount ? 'bg-white hover:bg-slate-50/80' : 'bg-slate-100/60 hover:bg-slate-50/80'}`}>
             <div className="relative mt-0.5 shrink-0">{'profilePictureUrl' in contact && contact.profilePictureUrl ? <img src={contact.profilePictureUrl} alt="" className="h-10 w-10 rounded-full object-cover" /> : <div className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200/80 bg-slate-100 text-xs font-semibold text-slate-500">{initials(contact.name)}</div>}<img src={channelIcon} alt={channelLabel(channel)} className="absolute -bottom-1 -right-1 h-5 w-5 rounded-full border-2 border-white object-cover" /></div>
-            <div className="flex min-w-0 flex-1 flex-col gap-1"><div className="flex items-center justify-between gap-2"><p className="truncate text-xs font-bold text-slate-900">{contact.name}</p><div className="flex shrink-0 items-center gap-1.5"><span className="font-mono text-[10px] text-slate-400">{timeLabel(contact.lastMessageAt)}</span>{contact.unreadCount > 0 && <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--primary-color,#0f2f57)] px-1 text-[9px] font-bold text-white">{contact.unreadCount > 99 ? '99+' : contact.unreadCount}</span>}</div></div><p className={`truncate text-xs leading-snug ${contact.unreadCount ? 'font-bold text-slate-900' : 'text-slate-500'}`}>{contact.lastMessagePreview || (channel === 'whatsapp' ? (contact as WhatsAppContact).phoneNumber : 'Conversation')}</p></div>
+            <div className="flex min-w-0 flex-1 flex-col gap-1"><div className="flex items-center justify-between gap-2"><p className="truncate text-xs font-bold text-slate-900">{contact.name}</p><div className="flex shrink-0 flex-col items-end gap-0.5"><span className="font-mono text-[10px] text-slate-400">{timeLabel(contact.lastMessageAt)}</span>{contact.unreadCount > 0 && <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--primary-color,#0f2f57)] px-1 text-[9px] font-bold text-white">{contact.unreadCount > 99 ? '99+' : contact.unreadCount}</span>}</div></div><p className={`truncate text-xs leading-snug ${contact.unreadCount ? 'font-bold text-slate-900' : 'text-slate-500'}`}>{contact.lastMessagePreview || (channel === 'whatsapp' ? (contact as WhatsAppContact).phoneNumber : 'Conversation')}</p></div>
           </button>; })}
       </div>
     </aside>
