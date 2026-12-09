@@ -197,6 +197,12 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
     try { window.scrollTo(0, 0); } catch (e) {}
   }, [location.pathname]);
 
+  React.useEffect(() => {
+    setIsDockPinned(false);
+    setIsDockHovered(false);
+    setFocusedGroupKey(null);
+  }, [location.pathname]);
+
   const pageHeader = useMemo(() => {
     const pathname = location.pathname;
 
@@ -659,7 +665,6 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                           children={item.children}
                           expandOnFocus={focusedGroupKey === item.key}
                           onCollapsedGroupClick={() => { setFocusedGroupKey(item.key); setIsDockPinned(true); }}
-                          onClick={() => { setIsDockPinned(false); setIsDockHovered(false); setFocusedGroupKey(null); }}
                         />
                       </div>
                     </React.Fragment>
@@ -680,7 +685,6 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                         children={item.children}
                         expandOnFocus={focusedGroupKey === item.key}
                         onCollapsedGroupClick={() => { setFocusedGroupKey(item.key); setIsDockPinned(true); }}
-                        onClick={() => { setIsDockPinned(false); setIsDockHovered(false); setFocusedGroupKey(null); }}
                       />
                     </div>
                   ))}
