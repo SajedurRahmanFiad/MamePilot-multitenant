@@ -429,6 +429,27 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
   );
   const canShowMameAI = hasCapability('enterprise_ai_agent') && !isConversationPage && !isPosPage;
 
+  useEffect(() => {
+    if (!isConversationPage || !window.visualViewport) return;
+    const viewport = window.visualViewport;
+    let frame = 0;
+    const syncViewport = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        document.documentElement.style.setProperty('--conversation-viewport-height', `${viewport.height}px`);
+      });
+    };
+    syncViewport();
+    viewport.addEventListener('resize', syncViewport);
+    viewport.addEventListener('scroll', syncViewport);
+    return () => {
+      cancelAnimationFrame(frame);
+      viewport.removeEventListener('resize', syncViewport);
+      viewport.removeEventListener('scroll', syncViewport);
+      document.documentElement.style.removeProperty('--conversation-viewport-height');
+    };
+  }, [isConversationPage]);
+
   const quickActions = [
     can('orders.create') && hasCapability('sales') ? { label: 'New Order', to: '/orders/new', icon: ICONS.Sales } : null,
     can('bills.create') && hasCapability('purchases') ? { label: 'New Bill', to: '/bills/new', icon: ICONS.Briefcase } : null,
@@ -439,7 +460,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
   ].filter(Boolean) as { label: string; to?: string; onClick?: () => void; icon: React.ReactNode }[];
 
   return (
-    <div className={`${theme.colors.bg.secondary} flex overflow-hidden`} style={isConversationPage ? { minHeight: '0', height: '100dvh' } : { minHeight: '100vh' }}>
+    <div className={`${theme.colors.bg.secondary} flex overflow-hidden`} style={isConversationPage ? { minHeight: '0', height: 'var(--conversation-viewport-height, 100dvh)' } : { minHeight: '100vh' }}>
       <div
         className={`fixed inset-0 z-[45] bg-gray-900/40 backdrop-blur-sm transition-opacity duration-300 md:duration-200 ease-in-out motion-reduce:transition-none ${
           isSidebarOpen || isDockExpanded ? 'opacity-100' : 'opacity-0 invisible pointer-events-none'

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -36,6 +37,7 @@ import { useToastNotifications } from '../src/contexts/ToastContext';
 import { useCapabilities } from '../src/hooks/useCapabilities';
 import { getBusinessTerminology } from '../src/utils/businessMode';
 import { formatDate } from '../utils';
+import { fetchWhatsAppMessages } from '../src/services/supabaseQueries';
 
 type ContactFilter = 'all' | 'unread';
 type WhatsAppTemplate = { id: string; name: string; language: string; status: string; category: string; components?: any[] };
@@ -254,12 +256,15 @@ const WhatsApp: React.FC = () => {
   const [filter, setFilter] = useState<ContactFilter>('all');
   const [contactPage, setContactPage] = useState(1);
   const [text, setText] = useState('');
+  const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const [showAttachmentMenu, setShowAttachmentMenu] = useState(false);
   const [showEmojiMenu, setShowEmojiMenu] = useState(false);
   const [showNewChat, setShowNewChat] = useState(false);
   const [showTemplates, setShowTemplates] = useState(false);
   const [showLeadPanel, setShowLeadPanel] = useState(false);
   const messagesRef = useRef<HTMLDivElement>(null);
+  const restoreScrollHeight = useRef<number | null>(null);
+  const queryClient = useQueryClient();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const documentInputRef = useRef<HTMLInputElement>(null);
@@ -267,8 +272,7 @@ const WhatsApp: React.FC = () => {
   const previousContactId = useRef<string | null>(null);
 
   useEffect(() => { const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 250); return () => window.clearTimeout(timer); }, [search]);
-  useEffect(() => { const contactId = searchParams.get('contactId'); if (contactId) setSelectedContactId(contactId); }, [searchParams]);
-  useEffect(() => { if (selectedContactId && searchParams.get('contactId') !== selectedContactId) setSearchParams({ contactId: selectedContactId }, { replace: true }); }, [selectedContactId, searchParams, setSearchParams]);
+  useEffect(() => { setSelectedContactId(searchParams.get('contactId')); }, [searchParams]);
   useEffect(() => { setContactPage(1); }, [debouncedSearch, filter]);
 
   const contactsQuery = useWhatsAppContacts({ search: debouncedSearch, filter, page: contactPage, pageSize: CONTACT_PAGE_SIZE }, true);
@@ -292,6 +296,11 @@ const WhatsApp: React.FC = () => {
   useEffect(() => {
     const container = messagesRef.current;
     if (!container) return;
+    if (restoreScrollHeight.current !== null) {
+      container.scrollTop = container.scrollHeight - restoreScrollHeight.current;
+      restoreScrollHeight.current = null;
+      return;
+    }
     const contactChanged = previousContactId.current !== selectedContactId;
     if (contactChanged || shouldStickToBottom.current) container.scrollTop = container.scrollHeight;
     previousContactId.current = selectedContactId;
@@ -306,6 +315,27 @@ const WhatsApp: React.FC = () => {
     textareaRef.current.style.height = 'auto';
     textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 120)}px`;
   }, [text]);
+
+  const loadOlderMessages = async () => {
+    const current = messagesQuery.data;
+    const container = messagesRef.current;
+    if (!selectedContactId || !current?.hasOlder || !current.olderCursor || isLoadingOlder || !container) return;
+    setIsLoadingOlder(true);
+    const oldHeight = container.scrollHeight - container.scrollTop;
+    try {
+      const response = await fetchWhatsAppMessages(selectedContactId, { beforeMessageAt: current.olderCursor.messageAt, beforeId: current.olderCursor.id });
+      restoreScrollHeight.current = oldHeight;
+      queryClient.setQueryData<typeof current>(['whatsapp', 'messages', selectedContactId], (cached) => {
+        if (!cached) return cached;
+        const merged = new Map(cached.data.map((message) => [message.id, message]));
+        response.data.forEach((message) => merged.set(message.id, message));
+        const data = Array.from(merged.values()).sort((a, b) => String(a.messageAt || a.createdAt || '').localeCompare(String(b.messageAt || b.createdAt || '')) || a.id.localeCompare(b.id));
+        return { ...cached, data, hasOlder: response.hasOlder, olderCursor: response.olderCursor };
+      });
+      shouldStickToBottom.current = false;
+    } catch (error) { toast.error(friendlyError(error, 'Older messages could not be loaded. Please try again.')); }
+    finally { setIsLoadingOlder(false); }
+  };
 
   const submitText = async () => {
     const body = text.trim();
@@ -342,7 +372,7 @@ const WhatsApp: React.FC = () => {
   const startConversation = async (phoneNumber: string, name: string) => {
     try {
       const contact = await createConversation.mutateAsync({ phoneNumber, name: name.trim() || undefined });
-      setSelectedContactId(contact.id); setShowNewChat(false); shouldStickToBottom.current = true;
+      setSelectedContactId(contact.id); setSearchParams({ contactId: contact.id }); setShowNewChat(false); shouldStickToBottom.current = true;
     } catch (error) { toast.error(friendlyError(error, 'Could not start the conversation. Please try again.')); }
   };
 
@@ -384,7 +414,7 @@ const WhatsApp: React.FC = () => {
         ) : contacts.length === 0 ? (
           <div className="flex h-full min-h-56 flex-col items-center justify-center px-8 text-center"><MessageSquare size={36} className="text-gray-200" /><p className="mt-4 text-sm font-bold text-gray-700">No conversations yet</p><p className="mt-1 text-xs leading-relaxed text-gray-400">New messages will appear here. You can also start a chat with a customer.</p></div>
         ) : <>{contacts.map((contact) => (
-          <button key={contact.id} onClick={() => { setSelectedContactId(contact.id); shouldStickToBottom.current = true; }} className={`flex w-full items-center gap-3 border-b border-gray-50 px-4 py-3 text-left hover:bg-gray-50 ${selectedContactId === contact.id ? 'bg-emerald-50' : ''}`}>
+          <button key={contact.id} onClick={() => { setSelectedContactId(contact.id); setSearchParams({ contactId: contact.id }); shouldStickToBottom.current = true; }} className={`flex w-full items-center gap-3 border-b border-gray-50 px-4 py-3 text-left hover:bg-gray-50 ${selectedContactId === contact.id ? 'bg-emerald-50' : ''}`}>
             <ContactAvatar contact={contact} />
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2"><h3 className="truncate text-sm font-bold text-gray-900">{contact.name}</h3><span className={`shrink-0 text-[10px] ${contact.unreadCount ? 'font-bold text-emerald-600' : 'text-gray-400'}`}>{formatTime(contact.lastMessageAt)}</span></div>
@@ -399,17 +429,17 @@ const WhatsApp: React.FC = () => {
   const chatPanel = selectedContactId ? (
     <div className="flex h-full min-h-0 flex-col bg-[#efeae2]">
       <div className="flex h-16 shrink-0 items-center gap-3 border-b border-gray-200 bg-white px-3 shadow-sm">
-        <button onClick={() => setSelectedContactId(null)} className="rounded-full p-2 text-emerald-700 hover:bg-gray-100 md:hidden"><ArrowLeft size={20} /></button>
+        <button onClick={() => { setSelectedContactId(null); setSearchParams({}); }} className="rounded-full p-2 text-emerald-700 hover:bg-gray-100 md:hidden"><ArrowLeft size={20} /></button>
         {selectedContact ? <ContactAvatar contact={selectedContact} small /> : <div className="h-9 w-9 animate-pulse rounded-full bg-gray-100" />}
         <div className="min-w-0 flex-1"><h2 className="truncate text-sm font-black text-gray-900">{selectedContact?.name || messagesQuery.data?.contact.name || 'WhatsApp contact'}</h2><p className="truncate text-[11px] text-gray-500">+{selectedContact?.phoneNumber || messagesQuery.data?.contact.phoneNumber || ''}</p></div>
         <button onClick={() => setShowLeadPanel((value) => !value)} className={`rounded-lg border px-3 py-2 text-xs font-bold ${showLeadPanel ? 'border-violet-200 bg-violet-50 text-violet-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}><Info size={15} className="mr-1 inline" /> Lead AI</button><button onClick={() => setShowTemplates(true)} className="rounded-lg border border-gray-200 px-3 py-2 text-xs font-bold text-gray-600 hover:bg-gray-50">Saved message</button>
       </div>
 
-      <div ref={messagesRef} onScroll={(event) => { const element = event.currentTarget; shouldStickToBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120; }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 sm:px-5">
+      <div ref={messagesRef} onScroll={(event) => { const element = event.currentTarget; shouldStickToBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120; if (element.scrollTop < 80) void loadOlderMessages(); }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 sm:px-5">
         {messagesQuery.isPending ? <div className="flex h-full items-center justify-center"><Loader2 className="animate-spin text-emerald-600" /></div> : messagesQuery.isError ? <div className="mx-auto mt-8 max-w-md rounded-xl bg-white p-5 text-center shadow-sm"><AlertCircle className="mx-auto text-red-400" /><p className="mt-2 text-sm font-bold text-red-700">Messages could not be loaded. Please try again.</p></div> : messages.length === 0 ? (
           <div className="flex h-full items-center justify-center"><div className="max-w-sm rounded-xl bg-white/90 p-5 text-center shadow-sm"><p className="text-sm font-bold text-gray-800">No messages in this conversation</p><p className="mt-1 text-xs leading-relaxed text-gray-500">Send a message to start the conversation.</p></div></div>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-2">{messagesQuery.data?.hasOlder && <div className="py-1 text-center text-xs font-semibold text-gray-400">{isLoadingOlder ? 'Loading older messages…' : 'Scroll up for older messages'}</div>}
             {messages.map((message, index) => {
               const label = messageDateLabel(message.messageAt);
               const previousLabel = index > 0 ? messageDateLabel(messages[index - 1].messageAt) : '';
@@ -425,10 +455,10 @@ const WhatsApp: React.FC = () => {
         {showAttachmentMenu && <div className="absolute bottom-16 left-3 z-20 w-48 rounded-xl border border-gray-100 bg-white p-1.5 shadow-xl"><button onClick={() => imageInputRef.current?.click()} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50"><ImageIcon size={17} className="text-purple-500" />Photo, video or audio</button><button onClick={() => documentInputRef.current?.click()} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-gray-700 hover:bg-gray-50"><FileText size={17} className="text-blue-500" />Document</button></div>}
         {showEmojiMenu && <div className="absolute bottom-16 left-12 z-20 grid w-64 grid-cols-6 gap-1 rounded-xl border border-gray-100 bg-white p-3 shadow-xl">{EMOJIS.map((emoji) => <button key={emoji} onClick={() => { setText((current) => current + emoji); setShowEmojiMenu(false); textareaRef.current?.focus(); }} className="rounded p-1 text-xl hover:bg-gray-100">{emoji}</button>)}</div>}
         <div className="flex items-end gap-2">
-          <button disabled={sending} onClick={() => { setShowAttachmentMenu((value) => !value); setShowEmojiMenu(false); }} className="rounded-full p-2.5 text-gray-500 hover:bg-gray-100 disabled:opacity-50"><Paperclip size={19} /></button>
-          <button disabled={sending} onClick={() => { setShowEmojiMenu((value) => !value); setShowAttachmentMenu(false); }} className="rounded-full p-2.5 text-gray-500 hover:bg-gray-100 disabled:opacity-50"><Smile size={19} /></button>
-          <div className="flex min-h-10 min-w-0 flex-1 items-end rounded-2xl bg-gray-50 px-3 py-2 ring-1 ring-gray-100 focus-within:ring-emerald-300">
-            <textarea ref={textareaRef} rows={1} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submitText(); } }} disabled={sending} placeholder="Type a message" className="max-h-[120px] min-h-5 w-full resize-none bg-transparent text-sm leading-5 outline-none disabled:opacity-50" />
+          <button disabled={sending || Boolean(text.length)} onClick={() => { setShowAttachmentMenu((value) => !value); setShowEmojiMenu(false); }} className={`overflow-hidden rounded-full p-2.5 text-gray-500 transition-all duration-200 hover:bg-gray-100 disabled:opacity-50 ${text.length ? 'w-0 p-0 opacity-0' : ''}`}><Paperclip size={19} /></button>
+          <button disabled={sending || Boolean(text.length)} onClick={() => { setShowEmojiMenu((value) => !value); setShowAttachmentMenu(false); }} className={`overflow-hidden rounded-full p-2.5 text-gray-500 transition-all duration-200 hover:bg-gray-100 disabled:opacity-50 ${text.length ? 'w-0 p-0 opacity-0' : ''}`}><Smile size={19} /></button>
+          <div className={`flex min-h-10 min-w-0 flex-1 items-end rounded-2xl bg-gray-50 px-3 py-2 ring-1 ring-gray-100 transition-all duration-200 focus-within:ring-emerald-300 ${text.length ? 'min-h-12' : ''}`}>
+            <textarea ref={textareaRef} rows={1} value={text} onChange={(event) => setText(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); submitText(); } }} disabled={sending} placeholder="Type a message" className="max-h-[120px] min-h-5 w-full resize-none bg-transparent text-sm leading-5 outline-none transition-[height] duration-200 disabled:opacity-50" />
           </div>
           <button onClick={submitText} disabled={!text.trim() || sending} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50">{sending ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}</button>
         </div>

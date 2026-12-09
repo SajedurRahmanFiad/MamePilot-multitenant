@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -25,7 +26,7 @@ import type { MessengerContact, MessengerMessage } from '../types';
 import LeadIntelligencePanel from '../components/LeadIntelligencePanel';
 import { useMessengerContacts, useMessengerMessages } from '../src/hooks/useQueries';
 import { useLeadIntelligence } from '../src/hooks/useQueries';
-import { refreshMessengerContactProfile } from '../src/services/supabaseQueries';
+import { fetchMessengerMessages, refreshMessengerContactProfile } from '../src/services/supabaseQueries';
 import {
   useMarkMessengerConversationRead,
   useSendMessengerCard,
@@ -175,6 +176,7 @@ const MessengerPage: React.FC = () => {
   const [mobileChatOpen, setMobileChatOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [draft, setDraft] = useState('');
+  const [isLoadingOlder, setIsLoadingOlder] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [choicesOpen, setChoicesOpen] = useState(false);
@@ -184,7 +186,12 @@ const MessengerPage: React.FC = () => {
   const [selectedAttachment, setSelectedAttachment] = useState<{ file: File; dataUrl: string } | null>(null);
   const [recording, setRecording] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const messageScrollRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const shouldStickToBottom = useRef(true);
+  const restoreScrollHeight = useRef<number | null>(null);
+  const queryClient = useQueryClient();
   const typingTimerRef = useRef<number | null>(null);
   const typingActiveRef = useRef(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -212,10 +219,8 @@ const MessengerPage: React.FC = () => {
   const busy = sendText.isPending || sendMedia.isPending || sendChoices.isPending || sendCard.isPending;
 
   useEffect(() => { const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 250); return () => window.clearTimeout(timer); }, [search]);
-  useEffect(() => { const contactId = searchParams.get('contactId'); if (contactId) setSelectedId(contactId); }, [searchParams]);
-  useEffect(() => { if (selectedId && searchParams.get('contactId') !== selectedId) setSearchParams({ contactId: selectedId }, { replace: true }); }, [selectedId, searchParams, setSearchParams]);
+  useEffect(() => { const contactId = searchParams.get('contactId'); setSelectedId(contactId); setMobileChatOpen(Boolean(contactId)); }, [searchParams]);
   useEffect(() => { setContactPage(1); }, [debouncedSearch, filter]);
-  useEffect(() => { if (!selectedId && contacts.length > 0) setSelectedId(contacts[0].id); }, [contacts, selectedId]);
   useEffect(() => { if (selectedId && selectedContact?.unreadCount && document.hasFocus()) markRead.mutate(selectedId); }, [selectedId, selectedContact?.unreadCount]);
   useEffect(() => { const clearOnFocus = () => { if (selectedId && selectedContact?.unreadCount) markRead.mutate(selectedId); }; window.addEventListener('focus', clearOnFocus); return () => window.removeEventListener('focus', clearOnFocus); }, [selectedId, selectedContact?.unreadCount]);
   useEffect(() => {
@@ -243,7 +248,17 @@ const MessengerPage: React.FC = () => {
     void refreshProfiles();
     return () => { cancelled = true; };
   }, [contacts]);
-  useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages.length, selectedId]);
+  useEffect(() => {
+    const container = messageScrollRef.current;
+    if (!container) return;
+    if (restoreScrollHeight.current !== null) {
+      container.scrollTop = container.scrollHeight - restoreScrollHeight.current;
+      restoreScrollHeight.current = null;
+    } else if (shouldStickToBottom.current) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [messages.length, selectedId]);
+  useEffect(() => { const textarea = textareaRef.current; if (!textarea) return; textarea.style.height = 'auto'; textarea.style.height = `${Math.min(textarea.scrollHeight, 128)}px`; }, [draft]);
   useEffect(() => () => { if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current); recorderStreamRef.current?.getTracks().forEach((track) => track.stop()); }, []);
 
   const groupedMessages = useMemo(() => {
@@ -266,7 +281,27 @@ const MessengerPage: React.FC = () => {
     typingTimerRef.current = window.setTimeout(stopTyping, 4000);
   };
 
-  const selectContact = (contact: MessengerContact) => { stopTyping(); setSelectedId(contact.id); setMobileChatOpen(true); setReplyingTo(null); };
+  const selectContact = (contact: MessengerContact) => { stopTyping(); setSelectedId(contact.id); setSearchParams({ contactId: contact.id }); setMobileChatOpen(true); setReplyingTo(null); shouldStickToBottom.current = true; };
+  const loadOlderMessages = async () => {
+    const current = messagesQuery.data;
+    const container = messageScrollRef.current;
+    if (!selectedId || !current?.hasOlder || !current.olderCursor || isLoadingOlder || !container) return;
+    setIsLoadingOlder(true);
+    const oldHeight = container.scrollHeight - container.scrollTop;
+    try {
+      const response = await fetchMessengerMessages(selectedId, { beforeMessageAt: current.olderCursor.messageAt, beforeId: current.olderCursor.id });
+      restoreScrollHeight.current = oldHeight;
+      queryClient.setQueryData<typeof current>(['messenger', 'messages', selectedId], (cached) => {
+        if (!cached) return cached;
+        const merged = new Map(cached.data.map((message) => [message.id, message]));
+        response.data.forEach((message) => merged.set(message.id, message));
+        const data = Array.from(merged.values()).sort((a, b) => String(a.messageAt || a.createdAt || '').localeCompare(String(b.messageAt || b.createdAt || '')) || a.id.localeCompare(b.id));
+        return { ...cached, data, hasOlder: response.hasOlder, olderCursor: response.olderCursor };
+      });
+      shouldStickToBottom.current = false;
+    } catch (error) { toast.error(friendlyError(error, 'Older messages could not be loaded. Please try again.')); }
+    finally { setIsLoadingOlder(false); }
+  };
   const handleSendText = async (text = draft) => {
     if (!selectedId || !text.trim() || busy) return;
     stopTyping();
@@ -330,21 +365,21 @@ const MessengerPage: React.FC = () => {
 
       <main className={`${mobileChatOpen ? 'flex' : 'hidden md:flex'} min-w-0 flex-1 flex-col bg-white`}>
         {!selectedContact ? <div className="flex flex-1 items-center justify-center bg-white p-6 text-center"><div><div className="mx-auto flex h-24 w-24 items-center justify-center rounded-full bg-gradient-to-br from-[#0a7cff] to-[#8b5cf6] text-white shadow-xl"><Send size={42} /></div><h2 className="mt-6 text-2xl font-black">Messenger conversations</h2><p className="mt-2 text-sm text-gray-500">Choose a conversation to start replying.</p></div></div> : <>
-          <header className="flex h-[65px] shrink-0 items-center gap-3 border-b border-gray-200 bg-white px-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:px-4"><button type="button" onClick={() => setMobileChatOpen(false)} className="rounded-full p-2 text-[#0866ff] hover:bg-blue-50 md:hidden"><ArrowLeft size={21} /></button><ContactAvatar contact={selectedContact} size="sm" /><div className="min-w-0 flex-1"><p className="truncate text-[15px] font-black">{selectedContact.name}</p><p className={`text-xs font-medium ${selectedContact.canReply ? 'text-gray-500' : 'text-amber-600'}`}>{selectedContact.canReply ? 'You can reply' : 'Waiting for a new message'}</p></div>{leadIntelligenceEnabled && <button type="button" onClick={() => setInfoOpen((value) => !value)} className={`rounded-full p-2.5 ${infoOpen ? 'bg-blue-50 text-[#0866ff]' : 'text-[#0866ff] hover:bg-blue-50'}`}><Info size={21} /></button>}</header>
+          <header className="flex h-[65px] shrink-0 items-center gap-3 border-b border-gray-200 bg-white px-3 shadow-[0_1px_2px_rgba(0,0,0,0.04)] sm:px-4"><button type="button" onClick={() => { setMobileChatOpen(false); setSelectedId(null); setSearchParams({}); }} className="rounded-full p-2 text-[#0866ff] hover:bg-blue-50 md:hidden"><ArrowLeft size={21} /></button><ContactAvatar contact={selectedContact} size="sm" /><div className="min-w-0 flex-1"><p className="truncate text-[15px] font-black">{selectedContact.name}</p><p className={`text-xs font-medium ${selectedContact.canReply ? 'text-gray-500' : 'text-amber-600'}`}>{selectedContact.canReply ? 'You can reply' : 'Waiting for a new message'}</p></div>{leadIntelligenceEnabled && <button type="button" onClick={() => setInfoOpen((value) => !value)} className={`rounded-full p-2.5 ${infoOpen ? 'bg-blue-50 text-[#0866ff]' : 'text-[#0866ff] hover:bg-blue-50'}`}><Info size={21} /></button>}</header>
           {!selectedContact.canReply && <div className="border-b border-amber-100 bg-amber-50 px-4 py-2.5 text-center text-xs font-bold text-amber-800">You can reply after this customer sends a new message.</div>}
-          <div className="min-h-0 flex-1 overflow-y-auto px-3 py-5 sm:px-6">
-            {messagesQuery.isPending ? <div className="flex h-full items-center justify-center"><Loader2 className="animate-spin text-[#0866ff]" /></div> : <div className="mx-auto max-w-3xl space-y-5">{groupedMessages.map((group) => <section key={group.label} className="space-y-2"><div className="py-2 text-center"><span className="text-xs font-bold text-gray-400">{group.label}</span></div>{group.messages.map((message) => <MessageBubble key={message.id} message={message} repliedMessage={message.replyToMid ? messageByMid.get(message.replyToMid) : undefined} onReply={() => setReplyingTo(message)} onReact={(reaction) => handleReaction(message, reaction)} />)}</section>)}<div ref={messagesEndRef} /></div>}
+          <div ref={messageScrollRef} onScroll={(event) => { const element = event.currentTarget; shouldStickToBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 100; if (element.scrollTop < 80) void loadOlderMessages(); }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-5 sm:px-6">
+            {messagesQuery.isPending ? <div className="flex h-full items-center justify-center"><Loader2 className="animate-spin text-[#0866ff]" /></div> : <div className="mx-auto max-w-3xl space-y-5">{messagesQuery.data?.hasOlder && <div className="py-1 text-center text-xs font-semibold text-gray-400">{isLoadingOlder ? 'Loading older messages…' : 'Scroll up for older messages'}</div>}{groupedMessages.map((group) => <section key={group.label} className="space-y-2"><div className="py-2 text-center"><span className="text-xs font-bold text-gray-400">{group.label}</span></div>{group.messages.map((message) => <MessageBubble key={message.id} message={message} repliedMessage={message.replyToMid ? messageByMid.get(message.replyToMid) : undefined} onReply={() => setReplyingTo(message)} onReact={(reaction) => handleReaction(message, reaction)} />)}</section>)}<div ref={messagesEndRef} /></div>}
           </div>
           <footer className="shrink-0 border-t border-gray-100 bg-white px-2 pb-3 pt-2 sm:px-4">
             {replyingTo && <div className="mx-auto mb-2 flex max-w-3xl items-center gap-3 rounded-xl bg-gray-50 px-3 py-2"><div className="min-w-0 flex-1 border-l-2 border-[#0866ff] pl-3"><p className="text-xs font-black text-[#0866ff]">Replying to {replyingTo.direction === 'outbound' ? 'your Page' : selectedContact.name}</p><p className="truncate text-xs text-gray-500">{replyingTo.text || replyingTo.fileName || replyingTo.type}</p></div><button type="button" onClick={() => setReplyingTo(null)} className="rounded-full p-1.5 hover:bg-gray-200"><X size={15} /></button></div>}
             {selectedAttachment && <div className="mx-auto mb-2 flex max-w-3xl items-center gap-3 rounded-2xl border border-blue-100 bg-blue-50/60 p-2.5"><div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white">{selectedAttachment.file.type.startsWith('image/') ? <img src={selectedAttachment.dataUrl} alt={selectedAttachment.file.name} className="h-full w-full object-cover" /> : selectedAttachment.file.type.startsWith('video/') ? <video src={selectedAttachment.dataUrl} className="h-full w-full object-cover" /> : <FileText className="text-[#0866ff]" />}</div><div className="min-w-0 flex-1"><p className="truncate text-sm font-bold text-gray-800">{selectedAttachment.file.name}</p><p className="text-xs text-gray-500">Ready to send</p></div><button type="button" onClick={() => setSelectedAttachment(null)} className="rounded-full p-2 text-gray-500 hover:bg-white" aria-label="Remove attachment"><X size={17} /></button><button type="button" disabled={busy} onClick={() => sendFile(selectedAttachment.file, selectedAttachment.dataUrl)} className="rounded-full bg-[#0866ff] p-2.5 text-white hover:bg-blue-700 disabled:opacity-40" aria-label="Send attachment"><Send size={18} fill="currentColor" /></button></div>}
             <div className="relative mx-auto flex max-w-3xl items-end gap-1.5">
               <input ref={fileInputRef} type="file" multiple className="hidden" onChange={(event) => handleFiles(event.target.files)} accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.zip,.txt" />
-              <div className="relative"><button type="button" disabled={!selectedContact.canReply || busy} onClick={() => setMoreOpen((value) => !value)} className="rounded-full p-2.5 text-[#0866ff] hover:bg-blue-50 disabled:opacity-40"><Plus size={22} /></button>{moreOpen && <div className="absolute bottom-full left-0 z-30 mb-2 w-52 rounded-2xl border border-gray-100 bg-white p-2 shadow-xl"><button type="button" onClick={() => { fileInputRef.current?.click(); setMoreOpen(false); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold hover:bg-gray-50"><Paperclip size={18} className="text-[#0866ff]" /> Add attachment</button><button type="button" onClick={() => { setChoicesOpen(true); setMoreOpen(false); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold hover:bg-gray-50"><MoreHorizontal size={18} className="text-[#0866ff]" /> Reply choices</button><button type="button" onClick={() => { setCardOpen(true); setMoreOpen(false); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold hover:bg-gray-50"><ImageIcon size={18} className="text-[#0866ff]" /> Share a card</button></div>}</div>
+              <div className={`relative overflow-hidden transition-all duration-200 ease-out ${draft.length ? 'w-0 opacity-0' : 'w-11 opacity-100'}`} aria-hidden={Boolean(draft.length)}><button type="button" disabled={!selectedContact.canReply || busy || Boolean(draft.length)} onClick={() => setMoreOpen((value) => !value)} className="rounded-full p-2.5 text-[#0866ff] hover:bg-blue-50 disabled:opacity-40"><Plus size={22} /></button>{moreOpen && <div className="absolute bottom-full left-0 z-30 mb-2 w-52 rounded-2xl border border-gray-100 bg-white p-2 shadow-xl"><button type="button" onClick={() => { fileInputRef.current?.click(); setMoreOpen(false); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold hover:bg-gray-50"><Paperclip size={18} className="text-[#0866ff]" /> Add attachment</button><button type="button" onClick={() => { setChoicesOpen(true); setMoreOpen(false); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold hover:bg-gray-50"><MoreHorizontal size={18} className="text-[#0866ff]" /> Reply choices</button><button type="button" onClick={() => { setCardOpen(true); setMoreOpen(false); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-bold hover:bg-gray-50"><ImageIcon size={18} className="text-[#0866ff]" /> Share a card</button></div>}</div>
               <button type="button" disabled={!selectedContact.canReply || busy} onClick={() => fileInputRef.current?.click()} className="hidden rounded-full p-2.5 text-[#0866ff] hover:bg-blue-50 disabled:opacity-40 sm:block"><ImageIcon size={21} /></button>
-              <button type="button" disabled={!selectedContact.canReply || busy} onClick={toggleRecording} className={`rounded-full p-2.5 hover:bg-blue-50 disabled:opacity-40 ${recording ? 'animate-pulse bg-red-50 text-red-600' : 'text-[#0866ff]'}`}><Mic size={21} /></button>
-              <div className="relative flex min-h-10 min-w-0 flex-1 items-end rounded-[22px] bg-[#f0f2f5] px-3"><textarea value={draft} disabled={!selectedContact.canReply || busy} onChange={(event) => { setDraft(event.target.value); notifyTyping(); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); handleSendText(); } }} rows={1} className="max-h-32 min-h-10 min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[15px] leading-5 outline-none disabled:cursor-not-allowed" placeholder={selectedContact.canReply ? 'Aa' : 'Waiting for customer'} /><button type="button" disabled={!selectedContact.canReply} onClick={() => setEmojiOpen((value) => !value)} className="mb-1 rounded-full p-1.5 text-[#0866ff] hover:bg-blue-100 disabled:opacity-30"><Smile size={20} /></button>{emojiOpen && <div className="absolute bottom-full right-0 z-30 mb-2 grid w-56 grid-cols-6 gap-1 rounded-2xl border border-gray-100 bg-white p-3 shadow-xl">{EMOJIS.map((emoji) => <button key={emoji} type="button" onClick={() => { setDraft((current) => current + emoji); notifyTyping(); }} className="rounded-lg p-1 text-xl hover:bg-gray-100">{emoji}</button>)}</div>}</div>
-              {draft.trim() ? <button type="button" disabled={busy || !selectedContact.canReply} onClick={() => handleSendText()} className="rounded-full p-2.5 text-[#0866ff] hover:bg-blue-50 disabled:opacity-40">{sendText.isPending ? <Loader2 size={22} className="animate-spin" /> : <Send size={22} fill="currentColor" />}</button> : <button type="button" disabled={busy || !selectedContact.canReply} onClick={() => handleSendText('👍')} className="rounded-full p-2.5 text-[#0866ff] hover:bg-blue-50 disabled:opacity-40"><ThumbsUp size={22} fill="currentColor" /></button>}
+              <button type="button" disabled={!selectedContact.canReply || busy || Boolean(draft.length)} onClick={toggleRecording} className={`overflow-hidden transition-all duration-200 ease-out ${draft.length ? 'w-0 p-0 opacity-0' : `rounded-full p-2.5 hover:bg-blue-50 disabled:opacity-40 ${recording ? 'animate-pulse bg-red-50 text-red-600' : 'text-[#0866ff]'}`}`}><Mic size={21} /></button>
+              <div className={`relative flex min-h-10 min-w-0 flex-1 items-end rounded-[22px] bg-[#f0f2f5] px-3 transition-all duration-200 ease-out ${draft.length ? 'min-h-12' : ''}`}><textarea ref={textareaRef} value={draft} disabled={!selectedContact.canReply || busy} onChange={(event) => { setDraft(event.target.value); notifyTyping(); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); handleSendText(); } }} rows={1} className="max-h-32 min-h-5 min-w-0 flex-1 resize-none bg-transparent py-2.5 text-[15px] leading-5 outline-none transition-[height] duration-200 disabled:cursor-not-allowed" placeholder={selectedContact.canReply ? 'Aa' : 'Waiting for customer'} /><button type="button" disabled={!selectedContact.canReply || Boolean(draft.length)} onClick={() => setEmojiOpen((value) => !value)} className={`mb-1 overflow-hidden rounded-full p-1.5 text-[#0866ff] transition-all duration-200 hover:bg-blue-100 disabled:opacity-30 ${draft.length ? 'w-0 p-0 opacity-0' : ''}`}><Smile size={20} /></button>{emojiOpen && <div className="absolute bottom-full right-0 z-30 mb-2 grid w-56 grid-cols-6 gap-1 rounded-2xl border border-gray-100 bg-white p-3 shadow-xl">{EMOJIS.map((emoji) => <button key={emoji} type="button" onClick={() => { setDraft((current) => current + emoji); notifyTyping(); }} className="rounded-lg p-1 text-xl hover:bg-gray-100">{emoji}</button>)}</div>}</div>
+              {draft.length ? <button type="button" disabled={busy || !selectedContact.canReply || !draft.trim()} onClick={() => handleSendText()} className="rounded-full p-2.5 text-[#0866ff] hover:bg-blue-50 disabled:opacity-40">{sendText.isPending ? <Loader2 size={22} className="animate-spin" /> : <Send size={22} fill="currentColor" />}</button> : <button type="button" disabled={busy || !selectedContact.canReply} onClick={() => handleSendText('👍')} className="rounded-full p-2.5 text-[#0866ff] hover:bg-blue-50 disabled:opacity-40"><ThumbsUp size={22} fill="currentColor" /></button>}
             </div>
           </footer>
         </>}
