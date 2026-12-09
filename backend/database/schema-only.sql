@@ -4266,6 +4266,9 @@ SET o.status_changed_at = COALESCE(
 )
 WHERE o.status_changed_at IS NULL;
 
+-- Migration: 2026-12-09_message_reactions_by_actor.sql
+CALL sp_add_col('messenger_messages', 'page_reaction', 'VARCHAR(64) NULL AFTER reaction_actor');
+
 DROP VIEW IF EXISTS orders_with_customer_creator;
 
 CREATE VIEW orders_with_customer_creator AS

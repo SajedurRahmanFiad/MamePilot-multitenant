@@ -2065,6 +2065,8 @@ export interface WhatsAppMessage {
   fileName: string;
   status: string;
   reaction: string;
+  reactions?: Array<{ emoji: string; actor: 'page' | 'contact' | string }>;
+  reactionTargetId?: string;
   replyToMessageId: string;
   errorCode: string;
   errorMessage: string;
@@ -2158,6 +2160,7 @@ export interface MessengerMessage {
   replyToMid: string;
   reaction: string;
   reactionActor: string;
+  reactions?: Array<{ emoji: string; actor: 'page' | 'contact' | string }>;
   quickReplies: Array<{ title: string; payload?: string; imageUrl?: string }>;
   messageAt: string | null;
   createdAt?: string | null;

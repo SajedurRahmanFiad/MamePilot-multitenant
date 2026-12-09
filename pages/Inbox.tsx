@@ -13,6 +13,7 @@ type Channel = 'messenger' | 'whatsapp';
 type InboxContact = { channel: Channel; contact: MessengerContact | WhatsAppContact };
 type InboxMessage = MessengerMessage | WhatsAppMessage;
 type PendingInboxMessage = InboxMessage;
+type InboxReaction = { emoji: string; actor: 'page' | 'contact' };
 type InboxMessagePage = { contact: MessengerContact | WhatsAppContact; data: InboxMessage[]; cursor?: { updatedAt: string; id: string }; hasOlder?: boolean; olderCursor?: { messageAt: string; id: string } | null };
 type InboxTemplate = { id: string; name: string; language: string; status: string; category: string; components?: any[] };
 type QueuedAttachment = { id: string; file: File; previewUrl: string; voice: boolean; waveform?: number[] };
@@ -199,10 +200,8 @@ const Inbox: React.FC = () => {
   const [replyTarget, setReplyTarget] = useState<InboxMessage | null>(null);
   const [draggedMessageId, setDraggedMessageId] = useState<string | null>(null);
   const [dragOffset, setDragOffset] = useState(0);
-  const [voiceSendBlocked, setVoiceSendBlocked] = useState(false);
   const [imagePreview, setImagePreview] = useState<{ url: string; alt: string } | null>(null);
   const [imageZoom, setImageZoom] = useState(1);
-  const [busy, setBusy] = useState(false);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [sendError, setSendError] = useState('');
   const [templatesOpen, setTemplatesOpen] = useState(false);
@@ -225,7 +224,6 @@ const Inbox: React.FC = () => {
   const longPressTimerRef = useRef<number | null>(null);
   const longPressedRef = useRef(false);
   const lastSeenInboundRef = useRef<string | null>(null);
-  const sendLockRef = useRef(false);
   const dragDistanceRef = useRef(0);
   const dragStartRef = useRef<{ id: string; x: number; outgoing: boolean; target: HTMLElement } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -289,8 +287,20 @@ const Inbox: React.FC = () => {
 
   const messageQuery = selected?.channel === 'messenger' ? messengerMessages : whatsappMessages;
   const messages: InboxMessage[] = messageQuery.data?.data || [];
-  const visibleMessages = useMemo(() => [...messages, ...optimisticMessages.filter((local) => !messages.some((server) => server.id === local.id))]
-    .sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')) || left.id.localeCompare(right.id)), [messages, optimisticMessages]);
+  const visibleMessages = useMemo(() => {
+    const combined = [...messages, ...optimisticMessages.filter((local) => !messages.some((server) => server.id === local.id))];
+    const reactionEvents = selected?.channel === 'whatsapp' ? combined.filter((message) => message.type === 'reaction' && 'reactionTargetId' in message && message.reactionTargetId) as WhatsAppMessage[] : [];
+    return combined.filter((message) => !(selected?.channel === 'whatsapp' && message.type === 'reaction')).map((message) => {
+      if (selected?.channel !== 'whatsapp' || !('waMessageId' in message)) return message;
+      let reactions: InboxReaction[] = Array.isArray(message.reactions) ? message.reactions.map((item) => ({ emoji: normalizedReaction(item.emoji), actor: item.actor === 'contact' ? 'contact' : 'page' })) : [];
+      reactionEvents.filter((event) => event.reactionTargetId === message.waMessageId || event.reactionTargetId === message.id).forEach((event) => {
+        const actor: InboxReaction['actor'] = event.direction === 'inbound' ? 'contact' : 'page';
+        reactions = reactions.filter((item) => item.actor !== actor);
+        if (event.reaction) reactions.push({ emoji: normalizedReaction(event.reaction), actor });
+      });
+      return { ...message, reactions } as InboxMessage;
+    }).sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')) || left.id.localeCompare(right.id));
+  }, [messages, optimisticMessages, selected?.channel]);
   const selectedContact = selected?.contact || null;
   activeConversationKeyRef.current = selected ? `${selected.channel}:${selected.contact.id}` : null;
   const lastOutboundMessage = useMemo(() => [...visibleMessages].reverse().find((message) => message.direction === 'outbound') || null, [visibleMessages]);
@@ -308,14 +318,27 @@ const Inbox: React.FC = () => {
     const markerIndex = latestInboundIndex > latestOutboundIndex ? latestInboundIndex : readOutboundIndex;
     return visibleMessages[markerIndex]?.id || null;
   }, [visibleMessages]);
-  const mobileSelectedReaction = mobileReactionMessage ? reactionOverrides[mobileReactionMessage.id] ?? ('reaction' in mobileReactionMessage ? mobileReactionMessage.reaction : '') : '';
+  const reactionsFor = (message: InboxMessage): InboxReaction[] => {
+    const base = 'reactions' in message && Array.isArray(message.reactions) ? message.reactions.map((reaction) => ({ emoji: normalizedReaction(reaction.emoji), actor: reaction.actor === 'contact' ? 'contact' as const : 'page' as const })) : [];
+    if (Object.prototype.hasOwnProperty.call(reactionOverrides, message.id)) {
+      const ownReaction = normalizedReaction(reactionOverrides[message.id]);
+      const reactions = base.filter((reaction) => reaction.actor !== 'page');
+      if (ownReaction) reactions.push({ emoji: ownReaction, actor: 'page' });
+      return reactions;
+    }
+    if (base.length > 0) return base;
+    const legacy = 'reaction' in message ? normalizedReaction(message.reaction) : '';
+    if (!legacy) return [];
+    const actor = 'reactionActor' in message && message.reactionActor === 'contact' ? 'contact' : 'page';
+    return [{ emoji: legacy, actor }];
+  };
+  const mobileSelectedReaction = mobileReactionMessage ? reactionsFor(mobileReactionMessage).find((reaction) => reaction.actor === 'page')?.emoji || '' : '';
   const selectedId = selected?.contact.id;
   const messengerEnabled = canMessenger && channelFilter !== 'whatsapp';
   const whatsappEnabled = canWhatsApp && channelFilter !== 'messenger';
   const listPending = ((messengerEnabled && messengerQuery.isPending) || (whatsappEnabled && whatsappQuery.isPending));
   const listError = (!messengerEnabled || messengerQuery.isError) && (!whatsappEnabled || whatsappQuery.isError);
   const refreshing = messengerQuery.isFetching || whatsappQuery.isFetching;
-  const sending = sendMessenger.isPending || sendMessengerMedia.isPending || sendWhatsApp.isPending || sendWhatsAppMedia.isPending || sendWhatsAppTemplate.isPending || busy;
   const unreadConversationsCount = conversations.filter(({ contact }) => contact.unreadCount > 0).length;
   const loadOlderMessages = async () => {
     if (!selected || olderLoadLockRef.current) return;
@@ -370,7 +393,7 @@ const Inbox: React.FC = () => {
     }
   };
   const startOrRefreshTyping = () => {
-    if (!selected || sending) return;
+    if (!selected) return;
     const key = `${selected.channel}:${selected.contact.id}`;
     if (typingKeyRef.current !== key) {
       stopTyping();
@@ -401,6 +424,11 @@ const Inbox: React.FC = () => {
       .find((candidate) => candidate.dataset.inboxMessageId === anchor.messageId);
     if (node) scroll.scrollTop += node.getBoundingClientRect().top - anchor.top;
     prependAnchorRef.current = null;
+  }, [visibleMessages.length]);
+  useLayoutEffect(() => {
+    if (prependAnchorRef.current) return;
+    const scroll = scrollRef.current;
+    if (scroll && stickToBottomRef.current) scroll.scrollTop = scroll.scrollHeight;
   }, [visibleMessages.length]);
   useLayoutEffect(() => {
     if (!selected) { initialScrollConversationRef.current = null; prependAnchorRef.current = null; return; }
@@ -457,7 +485,7 @@ const Inbox: React.FC = () => {
     observer.observe(flow);
     return () => observer.disconnect();
   }, [selected?.channel, selectedId, messageQuery.isPending]);
-  useEffect(() => { sentBlobUrlsRef.current.forEach((url) => URL.revokeObjectURL(url)); sentBlobUrlsRef.current.clear(); setActiveReactionMessage(null); setReactionPickerMessage(null); setMobileReactionMessage(null); setMobileTimeMessage(null); setReplyTarget(null); setVoicePreview(null); setVoiceSendBlocked(false); setOptimisticMessages([]); setReactionOverrides({}); lastSeenInboundRef.current = null; }, [selected?.channel, selectedId]);
+  useEffect(() => { sentBlobUrlsRef.current.forEach((url) => URL.revokeObjectURL(url)); sentBlobUrlsRef.current.clear(); setActiveReactionMessage(null); setReactionPickerMessage(null); setMobileReactionMessage(null); setMobileTimeMessage(null); setReplyTarget(null); setVoicePreview(null); setOptimisticMessages([]); setReactionOverrides({}); lastSeenInboundRef.current = null; }, [selected?.channel, selectedId]);
   useEffect(() => {
     const updateViewportHeight = () => {
       const viewportHeight = Math.round(window.visualViewport?.height ?? window.innerHeight);
@@ -493,6 +521,7 @@ const Inbox: React.FC = () => {
     const optimistic = selected.channel === 'whatsapp'
       ? { ...common, waMessageId: id, contactId: selected.contact.id, caption: '', mediaId: '', mediaUrl: item?.previewUrl || '' } as unknown as InboxMessage
       : { ...common, mid: id, contactId: selected.contact.id, attachmentUrl: item?.previewUrl || '', attachmentId: '', attachments: [], replyToMid: '', reactionActor: '', quickReplies: [] } as unknown as InboxMessage;
+    stickToBottomRef.current = true;
     setOptimisticMessages((current) => [...current, optimistic]);
     return id;
   };
@@ -502,15 +531,17 @@ const Inbox: React.FC = () => {
   const submitMessage = async () => {
     const text = draft.trim();
     const queued = voicePreview ? [...attachments, voicePreview] : attachments;
-    if (!selected || (!text && queued.length === 0) || sending || sendLockRef.current || (voicePreview && voiceSendBlocked)) return;
+    if (!selected || (!text && queued.length === 0)) return;
     stopTyping();
-    sendLockRef.current = true;
-    setSendError(''); setBusy(true);
+    setSendError('');
+    setDraft('');
+    setAttachments((current) => current.filter((attachment) => !queued.some((item) => item.id === attachment.id)));
+    if (voicePreview) setVoicePreview(null);
+    stickToBottomRef.current = true;
     let pendingId = '';
     try {
       if (text) {
         pendingId = addOptimisticMessage(text);
-        setDraft('');
         const sent = selected.channel === 'messenger'
           ? await sendMessenger.mutateAsync({ contactId: selected.contact.id, text, replyToMid: replyTarget && 'mid' in replyTarget ? replyTarget.mid || undefined : undefined })
           : await sendWhatsApp.mutateAsync({ contactId: selected.contact.id, text, replyToMessageId: replyTarget && 'waMessageId' in replyTarget ? replyTarget.waMessageId || undefined : undefined });
@@ -532,13 +563,10 @@ const Inbox: React.FC = () => {
         settleOptimisticMessage(pendingId, sentMessage);
         pendingId = '';
         URL.revokeObjectURL(item.previewUrl);
-        if (item.voice) setVoicePreview(null);
         setAttachments((current) => current.filter((attachment) => attachment.id !== item.id));
       }
       setReplyTarget(null);
-      setVoiceSendBlocked(false);
-    } catch (error) { if (pendingId) failOptimisticMessage(pendingId); if (voicePreview) setVoiceSendBlocked(true); setSendError(voicePreview ? 'The voice send result is uncertain. Check the conversation before recording or sending it again.' : errorText(error)); }
-    finally { sendLockRef.current = false; setBusy(false); }
+    } catch (error) { if (pendingId) failOptimisticMessage(pendingId); setSendError(errorText(error)); }
   };
   const queueFiles = (files: FileList | null) => {
     if (!files) return;
@@ -646,7 +674,7 @@ const Inbox: React.FC = () => {
               }
             }
             const file = new File([audioBlob], `voice-message.${extension}`, { type: outputType });
-            setVoicePreview({ id: crypto.randomUUID(), file, previewUrl: URL.createObjectURL(file), voice: true, waveform }); setVoiceSendBlocked(false);
+            setVoicePreview({ id: crypto.randomUUID(), file, previewUrl: URL.createObjectURL(file), voice: true, waveform });
           } catch {
             setSendError('The voice recording could not be prepared. Please record it again.');
           } finally {
@@ -677,12 +705,12 @@ const Inbox: React.FC = () => {
     } catch (error) { setSendError(error instanceof Error ? error.message : 'Allow microphone access to record a voice message.'); }
   };
   const stopRecording = () => { if (recorderRef.current?.state === 'recording') recorderRef.current.stop(); cancelAnimationFrame(spectrumFrameRef.current); };
-  const discardVoicePreview = () => { if (!voicePreview) return; voiceAudioRef.current?.pause(); URL.revokeObjectURL(voicePreview.previewUrl); setVoicePreview(null); setVoiceSendBlocked(false); setVoicePlaying(false); setVoiceProgress(0); setVoiceDuration(0); };
+  const discardVoicePreview = () => { if (!voicePreview) return; voiceAudioRef.current?.pause(); URL.revokeObjectURL(voicePreview.previewUrl); setVoicePreview(null); setVoicePlaying(false); setVoiceProgress(0); setVoiceDuration(0); };
   const toggleVoicePlayback = () => { const audio = voiceAudioRef.current; if (!audio) return; if (audio.paused) void audio.play(); else audio.pause(); };
   const setReaction = async (message: InboxMessage, reaction: string) => {
     if (!selected) return;
     reaction = normalizedReaction(reaction);
-    const previous = reactionOverrides[message.id] ?? ('reaction' in message ? message.reaction : '');
+    const previous = reactionsFor(message).find((item) => item.actor === 'page')?.emoji || '';
     setReactionOverrides((current) => ({ ...current, [message.id]: reaction }));
     try {
       if (selected.channel === 'messenger') await sendMessengerReaction.mutateAsync({ contactId: selected.contact.id, messageId: message.id, reaction });
@@ -745,7 +773,8 @@ const Inbox: React.FC = () => {
           const isImage = Boolean(mediaUrl && (message.type === 'image' || message.mimeType?.startsWith('image/')));
           const isAudio = message.type === 'audio' || Boolean(message.mimeType?.startsWith('audio/')) || ('attachments' in message && Boolean(message.attachments?.some((attachment) => attachment.type === 'audio' && attachment.url)));
           const shownBody = isAudio || (isImage && body.trim().toLowerCase() === 'photo') ? '' : body;
-          const reaction = normalizedReaction(reactionOverrides[message.id] ?? ('reaction' in message ? message.reaction : ''));
+          const messageReactions = reactionsFor(message);
+          const ownReaction = messageReactions.find((item) => item.actor === 'page')?.emoji || '';
           const replyToId = selected.channel === 'messenger' ? (message as MessengerMessage).replyToMid : (message as WhatsAppMessage).replyToMessageId;
           const repliedMessage = replyToId ? visibleMessages.find((candidate) => selected.channel === 'messenger' ? (candidate as MessengerMessage).mid === replyToId : (candidate as WhatsAppMessage).waMessageId === replyToId) : undefined;
           const repliedMediaUrl = repliedMessage
@@ -776,14 +805,14 @@ const Inbox: React.FC = () => {
                 {shownBody && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{shownBody}</p>}{!shownBody && !mediaUrl && !isAudio && <p className="text-sm">{messagePreview(message)}</p>}
                 {message.errorMessage && <p className="mt-1 text-[10px] text-red-200">{message.errorMessage}</p>}
               </div>
-              {reaction && <div className={`relative z-20 flex ${outgoing ? 'justify-end' : 'justify-start'} -mt-1`}><span className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 bg-white p-0 text-sm leading-none shadow-sm" title="Message reaction">{reaction}</span></div>}
-              {outgoing && lastOutboundMessage?.id === message.id && message.status !== 'read' && <div className="mt-1 flex justify-end pr-1 text-[10px] font-medium text-slate-500">{message.status === 'sending' ? 'Sending' : message.status === 'failed' ? 'Failed' : message.status === 'delivered' ? 'Delivered' : 'Sent'}</div>}
-              {reactionPickerMessage === message.id && <div className={`absolute top-1/2 z-20 flex -translate-y-1/2 gap-1.5 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl ${outgoing ? 'right-full mr-2' : 'left-full ml-2'}`}>{REACTIONS.map((emoji) => { const isActive = reaction === emoji; return <button key={emoji} type="button" aria-pressed={isActive} onClick={(event) => { event.stopPropagation(); void setReaction(message, isActive ? '' : emoji); setReactionPickerMessage(null); }} aria-label={isActive ? `Remove ${emoji} reaction` : `React ${emoji}`} className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isActive ? 'bg-[var(--primary-soft,#ebf4ff)] ring-2 ring-[var(--primary-medium,#3c5a82)]' : 'hover:bg-slate-100'}`}>{emoji}</button>; })}</div>}
+              {messageReactions.length > 0 && <div className={`relative z-20 flex ${outgoing ? 'justify-end' : 'justify-start'} -mt-1`}><span role="img" aria-label={`Reactions: ${messageReactions.map((item) => `${item.emoji} ${item.actor === 'page' ? 'You' : selectedContact.name}`).join(', ')}`} title={messageReactions.map((item) => `${item.emoji} ${item.actor === 'page' ? 'You' : selectedContact.name}`).join(', ')} className="inline-flex h-7 items-center rounded-full border border-slate-200 bg-white px-1.5 shadow-sm">{Array.from(new Set(messageReactions.map((item) => item.emoji))).map((emoji, index) => { const count = messageReactions.filter((item) => item.emoji === emoji).length; return <span key={emoji} className={`relative flex h-5 min-w-5 items-center justify-center rounded-full bg-white text-sm leading-none ${index ? '-ml-2.5' : ''}`} style={{ zIndex: index + 1 }}>{emoji}{count > 1 && <span className="ml-0.5 text-[10px] font-semibold text-slate-500">{count}</span>}</span>; })}</span></div>}
+              {outgoing && (message.status === 'sending' || (lastOutboundMessage?.id === message.id && message.status !== 'read')) && <div className="mt-1 flex justify-end pr-1 text-[10px] font-medium text-slate-500">{message.status === 'sending' ? 'Sending' : message.status === 'failed' ? 'Failed' : message.status === 'delivered' ? 'Delivered' : 'Sent'}</div>}
+              {reactionPickerMessage === message.id && <div className={`absolute top-1/2 z-20 flex -translate-y-1/2 gap-1.5 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl ${outgoing ? 'right-full mr-2' : 'left-full ml-2'}`}>{REACTIONS.map((emoji) => { const isActive = ownReaction === emoji; return <button key={emoji} type="button" aria-pressed={isActive} onClick={(event) => { event.stopPropagation(); void setReaction(message, isActive ? '' : emoji); setReactionPickerMessage(null); }} aria-label={isActive ? `Remove your ${emoji} reaction` : `React ${emoji}`} className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isActive ? 'bg-[var(--primary-soft,#ebf4ff)] ring-2 ring-[var(--primary-medium,#3c5a82)]' : 'hover:bg-slate-100'}`}>{emoji}</button>; })}</div>}
           </div>
           </div>
           {readReceiptMessageId === message.id && <div aria-label={`Read by ${selectedContact?.name || 'contact'}`} title={`Read by ${selectedContact?.name || 'contact'}`} className="flex w-full justify-end pr-1"><div className="flex h-5 w-5 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-slate-200 text-[8px] font-bold text-slate-600 shadow">{selectedContact && 'profilePictureUrl' in selectedContact && selectedContact.profilePictureUrl ? <img src={selectedContact.profilePictureUrl} alt="" className="h-full w-full object-cover" /> : initials(selectedContact?.name || '?')}</div></div>}</React.Fragment>;
         })}</div>}</div>
-        <footer className="shrink-0 border-t border-slate-200 bg-white px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:px-5"><input ref={fileRef} type="file" multiple className="hidden" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.zip,.txt" onChange={(event) => queueFiles(event.target.files)} /><input ref={imageFileRef} type="file" multiple className="hidden" accept="image/*" onChange={(event) => queueFiles(event.target.files)} />{sendError && <div className="mx-auto mb-2 flex max-w-3xl items-center justify-between rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{sendError}<button type="button" onClick={() => setSendError('')} aria-label="Dismiss error"><X size={14} /></button></div>}{replyTarget && <div className="mx-auto mb-2 flex max-w-3xl items-center gap-3 rounded-xl bg-slate-100 px-3 py-2"><Reply size={15} className="shrink-0 text-slate-500" /><div className="min-w-0 flex-1 border-l border-slate-300 pl-2.5"><p className="text-[10px] font-bold text-slate-500">Replying to {replyTarget.direction === 'outbound' ? 'yourself' : selectedContact.name}</p><p className="truncate text-xs text-slate-500">{replyTarget.text || ('caption' in replyTarget ? replyTarget.caption : '') || messagePreview(replyTarget)}</p></div><button type="button" onClick={() => setReplyTarget(null)} aria-label="Cancel reply" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"><X size={14} /></button></div>}{recording && <div className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2"><span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" /><span className="shrink-0 text-xs font-bold text-slate-600">Recording</span><canvas ref={spectrumCanvasRef} width={720} height={48} className="h-12 min-w-0 flex-1 rounded-lg text-[var(--primary-color,#0f2f57)]" aria-label="Live voice message visualizer" /><button type="button" onClick={stopRecording} className="rounded-xl bg-red-50 p-2.5 text-red-600 hover:bg-red-100" aria-label="Stop recording"><StopCircle size={19} /></button></div>}{voicePreview && !recording && <div className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2"><audio ref={voiceAudioRef} src={voicePreview.previewUrl} className="hidden" onLoadedMetadata={(event) => setVoiceDuration(event.currentTarget.duration || 0)} onTimeUpdate={(event) => setVoiceProgress(event.currentTarget.currentTime)} onPlay={() => setVoicePlaying(true)} onPause={() => setVoicePlaying(false)} onEnded={() => { setVoicePlaying(false); setVoiceProgress(0); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = 0; }} /><button type="button" onClick={toggleVoicePlayback} aria-label={voicePlaying ? 'Pause voice message' : 'Play voice message'} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color,#0f2f57)] text-white">{voicePlaying ? <Pause size={18} /> : <Play size={18} />}</button><span className="w-10 shrink-0 text-xs tabular-nums text-slate-500">{clockLabel(voiceProgress)}</span><div className="relative flex h-10 min-w-0 flex-1 items-center"><RecordedAudioVisualizer waveform={voicePreview.waveform} progress={voiceDuration ? voiceProgress / voiceDuration : 0} /><input aria-label="Seek voice message" type="range" min={0} max={voiceDuration || 1} step={0.01} value={voiceProgress} onChange={(event) => { const value = Number(event.target.value); setVoiceProgress(value); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = value; }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></div><span className="w-10 shrink-0 text-right text-xs tabular-nums text-slate-500">{clockLabel(voiceDuration, true)}</span><button type="button" disabled={sending || voiceSendBlocked || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => void submitMessage()} aria-label="Send voice message" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color,#0f2f57)] text-white disabled:opacity-40">{sending ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}</button><button type="button" onClick={discardVoicePreview} aria-label="Delete voice message" className="rounded-xl p-2.5 text-slate-500 hover:bg-red-50 hover:text-red-600"><X size={19} /></button></div>}{attachments.length > 0 && <div className="mx-auto mb-3 flex max-w-3xl flex-wrap gap-2">{attachments.map((item) => <div key={item.id} className="relative flex h-16 max-w-[200px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 pr-8">{item.file.type.startsWith('image/') ? <img src={item.previewUrl} alt="Attachment preview" className="h-12 w-12 rounded-lg object-cover" /> : <FileText size={20} className="shrink-0 text-[var(--primary-color,#0f2f57)]" />}<span className="max-w-24 truncate text-xs text-slate-600">{item.file.name}</span><button type="button" onClick={() => { URL.revokeObjectURL(item.previewUrl); setAttachments((current) => current.filter((attachment) => attachment.id !== item.id)); }} aria-label={`Remove ${item.file.name}`} className="absolute right-1 top-1 rounded p-1 text-slate-500 hover:bg-slate-200"><X size={14} /></button></div>)}</div>}{!recording && !voicePreview && <div className="mx-auto flex max-w-3xl items-center gap-2"><div className="flex min-w-0 flex-1 items-end gap-2"><div className={`flex h-10 shrink-0 flex-nowrap items-center overflow-hidden transition-all duration-200 ease-out ${composerExpanded ? 'w-0 opacity-0' : 'w-[132px] opacity-100'}`}><><button type="button" disabled={sending || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => fileRef.current?.click()} aria-label="Upload image or attachment" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><Paperclip size={19} /></button><button type="button" disabled={sending || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => imageFileRef.current?.click()} aria-label="Select images from gallery" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><ImagePlus size={19} /></button><button type="button" disabled={sending || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => void startRecording()} aria-label="Record voice message" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><AudioLines size={19} /></button></></div><div className={`flex min-h-11 min-w-0 flex-1 items-end rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 transition-all duration-200 focus-within:border-[var(--primary-medium,#3c5a82)] focus-within:bg-white  `} ref={composerContainerRef}><textarea ref={composerInputRef} value={draft} onChange={(event) => { setDraft(event.target.value); resizeComposerInput(event.currentTarget); if (event.target.value.trim()) startOrRefreshTyping(); else stopTyping(); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submitMessage(); } }} disabled={sending || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} rows={1} placeholder={selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply ? 'Waiting for customer' : 'Write a reply...'} className="max-h-24 min-h-6 min-w-0 w-full shrink resize-none overflow-y-hidden bg-transparent text-sm leading-6 outline-none transition-[height] duration-200 disabled:cursor-not-allowed" /></div></div><button type="button" onClick={() => void submitMessage()} disabled={(!draft.trim() && attachments.length === 0) || sending || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} aria-label="Send reply" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color,#0f2f57)] text-white shadow-sm transition hover:bg-[var(--primary-dark,#0c203b)] disabled:cursor-not-allowed disabled:opacity-40">{sending ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}</button></div>}</footer>
+        <footer className="shrink-0 border-t border-slate-200 bg-white px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:px-5"><input ref={fileRef} type="file" multiple className="hidden" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.zip,.txt" onChange={(event) => queueFiles(event.target.files)} /><input ref={imageFileRef} type="file" multiple className="hidden" accept="image/*" onChange={(event) => queueFiles(event.target.files)} />{sendError && <div className="mx-auto mb-2 flex max-w-3xl items-center justify-between rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{sendError}<button type="button" onClick={() => setSendError('')} aria-label="Dismiss error"><X size={14} /></button></div>}{replyTarget && <div className="mx-auto mb-2 flex max-w-3xl items-center gap-3 rounded-xl bg-slate-100 px-3 py-2"><Reply size={15} className="shrink-0 text-slate-500" /><div className="min-w-0 flex-1 border-l border-slate-300 pl-2.5"><p className="text-[10px] font-bold text-slate-500">Replying to {replyTarget.direction === 'outbound' ? 'yourself' : selectedContact.name}</p><p className="truncate text-xs text-slate-500">{replyTarget.text || ('caption' in replyTarget ? replyTarget.caption : '') || messagePreview(replyTarget)}</p></div><button type="button" onClick={() => setReplyTarget(null)} aria-label="Cancel reply" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"><X size={14} /></button></div>}{recording && <div className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2"><span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" /><span className="shrink-0 text-xs font-bold text-slate-600">Recording</span><canvas ref={spectrumCanvasRef} width={720} height={48} className="h-12 min-w-0 flex-1 rounded-lg text-[var(--primary-color,#0f2f57)]" aria-label="Live voice message visualizer" /><button type="button" onClick={stopRecording} className="rounded-xl bg-red-50 p-2.5 text-red-600 hover:bg-red-100" aria-label="Stop recording"><StopCircle size={19} /></button></div>}{voicePreview && !recording && <div className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2"><audio ref={voiceAudioRef} src={voicePreview.previewUrl} className="hidden" onLoadedMetadata={(event) => setVoiceDuration(event.currentTarget.duration || 0)} onTimeUpdate={(event) => setVoiceProgress(event.currentTarget.currentTime)} onPlay={() => setVoicePlaying(true)} onPause={() => setVoicePlaying(false)} onEnded={() => { setVoicePlaying(false); setVoiceProgress(0); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = 0; }} /><button type="button" onClick={toggleVoicePlayback} aria-label={voicePlaying ? 'Pause voice message' : 'Play voice message'} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color,#0f2f57)] text-white">{voicePlaying ? <Pause size={18} /> : <Play size={18} />}</button><span className="w-10 shrink-0 text-xs tabular-nums text-slate-500">{clockLabel(voiceProgress)}</span><div className="relative flex h-10 min-w-0 flex-1 items-center"><RecordedAudioVisualizer waveform={voicePreview.waveform} progress={voiceDuration ? voiceProgress / voiceDuration : 0} /><input aria-label="Seek voice message" type="range" min={0} max={voiceDuration || 1} step={0.01} value={voiceProgress} onChange={(event) => { const value = Number(event.target.value); setVoiceProgress(value); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = value; }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></div><span className="w-10 shrink-0 text-right text-xs tabular-nums text-slate-500">{clockLabel(voiceDuration, true)}</span><button type="button" disabled={selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => void submitMessage()} aria-label="Send voice message" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color,#0f2f57)] text-white disabled:opacity-40"><Send size={18} /></button><button type="button" onClick={discardVoicePreview} aria-label="Delete voice message" className="rounded-xl p-2.5 text-slate-500 hover:bg-red-50 hover:text-red-600"><X size={19} /></button></div>}{attachments.length > 0 && <div className="mx-auto mb-3 flex max-w-3xl flex-wrap gap-2">{attachments.map((item) => <div key={item.id} className="relative flex h-16 max-w-[200px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 pr-8">{item.file.type.startsWith('image/') ? <img src={item.previewUrl} alt="Attachment preview" className="h-12 w-12 rounded-lg object-cover" /> : <FileText size={20} className="shrink-0 text-[var(--primary-color,#0f2f57)]" />}<span className="max-w-24 truncate text-xs text-slate-600">{item.file.name}</span><button type="button" onClick={() => { URL.revokeObjectURL(item.previewUrl); setAttachments((current) => current.filter((attachment) => attachment.id !== item.id)); }} aria-label={`Remove ${item.file.name}`} className="absolute right-1 top-1 rounded p-1 text-slate-500 hover:bg-slate-200"><X size={14} /></button></div>)}</div>}{!recording && !voicePreview && <div className="mx-auto flex max-w-3xl items-center gap-2"><div className="flex min-w-0 flex-1 items-end gap-2"><div className={`flex h-10 shrink-0 flex-nowrap items-center overflow-hidden transition-all duration-200 ease-out ${composerExpanded ? 'w-0 opacity-0' : 'w-[132px] opacity-100'}`}><><button type="button" disabled={selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => fileRef.current?.click()} aria-label="Upload image or attachment" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><Paperclip size={19} /></button><button type="button" disabled={selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => imageFileRef.current?.click()} aria-label="Select images from gallery" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><ImagePlus size={19} /></button><button type="button" disabled={selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => void startRecording()} aria-label="Record voice message" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><AudioLines size={19} /></button></></div><div className={`flex min-h-11 min-w-0 flex-1 items-end rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 transition-all duration-200 focus-within:border-[var(--primary-medium,#3c5a82)] focus-within:bg-white  `} ref={composerContainerRef}><textarea ref={composerInputRef} value={draft} onChange={(event) => { setDraft(event.target.value); resizeComposerInput(event.currentTarget); if (event.target.value.trim()) startOrRefreshTyping(); else stopTyping(); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submitMessage(); } }} disabled={selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} rows={1} placeholder={selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply ? 'Waiting for customer' : 'Write a reply...'} className="max-h-24 min-h-6 min-w-0 w-full shrink resize-none overflow-y-hidden bg-transparent text-sm leading-6 outline-none transition-[height] duration-200 disabled:cursor-not-allowed" /></div></div><button type="button" onClick={() => void submitMessage()} disabled={(!draft.trim() && attachments.length === 0) || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} aria-label="Send reply" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color,#0f2f57)] text-white shadow-sm transition hover:bg-[var(--primary-dark,#0c203b)] disabled:cursor-not-allowed disabled:opacity-40"><Send size={18} /></button></div>}</footer>
         {mobileReactionMessage && <div className="fixed inset-0 z-[110] flex items-end bg-slate-950/35 lg:hidden" onMouseDown={(event) => { if (event.target === event.currentTarget) setMobileReactionMessage(null); }}><div className="w-full rounded-t-3xl bg-white px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 shadow-2xl"><div className="mx-auto mb-4 h-1 w-10 rounded-full bg-slate-300" /><div className="mb-3 text-xs font-semibold text-slate-500">React to message</div><div className="grid grid-cols-6 gap-2">{REACTIONS.map((emoji) => { const isActive = mobileSelectedReaction === emoji; return <button key={emoji} type="button" aria-pressed={isActive} onClick={() => { void setReaction(mobileReactionMessage, isActive ? '' : emoji); setMobileReactionMessage(null); }} aria-label={isActive ? `Remove ${emoji} reaction` : `React ${emoji}`} className={`rounded-xl py-2 text-2xl ${isActive ? 'bg-[var(--primary-soft,#ebf4ff)] ring-2 ring-[var(--primary-medium,#3c5a82)]' : 'hover:bg-slate-100'}`}>{emoji}</button>; })}</div></div></div>}
         {imagePreview && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/90 p-3 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) setImagePreview(null); }}><div className="absolute right-3 top-3 flex items-center gap-2"><button type="button" onClick={() => setImageZoom((zoom) => Math.max(0.5, zoom - 0.25))} aria-label="Zoom out" className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><ZoomOut size={20} /></button><button type="button" onClick={() => setImageZoom((zoom) => Math.min(3, zoom + 0.25))} aria-label="Zoom in" className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><ZoomIn size={20} /></button><button type="button" onClick={() => setImagePreview(null)} aria-label="Close image" className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><X size={20} /></button></div><div className="max-h-full max-w-full overflow-auto"><img src={imagePreview.url} alt={imagePreview.alt} className="max-h-[88vh] max-w-[94vw] object-contain transition-transform duration-150" style={{ transform: `scale(${imageZoom})` }} /></div></div>}
         {templatesOpen && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) setTemplatesOpen(false); }}><div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl"><div className="flex items-center justify-between"><div><h3 className="text-lg font-black text-slate-900">Send a saved message</h3><p className="mt-1 text-xs text-slate-500">Choose an approved WhatsApp template.</p></div><button type="button" onClick={() => setTemplatesOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={18} /></button></div>{templatesQuery.isPending ? <div className="py-10 text-center"><Loader2 className="mx-auto animate-spin text-emerald-600" /></div> : templatesQuery.isError ? <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">Could not load templates. Try again from WhatsApp.</p> : <><label className="mt-5 block text-xs font-bold text-slate-700">Template<select value={templateSelection} onChange={(event) => { setTemplateSelection(event.target.value); setTemplateValues({}); }} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-400"><option value="">Choose a template</option>{templates.filter((template) => template.status.toLowerCase() === 'approved').map((template) => <option key={`${template.name}:${template.language}`} value={`${template.name}:${template.language}`}>{template.name} · {template.language}</option>)}</select></label>{activeTemplateFields.map((field, index) => <label key={field.key} className="mt-3 block text-xs font-bold text-slate-700">Message detail {index + 1}<input value={templateValues[field.key] || ''} onChange={(event) => setTemplateValues((current) => ({ ...current, [field.key]: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal outline-none focus:border-emerald-400" placeholder={`Value for {{${field.placeholder}}}`} /></label>)}<button type="button" disabled={!activeTemplate || activeTemplateFields.some((field) => !templateValues[field.key]?.trim()) || sendWhatsAppTemplate.isPending} onClick={() => void submitTemplate()} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white hover:bg-emerald-700 disabled:opacity-50">{sendWhatsAppTemplate.isPending && <Loader2 size={16} className="animate-spin" />}Send template</button></>}</div></div>}

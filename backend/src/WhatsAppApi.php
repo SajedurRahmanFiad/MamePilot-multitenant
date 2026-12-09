@@ -705,7 +705,7 @@ final class WhatsAppApi extends BaseService
         ], $settings);
         $payload = json_decode((string) ($message['payload_json'] ?? ''), true);
         if (!is_array($payload)) $payload = [];
-        $payload['reaction'] = $reaction;
+        $payload['pageReaction'] = $reaction;
         $this->database->execute('UPDATE whatsapp_messages SET payload_json = :payload, updated_at = :updated WHERE id = :id', [
             ':payload' => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             ':updated' => $this->database->nowUtc(), ':id' => $message['id'],
@@ -1278,9 +1278,28 @@ final class WhatsAppApi extends BaseService
         $contactWaId = preg_replace('/\D+/', '', $contactWaId) ?: '';
         $messageId = trim((string) ($message['id'] ?? $message['message_id'] ?? ''));
         if ($contactWaId === '' || $messageId === '') return;
+        $type = trim((string) ($message['type'] ?? 'text')) ?: 'text';
+        if ($type === 'reaction') {
+            $targetMessageId = trim((string) ($message['reaction']['message_id'] ?? ''));
+            if ($targetMessageId !== '') {
+                $target = $this->database->fetchOne(
+                    'SELECT m.id, m.payload_json FROM whatsapp_messages m INNER JOIN whatsapp_contacts c ON c.id = m.contact_id WHERE m.wa_message_id = :message_id AND c.wa_id = :wa_id LIMIT 1',
+                    [':message_id' => $targetMessageId, ':wa_id' => $contactWaId]
+                );
+                if (is_array($target)) {
+                    $payload = json_decode((string) ($target['payload_json'] ?? ''), true);
+                    if (!is_array($payload)) $payload = [];
+                    $payload['contactReaction'] = trim((string) ($message['reaction']['emoji'] ?? ''));
+                    $this->database->execute('UPDATE whatsapp_messages SET payload_json = :payload, updated_at = :updated WHERE id = :id', [
+                        ':payload' => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                        ':updated' => $this->database->nowUtc(), ':id' => $target['id'],
+                    ]);
+                }
+            }
+            return;
+        }
         if ($this->database->fetchOne('SELECT id FROM whatsapp_messages WHERE wa_message_id = :id LIMIT 1', [':id' => $messageId]) !== null) return;
         $contact = $this->upsertInboundContact($contactWaId, $profileName);
-        $type = trim((string) ($message['type'] ?? 'text')) ?: 'text';
         $text = null; $caption = null; $mediaId = null; $mime = null; $fileName = null; $localUrl = null;
         if ($type === 'text') $text = (string) ($message['text']['body'] ?? $message['body'] ?? '');
         elseif (in_array($type, ['image', 'video', 'audio', 'document', 'sticker'], true)) {
@@ -1409,7 +1428,13 @@ final class WhatsAppApi extends BaseService
     private function mapMessage(array $row): array
     {
         $payload = json_decode((string) ($row['payload_json'] ?? ''), true);
-        return ['id' => (string) ($row['id'] ?? ''), 'waMessageId' => (string) ($row['wa_message_id'] ?? ''), 'contactId' => (string) ($row['contact_id'] ?? ''), 'direction' => (string) ($row['direction'] ?? ''), 'type' => (string) ($row['message_type'] ?? 'text'), 'text' => (string) ($row['message_text'] ?? ''), 'caption' => (string) ($row['caption'] ?? ''), 'mediaId' => (string) ($row['media_id'] ?? ''), 'mediaUrl' => (string) ($row['media_url'] ?? ''), 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''), 'status' => (string) ($row['status'] ?? ''), 'errorCode' => (string) ($row['error_code'] ?? ''), 'errorMessage' => (string) ($row['error_message'] ?? ''), 'reaction' => is_array($payload) ? (string) ($payload['reaction'] ?? '') : '', 'replyToMessageId' => (string) ($row['reply_to_message_id'] ?? ''), 'messageAt' => $this->toIso($row['message_at'] ?? null), 'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null)];
+        $type = (string) ($row['message_type'] ?? 'text');
+        $legacyReaction = is_array($payload) ? $payload['reaction'] ?? '' : '';
+        if (is_array($legacyReaction)) $legacyReaction = $legacyReaction['emoji'] ?? '';
+        $pageReaction = is_array($payload) && $type !== 'reaction' ? (string) ($payload['pageReaction'] ?? (is_string($legacyReaction) ? $legacyReaction : '')) : '';
+        $contactReaction = is_array($payload) ? (string) ($payload['contactReaction'] ?? ($type === 'reaction' ? ($payload['reaction']['emoji'] ?? '') : '')) : '';
+        $reactionTargetId = is_array($payload) && is_array($payload['reaction'] ?? null) ? (string) ($payload['reaction']['message_id'] ?? '') : '';
+        return ['id' => (string) ($row['id'] ?? ''), 'waMessageId' => (string) ($row['wa_message_id'] ?? ''), 'contactId' => (string) ($row['contact_id'] ?? ''), 'direction' => (string) ($row['direction'] ?? ''), 'type' => $type, 'text' => (string) ($row['message_text'] ?? ''), 'caption' => (string) ($row['caption'] ?? ''), 'mediaId' => (string) ($row['media_id'] ?? ''), 'mediaUrl' => (string) ($row['media_url'] ?? ''), 'mimeType' => (string) ($row['media_mime_type'] ?? ''), 'fileName' => (string) ($row['file_name'] ?? ''), 'status' => (string) ($row['status'] ?? ''), 'errorCode' => (string) ($row['error_code'] ?? ''), 'errorMessage' => (string) ($row['error_message'] ?? ''), 'reaction' => (string) ($type === 'reaction' ? $contactReaction : $pageReaction), 'reactionTargetId' => $reactionTargetId, 'reactions' => array_values(array_filter([$pageReaction !== '' ? ['emoji' => $pageReaction, 'actor' => 'page'] : null, $contactReaction !== '' ? ['emoji' => $contactReaction, 'actor' => 'contact'] : null])), 'replyToMessageId' => (string) ($row['reply_to_message_id'] ?? ''), 'messageAt' => $this->toIso($row['message_at'] ?? null), 'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null)];
     }
 
     private function preview(string $text): string
