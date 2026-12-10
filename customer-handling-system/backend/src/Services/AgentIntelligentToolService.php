@@ -62,16 +62,31 @@ final class AgentIntelligentToolService
             ],
             'required' => ['matches'],
         ];
-        $ranked = self::rankWithModel(
-            $tenantId,
-            'search_products',
-            'product_discovery',
-            (string) AgentTrace::redact($query),
-            $candidates,
-            $schema,
-            $runId,
-            $onActivity,
-        );
+        try {
+            $ranked = self::rankWithModel(
+                $tenantId,
+                'search_products',
+                'product_discovery',
+                (string) AgentTrace::redact($query),
+                $candidates,
+                $schema,
+                $runId,
+                $onActivity,
+            );
+        } catch (Throwable) {
+            // Vector search has already returned verified tenant catalog rows.
+            // Keep that useful result when the optional LLM reranker is slow or
+            // returns malformed structured output.
+            $ranked = [
+                'output' => ['matches' => array_map(static fn(array $candidate): array => [
+                    'productId' => (string) ($candidate['productId'] ?? ''),
+                    'relevanceScore' => (float) ($candidate['retrievalScore'] ?? 0),
+                    'reason' => '',
+                ], array_slice($candidates, 0, self::MAX_RESULTS))],
+                'modelId' => null,
+                'provider' => 'tenant catalog vector search',
+            ];
+        }
 
         $candidateById = [];
         foreach ($candidates as $candidate) {

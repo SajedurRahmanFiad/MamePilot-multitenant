@@ -43,6 +43,7 @@ final class JobDispatcher
         $row['locked_by'] = $workerId;
         $row['locked_at'] = Database::now();
         $row['status'] = 'running';
+        $row['attempts'] = (int) ($row['attempts'] ?? 0) + 1;
         return $row;
     }
 
@@ -86,12 +87,17 @@ final class JobDispatcher
 
     public static function retryDead(string $jobId): void
     {
+        $job = Database::fetchOne('SELECT kind, payload FROM jobs WHERE id = :id', ['id' => $jobId]);
         Database::update('jobs', [
             'status' => 'pending',
             'attempts' => 0,
             'error_message' => null,
             'available_at' => Database::now(),
         ], 'id = :id AND status IN (:s1,:s2,:s3)', ['id' => $jobId, 's1' => 'dead', 's2' => 'failed', 's3' => 'pending']);
+        if (($job['kind'] ?? '') === 'playground_orchestration') {
+            $payload = Database::decodeJson($job['payload'] ?? null) ?: [];
+            if (is_string($payload['runId'] ?? null) && $payload['runId'] !== '') AgentPlaygroundJobService::requeueAfterDead($payload['runId']);
+        }
     }
 
     /** Run a single job's payload (used by worker.php CLI). */

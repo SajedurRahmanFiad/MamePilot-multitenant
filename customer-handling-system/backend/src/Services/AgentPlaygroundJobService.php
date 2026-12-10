@@ -97,6 +97,37 @@ final class AgentPlaygroundJobService
         return ['status' => $outcome['status']];
     }
 
+    /** Restore a failed Playground run when its dead-letter job is manually or automatically retried. */
+    public static function requeueAfterDead(string $runId): void
+    {
+        $run = Database::fetchOne('SELECT * FROM agent_playground_jobs WHERE id = :id', ['id' => $runId]);
+        if (!$run || (int) ($run['cancel_requested'] ?? 0) === 1 || in_array($run['status'], ['completed', 'cancelled'], true)) return;
+        $tenantId = (string) $run['tenant_id'];
+        $conversationId = (string) $run['conversation_id'];
+        Database::transaction(function () use ($run, $tenantId, $conversationId, $runId): void {
+            $lock = Database::driver() === 'mysql' ? ' FOR UPDATE' : '';
+            $current = Database::fetchOne('SELECT * FROM agent_playground_jobs WHERE id = :id AND tenant_id = :t' . $lock, ['id' => $runId, 't' => $tenantId]);
+            if (!$current || (int) ($current['cancel_requested'] ?? 0) === 1 || in_array($current['status'], ['completed', 'cancelled'], true)) return;
+            Database::update('agent_playground_jobs', [
+                'status' => 'pending', 'active_key' => hash('sha256', $tenantId . ':' . $conversationId),
+                'started_at' => null, 'finished_at' => null, 'updated_at' => Database::now(),
+            ], 'id = :id AND tenant_id = :t', ['id' => $runId, 't' => $tenantId]);
+            $conversation = Database::fetchOne('SELECT messages FROM agent_playground_conversations WHERE id = :id AND tenant_id = :t', ['id' => $conversationId, 't' => $tenantId]);
+            if (!$conversation) return;
+            $messages = Database::decodeJson($conversation['messages'] ?? null) ?: [];
+            foreach ($messages as &$message) if (($message['id'] ?? '') === $current['assistant_message_id']) {
+                $message['text'] = '';
+                $message['pending'] = true;
+                $message['activityOpen'] = true;
+                $message['jobStatus'] = 'pending';
+                unset($message['result']);
+                break;
+            }
+            unset($message);
+            Database::update('agent_playground_conversations', ['messages' => Database::json($messages)], 'id = :id AND tenant_id = :t', ['id' => $conversationId, 't' => $tenantId]);
+        });
+    }
+
     public static function execute(array $job): array
     {
         $payload = Database::decodeJson($job['payload'] ?? null) ?: [];
