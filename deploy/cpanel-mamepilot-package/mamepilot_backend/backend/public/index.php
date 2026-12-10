@@ -200,7 +200,7 @@ try {
             $project = dirname(__DIR__, 2);
             $public = trim((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
             if ($public === '' || !is_dir($public)) $public = $project . DIRECTORY_SEPARATOR . 'public';
-            $tenantUploadScope = substr(hash('sha256', $tenantId), 0, 24);
+            $tenantUploadScope = TenantContext::uploadScopeKey();
             $directory = rtrim($public, '/\\') . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'tenants' . DIRECTORY_SEPARATOR . $tenantUploadScope . DIRECTORY_SEPARATOR . 'profiles';
             if (!is_dir($directory) && !mkdir($directory, 0755, true) && !is_dir($directory)) throw new RuntimeException('Could not create the profile photo folder.');
             $filename = bin2hex(random_bytes(16)) . '.' . $extension;

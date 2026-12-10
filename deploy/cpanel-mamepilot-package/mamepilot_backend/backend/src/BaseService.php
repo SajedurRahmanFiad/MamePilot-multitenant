@@ -682,9 +682,9 @@ abstract class BaseService
     protected function uploadRelativePath(string $category): string
     {
         $category = trim($category, '/');
-        $tenantId = TenantContext::tenantId();
-        if ($tenantId === null) return $category;
-        return 'tenants/' . substr(hash('sha256', $tenantId), 0, 24) . '/' . $category;
+        $scope = TenantContext::uploadScopeKey();
+        if ($scope === '') return $category;
+        return 'tenants/' . $scope . '/' . $category;
     }
 
     protected function ensurePublicUploadedFileValue(string $value): string
@@ -692,8 +692,8 @@ abstract class BaseService
         $trimmed = trim($value);
         if (preg_match('~^data:[^;]+;base64,~i', $trimmed) === 1) return '';
         if (preg_match('#^/uploads/tenants/([a-f0-9]{24})/[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$#', $trimmed, $tenantMatches) === 1) {
-            $tenantId = TenantContext::tenantId();
-            if ($tenantId === null || !hash_equals(substr(hash('sha256', $tenantId), 0, 24), $tenantMatches[1])) return '';
+            $scope = TenantContext::uploadScopeKey();
+            if ($scope === '' || !hash_equals($scope, $tenantMatches[1])) return '';
             return $trimmed;
         }
         if (preg_match('#^/uploads/([a-zA-Z0-9_-]+)/([a-zA-Z0-9_.-]+)$#', $trimmed, $matches) !== 1) {

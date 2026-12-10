@@ -369,14 +369,12 @@ final class MessengerApi extends BaseService
                  ORDER BY m.message_at ASC, m.id ASC',
                 $bindings
             );
-            $unresolvedRows = $rows;
             $settings = $this->settingsRow();
             foreach ($rows as &$row) {
                 $row = $this->resolveMissingAudioAttachment($row, $settings);
                 $row = $this->resolveMissingImageAttachment($row, $settings);
             }
             unset($row);
-            $this->logImageAttachmentFetch($unresolvedRows, $rows);
             return [
                 'contact' => $this->mapContact($contact, $settings),
                 'data' => array_map(fn(array $row): array => $this->mapMessage($row), $rows),
@@ -431,14 +429,12 @@ final class MessengerApi extends BaseService
             }
             $rows = array_reverse($rows);
         }
-        $unresolvedRows = $rows;
         $settings = $this->settingsRow();
         foreach ($rows as &$row) {
             $row = $this->resolveMissingAudioAttachment($row, $settings);
             $row = $this->resolveMissingImageAttachment($row, $settings);
         }
         unset($row);
-        $this->logImageAttachmentFetch($unresolvedRows, $rows);
         $cursorAt = $updatedAfter;
         $cursorId = $updatedAfterId;
         foreach ($rows as $row) {
@@ -1116,43 +1112,6 @@ final class MessengerApi extends BaseService
         $row['media_mime_type'] = $mime;
         $row['attachments_json'] = $encodedAttachments;
         return $row;
-    }
-
-    private function logImageAttachmentFetch(array $unresolvedRows, array $resolvedRows): void
-    {
-        $images = [];
-        foreach ($unresolvedRows as $index => $row) {
-            if (strtolower(trim((string) ($row['message_type'] ?? ''))) !== 'image') continue;
-            $resolved = $resolvedRows[$index] ?? [];
-            $unresolvedUrl = trim((string) ($row['attachment_url'] ?? ''));
-            $resolvedUrl = trim((string) ($resolved['attachment_url'] ?? ''));
-            $documentRoot = rtrim((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''), '/\\');
-            $localPath = $unresolvedUrl !== '' && str_starts_with($unresolvedUrl, '/uploads/')
-                ? $documentRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, ltrim($unresolvedUrl, '/'))
-                : '';
-            $images[] = [
-                'id' => (string) ($row['id'] ?? ''),
-                'direction' => (string) ($row['direction'] ?? ''),
-                'databaseUrlState' => $unresolvedUrl === '' ? 'empty' : (str_starts_with($unresolvedUrl, '/uploads/') ? 'local' : 'remote'),
-                'databaseFileExists' => $localPath !== '' && is_file($localPath),
-                'resolvedUrlState' => $resolvedUrl === '' ? 'empty' : (str_starts_with($resolvedUrl, '/uploads/') ? 'local' : 'remote'),
-                'resolvedFileExists' => $resolvedUrl !== '' && str_starts_with($resolvedUrl, '/uploads/')
-                    && is_file($documentRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, ltrim($resolvedUrl, '/'))),
-            ];
-        }
-        if ($images === []) return;
-
-        $database = $this->database->fetchOne('SELECT DATABASE() AS name');
-        $line = json_encode([
-            'tenantId' => TenantContext::tenantId(),
-            'host' => (string) ($_SERVER['HTTP_HOST'] ?? ''),
-            'database' => (string) ($database['name'] ?? ''),
-            'pid' => getmypid(),
-            'images' => $images,
-        ], JSON_UNESCAPED_SLASHES);
-        if (!is_string($line) || file_put_contents(sys_get_temp_dir() . '/mamepilot-messenger-image-debug.log', $line . PHP_EOL, FILE_APPEND | LOCK_EX) === false) {
-            error_log('[MessengerApi] Could not write temporary image attachment diagnostics.');
-        }
     }
 
     private function sendMessagePayload(array $contact, array $message, ?string $replyToMid): array

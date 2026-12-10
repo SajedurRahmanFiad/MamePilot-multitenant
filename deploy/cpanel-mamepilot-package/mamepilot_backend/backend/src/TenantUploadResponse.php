@@ -9,8 +9,7 @@ final class TenantUploadResponse
     /** Streams one tenant-owned file, after its tenant scope has been verified. */
     public static function serve(string $relativeUrl): never
     {
-        $tenantId = TenantContext::tenantId();
-        $scope = $tenantId !== null ? substr(hash('sha256', $tenantId), 0, 24) : '';
+        $scope = TenantContext::uploadScopeKey();
         if ($scope === '' || preg_match('~^/uploads/tenants/([a-f0-9]{24})/([a-zA-Z0-9_-]+)/([a-zA-Z0-9_.-]+)$~', $relativeUrl, $matches) !== 1
             || !hash_equals($scope, $matches[1])) {
             self::notFound();

@@ -44,6 +44,12 @@ final class TenantContext
         return substr(hash('sha256', $scope), 0, 24);
     }
 
+    public static function uploadScopeKey(): string
+    {
+        $tenantId = self::tenantId();
+        return $tenantId !== null ? substr(hash('sha256', $tenantId), 0, 24) : '';
+    }
+
     public static function clear(): void
     {
         self::$tenant = null;

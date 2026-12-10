@@ -330,8 +330,7 @@ final class AgentExecutor extends BaseService
         if (strlen($binary) > 10 * 1024 * 1024) throw new ApiException('Attachments must be 10 MB or smaller.', 422);
         $id = $this->uuid4();
         $extension = $this->attachmentExtension($mimeType);
-        $tenantId = TenantContext::tenantId();
-        $tenantScope = $tenantId !== null ? substr(hash('sha256', $tenantId), 0, 24) . '/' : 'standalone/';
+        $tenantScope = TenantContext::tenantId() !== null ? TenantContext::uploadScopeKey() . '/' : 'standalone/';
         $relativePath = 'agent-attachments/' . $tenantScope . substr(hash('sha256', (string) $user['id']), 0, 16) . '/' . $id . '.' . $extension;
         $target = dirname(__DIR__) . '/storage/' . str_replace('/', DIRECTORY_SEPARATOR, $relativePath);
         $directory = dirname($target);

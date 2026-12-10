@@ -63,7 +63,7 @@ final class Http
         if (TenantContext::tenantId() === null) return $value;
         $path = parse_url($value, PHP_URL_PATH);
         if (!is_string($path) || !preg_match('~^/uploads/tenants/([a-f0-9]{24})/~', $path, $matches)) return $value;
-        if (!hash_equals(TenantContext::scopeKey(), $matches[1])) return '';
+        if (!hash_equals(TenantContext::uploadScopeKey(), $matches[1])) return '';
         $filename = basename($path);
         $category = basename(dirname($path));
         return '/api/?action=serveTenantUpload&path=' . rawurlencode('/uploads/tenants/' . $matches[1] . '/' . $category . '/' . $filename);

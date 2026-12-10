@@ -32,7 +32,7 @@ $uploads = new class(new Database($config), $auth, $config) extends BaseService 
 };
 TenantContext::set(['id' => 'tenant-a-id', 'slug' => 'tenant-a'], $domain);
 $tenantAUploadPath = $uploads->path('logos');
-if ($tenantAUploadPath !== 'tenants/' . substr(hash('sha256', 'tenant-a-id'), 0, 24) . '/logos') {
+if ($tenantAUploadPath !== 'tenants/' . TenantContext::uploadScopeKey() . '/logos') {
     throw new RuntimeException('Tenant uploads must use a tenant-specific storage directory.');
 }
 $tenantToken = $auth->issueToken(['id' => 'user-a', 'phone' => '10000000', 'role' => 'Admin']);
@@ -44,6 +44,15 @@ TenantContext::set(['id' => 'tenant-a-id', 'slug' => 'tenant-a'], $domain);
 $tenantBAsset = '/uploads/tenants/' . substr(hash('sha256', 'tenant-b-id'), 0, 24) . '/logos/private.png';
 if ($uploads->normalizePath($tenantBAsset) !== '') {
     throw new RuntimeException('A tenant must not receive another tenant\'s namespaced upload path.');
+}
+
+$tenantAAsset = '/uploads/tenants/' . TenantContext::uploadScopeKey() . '/messenger/image.webp';
+ob_start();
+Http::ok(['image' => $tenantAAsset]);
+$tenantResponse = json_decode((string) ob_get_clean(), true);
+$expectedUploadUrl = '/api/?action=serveTenantUpload&path=' . rawurlencode($tenantAAsset);
+if (($tenantResponse['image'] ?? null) !== $expectedUploadUrl) {
+    throw new RuntimeException('A tenant response must preserve and safely route its own upload URL.');
 }
 
 TenantContext::clear();
