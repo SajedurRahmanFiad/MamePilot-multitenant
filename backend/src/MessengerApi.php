@@ -370,7 +370,10 @@ final class MessengerApi extends BaseService
                 $bindings
             );
             $settings = $this->settingsRow();
-            foreach ($rows as &$row) $row = $this->resolveMissingAudioAttachment($row, $settings);
+            foreach ($rows as &$row) {
+                $row = $this->resolveMissingAudioAttachment($row, $settings);
+                $row = $this->resolveMissingImageAttachment($row, $settings);
+            }
             unset($row);
             return [
                 'contact' => $this->mapContact($contact, $settings),
@@ -427,7 +430,10 @@ final class MessengerApi extends BaseService
             $rows = array_reverse($rows);
         }
         $settings = $this->settingsRow();
-        foreach ($rows as &$row) $row = $this->resolveMissingAudioAttachment($row, $settings);
+        foreach ($rows as &$row) {
+            $row = $this->resolveMissingAudioAttachment($row, $settings);
+            $row = $this->resolveMissingImageAttachment($row, $settings);
+        }
         unset($row);
         $cursorAt = $updatedAfter;
         $cursorId = $updatedAfterId;
@@ -789,7 +795,8 @@ final class MessengerApi extends BaseService
         $parts = parse_url($url);
         $host = strtolower((string) ($parts['host'] ?? ''));
         if (($parts['scheme'] ?? '') !== 'https') return false;
-        return $host === 'cdn.fbsbx.com' || str_ends_with($host, '.fbcdn.net');
+        return $host === 'fbsbx.com' || str_ends_with($host, '.fbsbx.com')
+            || $host === 'fbcdn.net' || str_ends_with($host, '.fbcdn.net');
     }
 
     /** @return array{0:string,1:string} */
@@ -847,6 +854,107 @@ final class MessengerApi extends BaseService
         $row['file_name'] = $fileName;
         $row['attachments_json'] = $this->jsonEncode($attachments);
         $row['updated_at'] = $now;
+        return $row;
+    }
+
+    private function cacheMessengerImageUrl(string $url, string $fileName): array
+    {
+        if (!$this->isRemoteMessengerMediaUrl($url) || !function_exists('curl_init')) return [$url, ''];
+        $bytes = '';
+        $handle = curl_init($url);
+        curl_setopt_array($handle, [
+            CURLOPT_RETURNTRANSFER => false,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_HTTPHEADER => ['Accept: image/*'],
+            CURLOPT_WRITEFUNCTION => static function ($curl, string $chunk) use (&$bytes): int {
+                if (strlen($bytes) + strlen($chunk) > self::MAX_MEDIA_BYTES) return 0;
+                $bytes .= $chunk;
+                return strlen($chunk);
+            },
+        ]);
+        $ok = curl_exec($handle);
+        $status = (int) curl_getinfo($handle, CURLINFO_HTTP_CODE);
+        curl_close($handle);
+        if ($ok === false || $status < 200 || $status >= 300 || $bytes === '') return [$url, ''];
+        $mime = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+        if (!is_string($mime) || !str_starts_with($mime, 'image/')) return [$url, ''];
+        try {
+            return [$this->saveUploadedFileFromDataUrl('data:' . $mime . ';base64,' . base64_encode($bytes), 'messenger', $fileName), $mime];
+        } catch (\Throwable $exception) {
+            error_log('[MessengerApi] Could not cache inbound image attachment: ' . $exception->getMessage());
+            return [$url, ''];
+        }
+    }
+
+    private function resolveMissingImageAttachment(array $row, ?array $settings): array
+    {
+        $attachments = $this->jsonDecodeList($row['attachments_json'] ?? null);
+        $imageIndex = null;
+        foreach ($attachments as $index => $attachment) {
+            if (is_array($attachment) && strtolower((string) ($attachment['type'] ?? '')) === 'image') {
+                $imageIndex = $index;
+                break;
+            }
+        }
+        $type = strtolower(trim((string) ($row['message_type'] ?? '')));
+        $mime = trim((string) ($row['media_mime_type'] ?? ''));
+        if ($type !== 'image' && $imageIndex === null && !str_starts_with(strtolower($mime), 'image/')) return $row;
+
+        $storedType = $type;
+        $storedUrl = trim((string) ($row['attachment_url'] ?? ''));
+        $storedMime = $mime;
+        $storedAttachments = (string) ($row['attachments_json'] ?? '');
+        $attachment = $imageIndex !== null ? $attachments[$imageIndex] : ['type' => 'image', 'payload' => []];
+        $payload = is_array($attachment['payload'] ?? null) ? $attachment['payload'] : [];
+        $url = trim((string) ($row['attachment_url'] ?? '')) ?: trim((string) ($payload['url'] ?? ''));
+        $mime = $mime ?: trim((string) ($payload['mime_type'] ?? ''));
+
+        if ($url === '' && trim((string) ($row['mid'] ?? '')) !== '' && $settings !== null) {
+            try {
+                $response = $this->graphRequest('GET', '/' . rawurlencode((string) $row['mid']) . '/attachments', null, $settings, ['fields' => 'id,mime_type,file_url,name']);
+                $first = is_array($response['data'][0] ?? null) ? $response['data'][0] : [];
+                $url = trim((string) ($first['file_url'] ?? $first['url'] ?? ''));
+                $mime = $mime ?: trim((string) ($first['mime_type'] ?? ''));
+                if ($url !== '') {
+                    $payload['url'] = $url;
+                    if ($mime !== '') $payload['mime_type'] = $mime;
+                    if ($imageIndex === null) {
+                        $attachments[] = ['type' => 'image', 'payload' => $payload];
+                        $imageIndex = array_key_last($attachments);
+                    } else {
+                        $attachments[$imageIndex]['payload'] = $payload;
+                    }
+                }
+            } catch (\Throwable $exception) {
+                error_log('[MessengerApi] Could not resolve image attachment for ' . (string) ($row['mid'] ?? '') . ': ' . $exception->getMessage());
+            }
+        }
+        if ($url === '') return $row;
+
+        $fileName = trim((string) ($row['file_name'] ?? '')) ?: 'messenger-image-' . ((string) ($row['mid'] ?? 'message'));
+        [$localUrl, $cachedMime] = $this->cacheMessengerImageUrl($url, $fileName);
+        if ($cachedMime !== '') {
+            $url = $localUrl;
+            $mime = $cachedMime;
+        }
+        if ($imageIndex !== null) $attachments[$imageIndex]['payload']['url'] = $url;
+
+        $encodedAttachments = $this->jsonEncode($attachments);
+        $needsPersist = $storedType !== 'image' || $storedUrl !== $url || $storedMime !== $mime || $storedAttachments !== $encodedAttachments;
+        if ($needsPersist) {
+            $now = $this->database->nowUtc();
+            $this->database->execute(
+                'UPDATE messenger_messages SET message_type = :type, attachment_url = :url, media_mime_type = :mime, attachments_json = :attachments, updated_at = :updated WHERE id = :id',
+                [':type' => 'image', ':url' => $url, ':mime' => $mime ?: null, ':attachments' => $encodedAttachments, ':updated' => $now, ':id' => $row['id']]
+            );
+            $row['updated_at'] = $now;
+        }
+        $row['message_type'] = 'image';
+        $row['attachment_url'] = $url;
+        $row['media_mime_type'] = $mime;
+        $row['attachments_json'] = $encodedAttachments;
         return $row;
     }
 
