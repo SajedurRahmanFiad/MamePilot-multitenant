@@ -36,7 +36,7 @@ final class AgentExecutionEngine
 
         for ($iteration = 1; $iteration <= $maxIterations; $iteration++) {
             if (microtime(true) >= $deadline) throw new RuntimeException('Agent execution exceeded its time limit.');
-            $response = $complete($history, $tools, $iteration);
+            $response = $complete($history, $tools, $iteration, max(1, (int) floor($deadline - microtime(true))));
             $inputTokens = is_numeric($response['inputTokens'] ?? null) ? (int) $response['inputTokens'] : (int) ceil(strlen(json_encode($history, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '') / 4);
             $outputTokens = is_numeric($response['outputTokens'] ?? null) ? (int) $response['outputTokens'] : (int) ceil(strlen((string) ($response['text'] ?? '')) / 4);
             $tokensUsed += max(0, $inputTokens) + max(0, $outputTokens);

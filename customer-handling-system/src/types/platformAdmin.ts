@@ -2,6 +2,7 @@ export type PlatformAdminTab =
   | 'tenants'
   | 'currencies'
   | 'provider_registry'
+  | 'shared_agent_instructions'
   | 'queues';
 
 // Global Pipeline Layer Template (Applies to all tenants globally)

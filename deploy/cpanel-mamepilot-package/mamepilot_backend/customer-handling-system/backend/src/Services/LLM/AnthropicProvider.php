@@ -71,7 +71,7 @@ final class AnthropicProvider implements ConcurrentLLMProvider
         }
         $base = rtrim($this->endpointUrl, '/');
         $url = str_ends_with($base, '/v1') ? $base . '/messages' : $base . '/v1/messages';
-        return ['url' => $url, 'body' => $body, 'headers' => ['x-api-key: ' . $this->apiKey, 'anthropic-version: 2023-06-01'], 'timeout' => 60];
+        return ['url' => $url, 'body' => $body, 'headers' => ['x-api-key: ' . $this->apiKey, 'anthropic-version: 2023-06-01'], 'timeout' => max(3, min(60, (int) ($opts['timeoutSeconds'] ?? 60)))];
     }
 
     private function content(mixed $content): array

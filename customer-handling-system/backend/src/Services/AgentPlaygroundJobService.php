@@ -46,7 +46,7 @@ final class AgentPlaygroundJobService
 
                 $runId = self::uuid();
                 $assistantMessageId = self::uuid();
-                $queueJobId = JobDispatcher::dispatch('playground_orchestration', ['runId' => $runId], $tenantId, 1, null, 1);
+                $queueJobId = JobDispatcher::dispatch('playground_orchestration', ['runId' => $runId], $tenantId, 1, null, 2);
                 $messages = self::insertUserMessage($messages, '', $userMessageId, $question, $attachments, false);
                 $messages[] = ['id' => $assistantMessageId, 'role' => 'assistant', 'text' => '', 'activity' => [], 'activityOpen' => true, 'pending' => true, 'jobId' => $runId];
                 Database::insert('agent_playground_jobs', [
@@ -189,6 +189,16 @@ final class AgentPlaygroundJobService
             if (self::isCancelled($runId)) {
                 self::finishCancelled($tenantId, $runId);
                 return ['status' => 'cancelled'];
+            }
+            $attempts = (int) ($job['attempts'] ?? 1);
+            $maxAttempts = (int) ($job['max_attempts'] ?? 1);
+            if ($attempts < $maxAttempts) {
+                Database::update('agent_playground_jobs', ['status' => 'pending', 'updated_at' => Database::now()], 'id = :id AND tenant_id = :t', ['id' => $runId, 't' => $tenantId]);
+                self::recordActivity($runId, [
+                    'stage' => 'retry', 'status' => 'retrying', 'type' => 'activity',
+                    'message' => 'A temporary response-generation issue occurred. The run will retry automatically.',
+                ]);
+                throw $e;
             }
             self::finishFailed($tenantId, $runId, $e->getMessage());
             throw $e;

@@ -122,7 +122,7 @@ export const SystemInstructionsView: React.FC<SystemInstructionsViewProps> = ({
             <span>Structured Instruction Builder</span>
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
-            Edit the tenant-owned responder and Planner rules. Server-side permission and tenant-isolation checks remain enforced during execution.
+            Shared commerce behavior is inherited from Platform Console. Set this tenant’s business details, communication preferences, and customer-handling policies here.
           </p>
         </div>
 
@@ -138,8 +138,8 @@ export const SystemInstructionsView: React.FC<SystemInstructionsViewProps> = ({
 
       <div className="bg-white rounded-3xl border border-indigo-200/80 p-5 sm:p-6 shadow-xs space-y-4">
         <div>
-          <h3 className="text-xs font-semibold text-slate-900">Planner Prompt Rules</h3>
-          <p className="text-xs text-slate-500 mt-1">Each field is stored with this tenant’s instructions and compiled into a compact Planner system message. Save and publish to apply it.</p>
+          <h3 className="text-xs font-semibold text-slate-900">Tenant-specific workflow rules</h3>
+          <p className="text-xs text-slate-500 mt-1">These are tenant-owned settings for workflows that use task planning. They do not replace the shared instructions maintained by your platform administrator.</p>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {([

@@ -86,7 +86,7 @@ final class GeminiProvider implements ConcurrentLLMProvider
         }
         if ($system !== '') $body['systemInstruction'] = ['parts' => [['text' => $system]]];
 
-        return ['url' => rtrim($this->endpointUrl, '/') . "/v1beta/models/{$model}:generateContent?key=" . urlencode($this->apiKey), 'body' => $body, 'headers' => [], 'timeout' => 45];
+        return ['url' => rtrim($this->endpointUrl, '/') . "/v1beta/models/{$model}:generateContent?key=" . urlencode($this->apiKey), 'body' => $body, 'headers' => [], 'timeout' => max(3, min(45, (int) ($opts['timeoutSeconds'] ?? 45)))];
     }
 
     private function contentParts(mixed $content): array

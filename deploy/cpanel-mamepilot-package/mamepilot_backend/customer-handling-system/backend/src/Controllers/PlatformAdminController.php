@@ -442,12 +442,14 @@ final class PlatformAdminController
     // ------------------------------------------------------ global pipeline
     public static function globalPipeline(Request $req): void
     {
+        if (!$req->auth->isSuperAdmin()) Response::forbidden('Platform Console access is restricted to platform administrators.');
         $rows = Database::fetchAll('SELECT * FROM global_pipeline_layers ORDER BY layer_order');
         Response::json(['layers' => array_map([self::class, 'shapeGlobalLayer'], $rows)]);
     }
 
     public static function updateGlobalLayer(Request $req): void
     {
+        if (!$req->auth->isSuperAdmin()) Response::forbidden('Platform Console access is restricted to platform administrators.');
         $row = Database::fetchOne('SELECT * FROM global_pipeline_layers WHERE id = :id', ['id' => $req->params['id']]);
         if (!$row) Response::notFound('Layer not found');
         $data = Validator::sanitizePayload($req->all());

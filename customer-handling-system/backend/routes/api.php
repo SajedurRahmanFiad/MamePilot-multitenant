@@ -27,6 +27,8 @@ return function (Router $r): void {
     $r->get('/overview/test-agent/jobs/{id}', [OverviewController::class, 'testAgentJobStatus']);
     $r->post('/overview/test-agent/jobs/{id}/cancel', [OverviewController::class, 'cancelTestAgentJob']);
     $r->post('/overview/test-agent/stream', [OverviewController::class, 'streamTestAgent']);
+    $r->get('/platform/global-pipeline', [PlatformAdminController::class, 'globalPipeline']);
+    $r->patch('/platform/global-pipeline/{id}', [PlatformAdminController::class, 'updateGlobalLayer']);
     $r->post('/overview/test-agent/attachments', [OverviewController::class, 'uploadTestAgentAttachment']);
     $r->delete('/overview/test-agent/attachments/{id}', [OverviewController::class, 'deleteTestAgentAttachment']);
     $r->get('/overview/test-agent/conversations/{id}', [OverviewController::class, 'playgroundConversation']);

@@ -4,6 +4,7 @@ import {
   Cpu,
   Coins,
   Server,
+  Globe,
 } from 'lucide-react';
 import { SubPageNav, SubPageTabItem } from '../components/navigation/SubPageNav';
 import {
@@ -13,6 +14,7 @@ import {
   TenantClient,
   QueueMetrics,
   DeadLetterJob,
+  GlobalPipelineLayer,
 } from '../types/platformAdmin';
 import { api } from '../lib/api';
 import { useApiData } from '../hooks/useApiData';
@@ -23,11 +25,12 @@ import { AIProviderRegistryView } from '../components/platform-admin/AIProviderR
 import { InfrastructureQueuesView } from '../components/platform-admin/InfrastructureQueuesView';
 import { useCurrency } from '../context/CurrencyContext';
 import { useUrlQueryState } from '../hooks/useUrlQueryState';
+import { GlobalPipelineAdminView } from '../components/platform-admin/GlobalPipelineAdminView';
 
 
 export const PlatformAdminPage: React.FC = () => {
   const [activeTab, setActiveTab] = useUrlQueryState<PlatformAdminTab>('tab', 'tenants', [
-    'tenants', 'currencies', 'provider_registry', 'queues',
+    'tenants', 'currencies', 'provider_registry', 'shared_agent_instructions', 'queues',
   ]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -55,12 +58,15 @@ export const PlatformAdminPage: React.FC = () => {
   });
 
   const [models, setModels] = useState<AIProviderModel[]>([]);
+  const [sharedLayers, setSharedLayers] = useState<GlobalPipelineLayer[]>([]);
   const tenantsQ=useApiData<{tenants:TenantClient[]}>('/platform/tenants');
   const providersQ=useApiData<{models:AIProviderModel[]}>('/platform/providers');
   const supportQ=useApiData<{session:SupportSessionSession|null}>('/platform/support-session');
   const queuesQ=useApiData<{metrics:QueueMetrics;deadLetterJobs:DeadLetterJob[]}>('/platform/queues');
+  const sharedPipelineQ=useApiData<{layers:GlobalPipelineLayer[]}>('/platform/global-pipeline');
   useEffect(()=>{if(tenantsQ.data)setTenants(tenantsQ.data.tenants);},[tenantsQ.data]);
   useEffect(()=>{if(providersQ.data)setModels(providersQ.data.models);},[providersQ.data]);
+  useEffect(()=>{if(sharedPipelineQ.data)setSharedLayers(sharedPipelineQ.data.layers);},[sharedPipelineQ.data]);
   useEffect(()=>{setSupportSession(supportQ.data?.session??{isActive:false});},[supportQ.data]);
 
   const handleUpdateTenantCurrency = (tenantId: string, currencyCode: string) => {
@@ -90,6 +96,7 @@ export const PlatformAdminPage: React.FC = () => {
       badge: 'KMS',
       group: 'INFRASTRUCTURE & ORCHESTRATION',
     },
+    { id: 'shared_agent_instructions', label: 'Shared Agent Instructions', icon: Globe, group: 'AI BEHAVIOR' },
     { id:'queues',label:'Queues & Failed Jobs',icon:Server,group:'INFRASTRUCTURE & ORCHESTRATION' },
 
   ];
@@ -211,6 +218,21 @@ export const PlatformAdminPage: React.FC = () => {
               onSetFallback={handleSetFallbackModel}
             />
           )}
+
+          {activeTab === 'shared_agent_instructions' && sharedLayers.length > 0 && (
+            <GlobalPipelineAdminView
+              layers={sharedLayers}
+              availableModels={models}
+              onSaveLayer={(layer) => api.patch(`/platform/global-pipeline/${layer.id}`, layer)
+                .then(({ layer: saved }: { layer: GlobalPipelineLayer }) => {
+                  setSharedLayers((current) => current.map((item) => item.id === saved.id ? saved : item));
+                  sharedPipelineQ.reload();
+                })
+                .catch((error: unknown) => showToast(error instanceof Error ? error.message : 'Could not save shared instructions'))}
+              onShowToast={showToast}
+            />
+          )}
+          {activeTab === 'shared_agent_instructions' && sharedPipelineQ.error && <p className="text-sm text-red-700">{sharedPipelineQ.error}</p>}
 
           {activeTab==='queues' && queuesQ.data && <InfrastructureQueuesView metrics={queuesQ.data.metrics} dlqJobs={queuesQ.data.deadLetterJobs} onRetryDlqJob={id=>api.post(`/platform/queues/dlq/${id}/retry`,{}).then(()=>queuesQ.reload()).catch((e:unknown)=>{showToast(e instanceof Error?e.message:'Could not retry job');})} onDismissDlqJob={id=>api.post(`/platform/queues/dlq/${id}/dismiss`,{}).then(()=>queuesQ.reload()).catch((e:unknown)=>showToast(e instanceof Error?e.message:'Could not dismiss job'))}/>}
 

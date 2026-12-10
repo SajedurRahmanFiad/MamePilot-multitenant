@@ -42,7 +42,7 @@ final class OpenAICompatibleProvider implements ConcurrentLLMProvider
         }
         if ($this->label === 'OpenRouter' && $this->reasoningEnabled) $body['reasoning'] = ['enabled' => true];
         if ($this->label === 'OpenRouter' && str_starts_with(strtolower((string) $model), 'anthropic/')) $body['cache_control'] = ['type' => 'ephemeral'];
-        return ['url' => rtrim($this->endpointUrl, '/') . '/chat/completions', 'body' => $body, 'headers' => ['Authorization: Bearer ' . $this->apiKey], 'timeout' => 45];
+        return ['url' => rtrim($this->endpointUrl, '/') . '/chat/completions', 'body' => $body, 'headers' => ['Authorization: Bearer ' . $this->apiKey], 'timeout' => max(3, min(45, (int) ($opts['timeoutSeconds'] ?? 45)))];
     }
 
     private function message(array $message): array

@@ -62,12 +62,15 @@ final class ProductImageDescriptionService
         }
 
         [$provider, $modelId] = AgentRegistry::providerFor('attachment_understanding');
-        $schemaJson = json_encode($config['outputSchema'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        $system = trim((string) $config['systemPrompt'])
-            . "\n\n[Product gallery visual evidence contract]\nThis task is a visual-only catalog gallery review. Inspect every supplied image carefully and return an unusually detailed, well-structured account of what is plainly visible. Record visible object shapes, colors, components, labels, printed words and numbers, packaging, arrangement, controls, markings, and differences between views when clear. Transcribe text only when legible and preserve its visible spelling. Explicitly say when a feature or text is unclear. Do not identify a model, capability, material, size, contents, condition, authenticity, compatibility, intended use, or function unless that fact is literally and clearly shown in the image. Do not infer, assume, predict, complete obscured text, or use product names or outside knowledge to fill gaps. Separate direct visual observations from uncertainty. The compiled text will be used to search products; unsupported guesses can create incorrect product matches. Return only the configured JSON schema: " . $schemaJson;
+        $layers = AgentConfigService::promptPipelineLayers($tenantId, 'image_processing');
+        $system = trim(implode("\n\n", array_values(array_filter(array_map(
+            static fn(array $layer): string => trim((string) ($layer['systemPrompt'] ?? '')),
+            $layers,
+        )))));
+        if ($system === '') throw new RuntimeException('Shared image understanding instructions are not configured in Platform Console.');
         $userParts = [[
             'type' => 'text',
-            'text' => json_encode(['attachmentIds' => array_column($media, 'id'), 'taskPrompt' => 'Inspect the complete product image gallery. Return one detailed description for each supplied image and preserve all clearly visible identifying information.'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            'text' => json_encode(['attachmentIds' => array_column($media, 'id')], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         ]];
         foreach ($media as $file) $userParts[] = ['type' => 'media', 'mimeType' => $file['mimeType'], 'fileName' => $file['name'], 'base64' => base64_encode($file['bytes'])];
         $messages = [['role' => 'system', 'content' => $system], ['role' => 'user', 'content' => $userParts]];
