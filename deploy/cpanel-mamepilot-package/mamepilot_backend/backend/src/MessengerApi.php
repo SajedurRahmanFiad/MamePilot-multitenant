@@ -743,8 +743,11 @@ final class MessengerApi extends BaseService
             $message = $event['message'];
             $mid = trim((string) ($message['mid'] ?? ''));
             if ($mid === '') $mid = 'event_' . hash('sha256', $this->jsonEncode($event) ?? serialize($event));
-            if ($this->database->fetchOne('SELECT id FROM messenger_messages WHERE mid = :mid LIMIT 1', [':mid' => $mid]) !== null) return false;
             $attachments = array_values(array_filter((array) ($message['attachments'] ?? []), 'is_array'));
+            $existing = $this->database->fetchOne('SELECT * FROM messenger_messages WHERE mid = :mid LIMIT 1', [':mid' => $mid]);
+            if ($existing !== null) {
+                return $this->enrichExistingImageMessage($existing, $attachments, $isEcho ? 'outbound' : 'inbound');
+            }
             $primary = $attachments[0] ?? [];
             $type = trim((string) ($primary['type'] ?? '')) ?: (!empty($message['sticker_id']) ? 'sticker' : (!empty($message['quick_reply']) ? 'quick_reply' : 'text'));
             $attachmentUrl = (string) ($primary['payload']['url'] ?? '');
@@ -819,6 +822,41 @@ final class MessengerApi extends BaseService
             $this->touchConversation($contact, $text, $type, $at, true);
             return true;
         }
+        return false;
+    }
+
+    private function enrichExistingImageMessage(array $existing, array $attachments, string $direction): bool
+    {
+        if (($existing['direction'] ?? '') !== $direction || trim((string) ($existing['attachment_url'] ?? '')) !== '') return false;
+
+        foreach ($attachments as $attachment) {
+            if (strtolower((string) ($attachment['type'] ?? '')) !== 'image') continue;
+            $payload = is_array($attachment['payload'] ?? null) ? $attachment['payload'] : [];
+            $url = trim((string) ($payload['url'] ?? ''));
+            if ($url === '') continue;
+
+            $storedAttachments = (string) ($existing['attachments_json'] ?? '');
+            $hasStoredAttachments = $storedAttachments !== '' && $storedAttachments !== '[]';
+            $this->database->execute(
+                'UPDATE messenger_messages
+                 SET attachment_url = :url,
+                     attachment_id = COALESCE(NULLIF(attachment_id, \'\'), :attachment_id),
+                     media_mime_type = COALESCE(NULLIF(media_mime_type, \'\'), :mime),
+                     attachments_json = :attachments,
+                     updated_at = :updated
+                 WHERE id = :id AND (attachment_url IS NULL OR attachment_url = \'\')',
+                [
+                    ':url' => $url,
+                    ':attachment_id' => trim((string) ($payload['attachment_id'] ?? '')) ?: null,
+                    ':mime' => trim((string) ($payload['mime_type'] ?? '')) ?: null,
+                    ':attachments' => $hasStoredAttachments ? $storedAttachments : $this->jsonEncode($attachments),
+                    ':updated' => $this->database->nowUtc(),
+                    ':id' => $existing['id'],
+                ]
+            );
+            return true;
+        }
+
         return false;
     }
 
@@ -947,20 +985,6 @@ final class MessengerApi extends BaseService
                 }
             }
         }
-        if ($baseName === 'mamepilot-permission-test') {
-            $probe = $this->jsonEncode([
-                'sapi' => PHP_SAPI,
-                'script' => (string) ($_SERVER['SCRIPT_FILENAME'] ?? ''),
-                'documentRoot' => (string) ($_SERVER['DOCUMENT_ROOT'] ?? ''),
-                'directories' => $directories,
-                'messageAt' => $messageAt,
-                'bestPath' => $bestPath,
-                'bestDifference' => $bestDifference,
-            ]);
-            if ($probe !== false && file_put_contents('/tmp/mamepilot-messenger-image-probe.log', $probe . PHP_EOL, FILE_APPEND | LOCK_EX) === false) {
-                error_log('[MessengerImageProbe] Could not write the temporary image lookup diagnostic.');
-            }
-        }
         if ($bestPath === '') return ['', ''];
 
         $mime = (new \finfo(FILEINFO_MIME_TYPE))->file($bestPath);
@@ -983,17 +1007,6 @@ final class MessengerApi extends BaseService
         }
         $type = strtolower(trim((string) ($row['message_type'] ?? '')));
         $mime = trim((string) ($row['media_mime_type'] ?? ''));
-        if (strtolower(trim((string) ($row['file_name'] ?? ''))) === 'mamepilot-permission-test.png') {
-            $probe = $this->jsonEncode([
-                'type' => $type,
-                'direction' => (string) ($row['direction'] ?? ''),
-                'mime' => $mime,
-                'attachmentUrl' => (string) ($row['attachment_url'] ?? ''),
-            ]);
-            if ($probe !== false && file_put_contents('/tmp/mamepilot-messenger-image-probe.log', $probe . PHP_EOL, FILE_APPEND | LOCK_EX) === false) {
-                error_log('[MessengerImageProbe] Could not write the temporary resolver diagnostic.');
-            }
-        }
         if ($type !== 'image' && $imageIndex === null && !str_starts_with(strtolower($mime), 'image/')) return $row;
 
         $attachmentId = trim((string) ($row['attachment_id'] ?? ''));
