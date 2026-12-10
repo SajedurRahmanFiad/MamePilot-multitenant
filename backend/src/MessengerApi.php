@@ -927,17 +927,24 @@ final class MessengerApi extends BaseService
         $baseName = $this->sanitizeFileName(pathinfo($fileName, PATHINFO_FILENAME));
         if ($fileName === '' || $messageAt === false || $baseName === '') return ['', ''];
 
-        $directory = $this->uploadPublicPath('messenger');
-        if (!is_dir($directory)) return ['', ''];
+        $directories = [$this->uploadPublicPath('messenger')];
+        $projectRoot = dirname(dirname(__DIR__));
+        $deploymentPublicRoot = dirname($projectRoot) . DIRECTORY_SEPARATOR . 'public';
+        $directories[] = $deploymentPublicRoot . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR
+            . str_replace('/', DIRECTORY_SEPARATOR, $this->uploadRelativePath('messenger'));
+        $directories = array_values(array_unique($directories));
         $bestPath = '';
         $bestDifference = 601;
-        foreach (new \DirectoryIterator($directory) as $entry) {
-            if (!$entry->isFile() || !str_starts_with($entry->getFilename(), $baseName . '-')) continue;
-            if (!in_array(strtolower($entry->getExtension()), ['gif', 'jpeg', 'jpg', 'png', 'webp'], true)) continue;
-            $difference = abs($entry->getMTime() - $messageAt);
-            if ($difference < $bestDifference) {
-                $bestPath = $entry->getPathname();
-                $bestDifference = $difference;
+        foreach ($directories as $directory) {
+            if (!is_dir($directory)) continue;
+            foreach (new \DirectoryIterator($directory) as $entry) {
+                if (!$entry->isFile() || !str_starts_with($entry->getFilename(), $baseName . '-')) continue;
+                if (!in_array(strtolower($entry->getExtension()), ['gif', 'jpeg', 'jpg', 'png', 'webp'], true)) continue;
+                $difference = abs($entry->getMTime() - $messageAt);
+                if ($difference < $bestDifference) {
+                    $bestPath = $entry->getPathname();
+                    $bestDifference = $difference;
+                }
             }
         }
         if ($bestPath === '') return ['', ''];
