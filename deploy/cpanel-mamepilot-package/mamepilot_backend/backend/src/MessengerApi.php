@@ -1252,6 +1252,31 @@ final class MessengerApi extends BaseService
         $now = $this->database->nowUtc();
         $existing = $this->database->fetchOne('SELECT * FROM messenger_messages WHERE mid = :mid LIMIT 1', [':mid' => $mid]);
         if ($existing !== null) {
+            $enrichment = [];
+            foreach ([
+                'attachment_url' => $url,
+                'attachment_id' => $attachmentId,
+                'media_mime_type' => $mime,
+                'file_name' => $fileName,
+            ] as $column => $value) {
+                if (trim((string) ($existing[$column] ?? '')) === '' && trim((string) ($value ?? '')) !== '') {
+                    $enrichment[$column] = $value;
+                }
+            }
+            if ($enrichment !== []) {
+                $assignments = [];
+                $bindings = [':id' => $existing['id'], ':updated' => $now];
+                foreach ($enrichment as $column => $value) {
+                    $assignments[] = $column . ' = :' . $column;
+                    $bindings[':' . $column] = $value;
+                    $existing[$column] = $value;
+                }
+                $this->database->execute(
+                    'UPDATE messenger_messages SET ' . implode(', ', $assignments) . ', updated_at = :updated WHERE id = :id',
+                    $bindings
+                );
+                $existing['updated_at'] = $now;
+            }
             $this->touchConversation($contact, $text !== '' ? $text : $this->attachmentPreview($type), $type, $now, false);
             return $existing;
         }
