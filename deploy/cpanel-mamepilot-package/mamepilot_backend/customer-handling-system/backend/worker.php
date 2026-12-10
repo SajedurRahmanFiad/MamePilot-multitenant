@@ -56,7 +56,11 @@ do {
          WHERE status = 'running' AND ((kind = 'playground_orchestration' AND locked_at < :playground_stale) OR (kind <> 'playground_orchestration' AND locked_at < :regular_stale))"
             . ($playgroundOnly ? " AND kind = 'playground_orchestration'" : '')
             . ($regularOnly ? " AND kind <> 'playground_orchestration'" : ''),
-        ['playground_stale' => date('Y-m-d H:i:s', time() - 3600), 'regular_stale' => date('Y-m-d H:i:s', time() - 600)]
+        // Playground work can outlive a worker restart. Reclaim abandoned
+        // locks promptly; active runs refresh locked_at at each model/tool
+        // activity checkpoint. A one-hour lease left the UI spinning after
+        // npm/dev workers were restarted.
+        ['playground_stale' => date('Y-m-d H:i:s', time() - 300), 'regular_stale' => date('Y-m-d H:i:s', time() - 600)]
     );
 
     if (!$playgroundOnly) {

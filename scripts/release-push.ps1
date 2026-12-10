@@ -204,7 +204,7 @@ $null = Invoke-VpsCommand "cd $vpsSource/customer-handling-system && if [ ! -d n
 
 Write-Host 'Publishing frontend files while preserving uploads...'
 $null = Invoke-VpsCommand "cd $vpsSource && test -w $vpsPublic && test -d customer-handling-system/dist && rsync -a --delete --exclude=uploads/ --exclude=customer-handling/ $vpsSource/dist/ $vpsPublic/"
-$null = Invoke-VpsCommand "mkdir -p $vpsPublic/customer-handling/api && rsync -a --delete --exclude=api/ $vpsSource/customer-handling-system/dist/ $vpsPublic/customer-handling/ && cp $vpsSource/deploy/cpanel-template/public_html/customer-handling/.htaccess $vpsPublic/customer-handling/.htaccess && cp $vpsSource/deploy/cpanel-template/public_html/customer-handling/api/index.php $vpsPublic/customer-handling/api/index.php"
+$null = Invoke-VpsCommand "mkdir -p $vpsPublic/api $vpsPublic/customer-handling/api && cp $vpsSource/deploy/cpanel-template/public_html/api/app-root.php $vpsPublic/api/app-root.php && rsync -a --delete --exclude=api/ $vpsSource/customer-handling-system/dist/ $vpsPublic/customer-handling/ && cp $vpsSource/deploy/cpanel-template/public_html/customer-handling/.htaccess $vpsPublic/customer-handling/.htaccess && cp $vpsSource/deploy/cpanel-template/public_html/customer-handling/api/index.php $vpsPublic/customer-handling/api/index.php"
 $null = Invoke-VpsRootCommand "cd $vpsSource && bash scripts/ensure-vps-customer-handling-nginx.sh"
 
 Write-Host 'Applying central and tenant database schema updates...'
@@ -215,7 +215,11 @@ $health = Invoke-VpsCommand 'curl -fsS https://app.fiad.me/api/?action=health'
 if ($health -notmatch '"ok"\s*:\s*true') {
   throw "The VPS health endpoint did not report success: $health"
 }
-$customerHandlingHealth = Invoke-VpsCommand 'curl -fsS https://app.fiad.me/customer-handling/api/health'
+$tenantHost = (Invoke-VpsCommand "cd $vpsSource && php backend/bin/active_tenant_hostname.php").Trim()
+if ($tenantHost -notmatch '^[A-Za-z0-9.-]+$') {
+  throw "Could not determine a valid active tenant hostname for the Customer Handling health check: $tenantHost"
+}
+$customerHandlingHealth = Invoke-VpsCommand "curl -fsS --max-time 15 https://$tenantHost/customer-handling/api/health"
 if ($customerHandlingHealth -notmatch '"ok"\s*:\s*true') {
   throw "The Customer Handling API health endpoint did not report success: $customerHandlingHealth"
 }
