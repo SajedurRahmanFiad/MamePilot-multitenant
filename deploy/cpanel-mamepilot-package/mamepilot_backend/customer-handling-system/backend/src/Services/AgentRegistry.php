@@ -146,15 +146,13 @@ final class AgentRegistry
             if ($id === 'customer_management') self::ensureCustomerManagementDefinition($default);
             if ($id === 'primary_conversation_agent') self::ensureAttachmentPrimaryGuidance();
         }
-        // Keep the configured global retry allowance at five retries after the
-        // initial call, while preserving all unrelated specialist settings.
+        // Keep structured model output resilient to temporary provider and
+        // formatting failures, while preserving unrelated specialist settings.
         foreach (Database::fetchAll('SELECT agent_id, settings FROM global_agent_specialists') as $row) {
             $settings = Database::decodeJson($row['settings'] ?? null) ?: [];
             $defaultSettings = self::defaults()[$row['agent_id']]['settings'] ?? [];
             foreach ($defaultSettings as $key => $value) if (!array_key_exists($key, $settings)) $settings[$key] = $value;
-            if (!array_key_exists('maxRetries', $settings) || (int) $settings['maxRetries'] < 5 || (int) $settings['maxRetries'] > 5) {
-                $settings['maxRetries'] = 5;
-            }
+            $settings['maxRetries'] = max(8, min(10, (int) ($settings['maxRetries'] ?? 8)));
             if (Database::json($settings) !== (string) ($row['settings'] ?? '')) Database::update('global_agent_specialists', ['settings' => Database::json($settings)], 'agent_id = :a', ['a' => $row['agent_id']]);
         }
         self::$defaultsEnsured = true;
@@ -511,7 +509,7 @@ final class AgentRegistry
                 'canRunIndependently' => $id !== 'product_facts',
                 'requires' => $id === 'product_facts' ? ['product_ids'] : [],
                 'maxProductIds' => $id === 'product_facts' ? (int) ($agent['settings']['maxProducts'] ?? 5) : null,
-                'maxRetries' => (int) ($agent['settings']['maxRetries'] ?? 5), 'timeoutSeconds' => null,
+                'maxRetries' => (int) ($agent['settings']['maxRetries'] ?? 8), 'timeoutSeconds' => null,
             ];
         }
         return $out;
@@ -582,7 +580,7 @@ final class AgentRegistry
             'conversation_summarizer' => ['maxSentences' => ['int', 1, 2]],
         ][$id];
         if (in_array($id, ['product_discovery', 'business_knowledge', 'customer_orders', 'delivery', 'business_settings', 'attachment_understanding', 'customer_management'], true)) $rules['clarificationConfidenceThreshold'] = ['float', 0, 1];
-        $rules['maxRetries'] = ['int', 0, 5];
+        $rules['maxRetries'] = ['int', 0, 10];
         $next = $current;
         foreach ($settings as $key => $value) {
             if ($key === 'restrictedWriteTools' && $id === 'primary_conversation_agent') {
@@ -712,8 +710,21 @@ final class AgentRegistry
     /** Retry transient/provider and malformed structured responses with an explicit repair instruction. */
     public static function completeStructuredWithRetry(string $agentId, LLMProvider $provider, array $messages, array $options, ?callable $onActivity = null, int $maxAttempts = 3, ?array $schemaOverride = null): array
     {
-        $maxAttempts = max(1, min(6, $maxAttempts));
+        // Eight retries after the first request (nine total) allows transient
+        // provider errors and malformed responses to recover without allowing
+        // unbounded model calls.
+        $maxAttempts = max(1, min(11, $maxAttempts));
+        $formatContract = 'Structured response contract: return exactly one complete JSON object matching the supplied schema. Output the raw JSON object only. Do not wrap it in Markdown or JSON code fences, do not prefix or suffix it with commentary, and do not return a JSON-encoded string or a top-level array. Use valid JSON strings, commas, quotes, booleans, and null.';
         $workingMessages = $messages;
+        $systemIndex = null;
+        foreach ($workingMessages as $index => $message) {
+            if (($message['role'] ?? '') === 'system') { $systemIndex = $index; break; }
+        }
+        if ($systemIndex !== null) {
+            $workingMessages[$systemIndex]['content'] = rtrim((string) ($workingMessages[$systemIndex]['content'] ?? '')) . "\n\n" . $formatContract;
+        } else {
+            array_unshift($workingMessages, ['role' => 'system', 'content' => $formatContract]);
+        }
         $attemptOptions = $options;
         unset($attemptOptions['maxTokens'], $attemptOptions['max_tokens'], $attemptOptions['maxOutputTokens'], $attemptOptions['max_output_tokens']);
         if ($schemaOverride !== null) $attemptOptions['responseSchema'] = $schemaOverride;
@@ -757,11 +768,11 @@ final class AgentRegistry
     }
 
     /** Convert the persisted retry count (retries after the first call) to bounded attempts. */
-    public static function structuredAttempts(string $agentId, int $fallback = 5): int
+    public static function structuredAttempts(string $agentId, int $fallback = 8): int
     {
         $settings = self::get($agentId)['settings'] ?? [];
         $retries = $settings['maxRetries'] ?? $fallback;
-        return max(1, min(6, (int) $retries + 1));
+        return max(1, min(11, (int) $retries + 1));
     }
 
     /** Run independent specialist model calls together, retrying each failed result separately. */
@@ -815,7 +826,7 @@ final class AgentRegistry
             }
             $retryMessages = $call['messages'];
             if (is_string($batchCompletion['text'] ?? null) && $batchCompletion['text'] !== '') {
-                $retryMessages[] = ['role' => 'user', 'content' => 'Your previous output failed structured validation: ' . mb_substr((string) $failure, 0, 180) . '. Correct it and return exactly one complete JSON object matching the same schema.'];
+                $retryMessages[] = ['role' => 'user', 'content' => 'Your previous output failed structured validation: ' . mb_substr((string) $failure, 0, 180) . '. Correct it and return exactly one complete raw JSON object matching the same schema. Do not use Markdown fences, prefixes, suffixes, or commentary.'];
             }
             self::retryActivity($onActivity, ['agentId' => $agentId, 'provider' => $call['provider']->name(), 'status' => 'retrying', 'attempt' => 1, 'maxAttempts' => self::structuredAttempts($agentId), 'modelId' => $call['options']['model'] ?? null, 'tokenUsage' => self::tokenUsage($batchCompletion), 'request' => AgentTrace::redact(['messages' => $call['messages'], 'options' => $call['options']]), 'error' => mb_substr((string) $failure, 0, 240), 'message' => 'This task failed independently; retrying it without cancelling completed or running specialists.']);
             try {
@@ -922,7 +933,7 @@ final class AgentRegistry
         $outputSchema = Database::decodeJson($row['output_schema']) ?: ['type' => 'object', 'properties' => []];
         $inputSchema = Database::decodeJson($row['input_schema']) ?: ['type' => 'object', 'properties' => []];
         $systemPrompt = (string) $row['system_prompt'];
-        $agentSettings = array_replace(['maxRetries' => 5], self::defaults()[$row['agent_id']]['settings'] ?? [], Database::decodeJson($row['settings']) ?: []);
+        $agentSettings = array_replace(['maxRetries' => 8], self::defaults()[$row['agent_id']]['settings'] ?? [], Database::decodeJson($row['settings']) ?: []);
         $clarificationSpecialists = ['product_discovery', 'business_knowledge', 'customer_orders', 'delivery', 'business_settings', 'attachment_understanding'];
         if (in_array($row['agent_id'], $clarificationSpecialists, true)) {
             $clarificationProperties = [

@@ -4,8 +4,8 @@ declare(strict_types=1);
 /** Shared primary-agent runtime for live conversations and Playground. */
 final class AgentPlaygroundToolAgent
 {
-    private const MAX_ITERATIONS = 6;
-    private const MAX_TOOL_CALLS = 8;
+    private const MAX_ITERATIONS = 10;
+    private const MAX_TOOL_CALLS = 12;
     private const PLAYGROUND_TOOLS = [
         'search_products',
         'search_customers',
@@ -413,15 +413,19 @@ final class AgentPlaygroundToolAgent
     {
         $lastError = null;
         foreach ($providers as $candidate) {
-            try {
-                $options['model'] = $candidate['modelId'];
-                $options['timeoutSeconds'] = max(3, (int) ($options['timeoutSeconds'] ?? 18));
-                $completion = $candidate['provider']->complete($messages, $options);
-                $calls = array_filter((array) ($completion['toolCalls'] ?? []), 'is_array');
-                if ($calls !== [] || trim((string) ($completion['text'] ?? '')) !== '') return $completion;
-                $lastError = new RuntimeException('The model returned neither a reply nor a tool call.');
-            } catch (Throwable $error) {
-                $lastError = $error;
+            // Retry the selected provider twice before falling back. Empty
+            // completions are treated like transient provider failures.
+            for ($attempt = 1; $attempt <= 3; $attempt++) {
+                try {
+                    $options['model'] = $candidate['modelId'];
+                    $options['timeoutSeconds'] = max(3, (int) ($options['timeoutSeconds'] ?? 18));
+                    $completion = $candidate['provider']->complete($messages, $options);
+                    $calls = array_filter((array) ($completion['toolCalls'] ?? []), 'is_array');
+                    if ($calls !== [] || trim((string) ($completion['text'] ?? '')) !== '') return $completion;
+                    $lastError = new RuntimeException('The model returned neither a reply nor a tool call.');
+                } catch (Throwable $error) {
+                    $lastError = $error;
+                }
             }
         }
         throw new RuntimeException('All configured Primary Agent models returned an empty response or failed to complete the request.', 0, $lastError);

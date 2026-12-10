@@ -46,7 +46,9 @@ final class AgentPlaygroundJobService
 
                 $runId = self::uuid();
                 $assistantMessageId = self::uuid();
-                $queueJobId = JobDispatcher::dispatch('playground_orchestration', ['runId' => $runId], $tenantId, 1, null, 2);
+                // A Playground orchestration can recover from a short provider
+                // outage. Writes use stable idempotency keys across these retries.
+                $queueJobId = JobDispatcher::dispatch('playground_orchestration', ['runId' => $runId], $tenantId, 1, null, 4);
                 $messages = self::insertUserMessage($messages, '', $userMessageId, $question, $attachments, false);
                 $messages[] = ['id' => $assistantMessageId, 'role' => 'assistant', 'text' => '', 'activity' => [], 'activityOpen' => true, 'pending' => true, 'jobId' => $runId];
                 Database::insert('agent_playground_jobs', [
