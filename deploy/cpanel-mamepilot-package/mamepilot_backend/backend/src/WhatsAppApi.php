@@ -474,6 +474,7 @@ final class WhatsAppApi extends BaseService
                  ORDER BY m.message_at ASC, m.id ASC',
                 $bindings
             );
+            $rows = $this->hydrateMissingImages($rows);
             return [
                 'contact' => $this->mapContact($contact),
                 'data' => array_map(fn(array $row): array => $this->mapMessage($row), $rows),
@@ -528,6 +529,7 @@ final class WhatsAppApi extends BaseService
             }
             $rows = array_reverse($rows);
         }
+        if ($rows !== []) $rows = $this->hydrateMissingImages($rows);
         $cursorAt = $updatedAfter;
         $cursorId = $updatedAfterId;
         foreach ($rows as $row) {
@@ -1444,12 +1446,49 @@ final class WhatsAppApi extends BaseService
             $settings = $this->requireConfiguredSettings();
             $metadata = $this->graphRequest('GET', '/' . rawurlencode($mediaId), null, $settings);
             $url = trim((string) ($metadata['url'] ?? ''));
-            if ($url === '' || !function_exists('curl_init')) return null;
+            if ($url === '' || !function_exists('curl_init')) {
+                error_log('[WhatsAppApi] Could not download media: the media URL or cURL support is unavailable.');
+                return null;
+            }
             $handle = curl_init($url); curl_setopt_array($handle, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60, CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $settings['access_token']]]); $bytes = curl_exec($handle); $status = (int) curl_getinfo($handle, CURLINFO_HTTP_CODE); curl_close($handle);
-            if ($bytes === false || $status < 200 || $status >= 300 || !is_string($bytes)) return null;
-            $urlPath = $this->uploadPublicPath('whatsapp'); if (!is_dir($urlPath)) @mkdir($urlPath, 0755, true); $file = $urlPath . DIRECTORY_SEPARATOR . $this->uniqueUploadFilename($this->extensionFromMimeType($mime, $fileName), $fileName); if (file_put_contents($file, $bytes) === false) return null;
+            if ($bytes === false || $status < 200 || $status >= 300 || !is_string($bytes)) {
+                error_log('[WhatsAppApi] Could not download media bytes; Graph API returned HTTP ' . $status . '.');
+                return null;
+            }
+            $urlPath = $this->uploadPublicPath('whatsapp'); if (!is_dir($urlPath) && !mkdir($urlPath, 0755, true) && !is_dir($urlPath)) throw new RuntimeException('Could not create the WhatsApp media upload directory.');
+            $file = $urlPath . DIRECTORY_SEPARATOR . $this->uniqueUploadFilename($this->extensionFromMimeType($mime, $fileName), $fileName);
+            if (file_put_contents($file, $bytes) === false) throw new RuntimeException('Could not save the downloaded WhatsApp media.');
             return '/uploads/' . $this->uploadRelativePath('whatsapp') . '/' . basename($file);
-        } catch (\Throwable $exception) { return null; }
+        } catch (\Throwable $exception) {
+            error_log('[WhatsAppApi] Could not download media: ' . $exception->getMessage());
+            return null;
+        }
+    }
+
+    /** @param array<int, array<string, mixed>> $rows
+     *  @return array<int, array<string, mixed>>
+     */
+    private function hydrateMissingImages(array $rows): array
+    {
+        foreach ($rows as $index => $row) {
+            $mediaId = trim((string) ($row['media_id'] ?? ''));
+            $mediaUrl = trim((string) ($row['media_url'] ?? ''));
+            $mime = strtolower(trim((string) ($row['media_mime_type'] ?? '')));
+            if ($mediaId === '' || $mediaUrl !== '' || (($row['message_type'] ?? '') !== 'image' && !str_starts_with($mime, 'image/'))) continue;
+
+            $mime = str_starts_with($mime, 'image/') ? $mime : 'image/jpeg';
+            $fileName = trim((string) ($row['file_name'] ?? '')) ?: 'whatsapp-image.jpg';
+            $localUrl = $this->downloadMedia($mediaId, $mime, $fileName);
+            if ($localUrl === null) continue;
+
+            $this->database->execute(
+                'UPDATE whatsapp_messages SET media_url = :media_url, media_mime_type = :mime WHERE id = :id AND (media_url IS NULL OR media_url = \'\')',
+                [':media_url' => $localUrl, ':mime' => $mime, ':id' => (string) ($row['id'] ?? '')]
+            );
+            $rows[$index]['media_url'] = $localUrl;
+            $rows[$index]['media_mime_type'] = $mime;
+        }
+        return $rows;
     }
 
     /** @return array<string, mixed> */
