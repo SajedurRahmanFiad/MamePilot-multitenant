@@ -948,7 +948,7 @@ final class MessengerApi extends BaseService
             }
         }
         if ($baseName === 'mamepilot-permission-test') {
-            error_log('[MessengerImageProbe] ' . $this->jsonEncode([
+            $probe = $this->jsonEncode([
                 'sapi' => PHP_SAPI,
                 'script' => (string) ($_SERVER['SCRIPT_FILENAME'] ?? ''),
                 'documentRoot' => (string) ($_SERVER['DOCUMENT_ROOT'] ?? ''),
@@ -956,7 +956,10 @@ final class MessengerApi extends BaseService
                 'messageAt' => $messageAt,
                 'bestPath' => $bestPath,
                 'bestDifference' => $bestDifference,
-            ]));
+            ]);
+            if ($probe !== false && file_put_contents('/tmp/mamepilot-messenger-image-probe.log', $probe . PHP_EOL, FILE_APPEND | LOCK_EX) === false) {
+                error_log('[MessengerImageProbe] Could not write the temporary image lookup diagnostic.');
+            }
         }
         if ($bestPath === '') return ['', ''];
 
@@ -981,12 +984,15 @@ final class MessengerApi extends BaseService
         $type = strtolower(trim((string) ($row['message_type'] ?? '')));
         $mime = trim((string) ($row['media_mime_type'] ?? ''));
         if (strtolower(trim((string) ($row['file_name'] ?? ''))) === 'mamepilot-permission-test.png') {
-            error_log('[MessengerImageProbe] resolver ' . $this->jsonEncode([
+            $probe = $this->jsonEncode([
                 'type' => $type,
                 'direction' => (string) ($row['direction'] ?? ''),
                 'mime' => $mime,
                 'attachmentUrl' => (string) ($row['attachment_url'] ?? ''),
-            ]));
+            ]);
+            if ($probe !== false && file_put_contents('/tmp/mamepilot-messenger-image-probe.log', $probe . PHP_EOL, FILE_APPEND | LOCK_EX) === false) {
+                error_log('[MessengerImageProbe] Could not write the temporary resolver diagnostic.');
+            }
         }
         if ($type !== 'image' && $imageIndex === null && !str_starts_with(strtolower($mime), 'image/')) return $row;
 
