@@ -546,7 +546,39 @@ final class MessengerApi extends BaseService
         $storedMime = $localUrl !== '' ? $uploadMime : $mime;
         if (!$asDocument && $localUrl !== '' && str_starts_with($uploadMime, 'image/') && preg_match('/\.webp(?:[?#]|$)/i', $localUrl) === 1) $storedMime = 'image/webp';
         try {
-            return $this->mapMessage($this->storeOutboundMessage($contact, $mid, $type, '', $storedUrl !== '' ? $storedUrl : null, $attachmentId, $storedMime, 'sent', $user['id'] ?? null, $replyToMid, $fileName, ['fileSize' => strlen($bytes), 'isDocument' => $asDocument]));
+            $row = $this->storeOutboundMessage($contact, $mid, $type, '', $storedUrl !== '' ? $storedUrl : null, $attachmentId, $storedMime, 'sent', $user['id'] ?? null, $replyToMid, $fileName, ['fileSize' => strlen($bytes), 'isDocument' => $asDocument]);
+            if ($storedUrl !== '') {
+                $attachments = $type === 'image' ? [[
+                    'type' => 'image',
+                    'payload' => [
+                        'url' => $storedUrl,
+                        'attachment_id' => $attachmentId,
+                        'mime_type' => $storedMime,
+                    ],
+                ]] : null;
+                $this->database->execute(
+                    'UPDATE messenger_messages SET attachment_url = :url, attachment_id = :attachment_id, media_mime_type = :mime, file_name = :file_name, attachments_json = COALESCE(:attachments, attachments_json), updated_at = :updated WHERE mid = :mid AND contact_id = :contact_id AND direction = :direction',
+                    [
+                        ':url' => $storedUrl,
+                        ':attachment_id' => $attachmentId,
+                        ':mime' => $storedMime,
+                        ':file_name' => $fileName,
+                        ':attachments' => $attachments === null ? null : $this->jsonEncode($attachments),
+                        ':updated' => $this->database->nowUtc(),
+                        ':mid' => $mid,
+                        ':contact_id' => $contact['id'],
+                        ':direction' => 'outbound',
+                    ]
+                );
+                $row = $this->database->fetchOne(
+                    'SELECT * FROM messenger_messages WHERE mid = :mid AND contact_id = :contact_id AND direction = :direction LIMIT 1',
+                    [':mid' => $mid, ':contact_id' => $contact['id'], ':direction' => 'outbound']
+                ) ?? $row;
+                if (trim((string) ($row['attachment_url'] ?? '')) !== $storedUrl) {
+                    throw new RuntimeException('The media was sent, but its local attachment URL could not be saved.');
+                }
+            }
+            return $this->mapMessage($row);
         } catch (\Throwable $exception) {
             error_log('[MessengerApi] Meta accepted outbound media message but local persistence failed: ' . $exception->getMessage());
             $now = $this->database->nowUtc();
