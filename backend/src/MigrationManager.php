@@ -137,7 +137,7 @@ final class MigrationManager
                     $pdo->exec($statement);
                 } catch (\PDOException $e) {
                     $code = (int) ($e->errorInfo[1] ?? $e->getCode());
-                    $safeCodes = [1050, 1051, 1060, 1061, 1062, 1146];
+                    $safeCodes = [1050, 1051, 1060, 1061, 1062, 1091, 1146];
                     if (in_array($code, $safeCodes, true)) {
                         continue;
                     }
@@ -176,6 +176,28 @@ final class MigrationManager
     private function executeCompatibilityStatement(\PDO $pdo, string $statement): bool
     {
         $normalized = preg_replace('/\A(?:\s*--[^\r\n]*(?:\r?\n|$))+/', '', $statement) ?? $statement;
+
+        // Some existing tenant schemas already have the destination columns
+        // without the temporary ch_* source columns. Copy only when those
+        // legacy sources exist; otherwise preserve the tenant's current data.
+        if (preg_match(
+            '/^UPDATE\s+(ch_usage_counters|ch_agent_playground_conversations)\s+SET\s+(.+)$/is',
+            trim($normalized),
+            $copy
+        ) === 1) {
+            $table = $copy[1];
+            $check = $pdo->prepare(
+                'SELECT 1 FROM information_schema.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :table AND COLUMN_NAME = :column LIMIT 1'
+            );
+            $sourceColumns = $table === 'ch_usage_counters'
+                ? ['ch_conversations', 'ch_messages']
+                : ['ch_messages'];
+            foreach ($sourceColumns as $column) {
+                $check->execute([':table' => $table, ':column' => $column]);
+                if ($check->fetchColumn() === false) return true;
+            }
+        }
         if (preg_match(
             "/^\s*CALL\s+sp_add_col\(\s*'((?:''|[^'])*)'\s*,\s*'((?:''|[^'])*)'\s*,\s*'((?:''|[^'])*)'\s*\)\s*$/is",
             $normalized,
