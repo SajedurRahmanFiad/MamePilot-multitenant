@@ -902,6 +902,7 @@ final class MessengerApi extends BaseService
         $mime = trim((string) ($row['media_mime_type'] ?? ''));
         if ($type !== 'image' && $imageIndex === null && !str_starts_with(strtolower($mime), 'image/')) return $row;
 
+        $attachmentId = trim((string) ($row['attachment_id'] ?? ''));
         $storedType = $type;
         $storedUrl = trim((string) ($row['attachment_url'] ?? ''));
         $storedMime = $mime;
@@ -919,6 +920,7 @@ final class MessengerApi extends BaseService
             $eventAttachmentPayload = is_array($eventAttachment['payload'] ?? null) ? $eventAttachment['payload'] : [];
             $url = $url ?: trim((string) ($eventAttachmentPayload['url'] ?? ''));
             $mime = $mime ?: trim((string) ($eventAttachmentPayload['mime_type'] ?? ''));
+            $attachmentId = $attachmentId ?: trim((string) ($eventAttachmentPayload['attachment_id'] ?? ''));
             if ($imageIndex === null) {
                 $attachments[] = $eventAttachment;
                 $imageIndex = array_key_last($attachments);
@@ -948,6 +950,25 @@ final class MessengerApi extends BaseService
                 }
             } catch (\Throwable $exception) {
                 error_log('[MessengerApi] Could not resolve image attachment for ' . (string) ($row['mid'] ?? '') . ': ' . $exception->getMessage());
+            }
+        }
+        if ($url === '' && $attachmentId !== '' && $settings !== null) {
+            try {
+                $response = $this->graphRequest('GET', '/' . rawurlencode($attachmentId), null, $settings, ['fields' => 'id,mime_type,file_url,name']);
+                $url = trim((string) ($response['file_url'] ?? $response['url'] ?? ''));
+                $mime = $mime ?: trim((string) ($response['mime_type'] ?? ''));
+                if ($url !== '') {
+                    $payload['url'] = $url;
+                    if ($mime !== '') $payload['mime_type'] = $mime;
+                    if ($imageIndex === null) {
+                        $attachments[] = ['type' => 'image', 'payload' => $payload];
+                        $imageIndex = array_key_last($attachments);
+                    } else {
+                        $attachments[$imageIndex]['payload'] = $payload;
+                    }
+                }
+            } catch (\Throwable $exception) {
+                error_log('[MessengerApi] Could not resolve image attachment by ID: ' . $exception->getMessage());
             }
         }
         if ($url === '') return $row;
