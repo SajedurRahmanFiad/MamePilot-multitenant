@@ -1,10 +1,10 @@
 {
   "name": "mamepilot",
   "private": true,
-  "version": "0.5.64",
+  "version": "0.5.65",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/dev.mjs",
     "backend:serve": "php -S 127.0.0.1:8001 -t backend/public backend/public/index.php",
     "backend:setup": "php backend/bin/setup.php",
     "backend:tenants:migrate": "php backend/bin/migrate_tenants.php",

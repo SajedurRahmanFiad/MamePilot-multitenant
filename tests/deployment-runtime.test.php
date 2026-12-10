@@ -28,6 +28,17 @@ $packageRouterSource = (string) file_get_contents($root . '/deploy/cpanel-templa
 $releasePackageRouterSource = (string) file_get_contents($root . '/deploy/cpanel-mamepilot-package/public_html/api/index.php');
 $appRootResolverPath = $root . '/deploy/cpanel-template/public_html/api/app-root.php';
 $appRootResolverSource = (string) file_get_contents($appRootResolverPath);
+$customerHandlingApiPath = $root . '/deploy/cpanel-template/public_html/customer-handling/api/index.php';
+$customerHandlingApiSource = (string) file_get_contents($customerHandlingApiPath);
+$customerHandlingHtaccessSource = (string) file_get_contents($root . '/deploy/cpanel-template/public_html/customer-handling/.htaccess');
+$customerHandlingViteSource = (string) file_get_contents($root . '/customer-handling-system/vite.config.ts');
+$customerHandlingApiClientSource = (string) file_get_contents($root . '/customer-handling-system/src/lib/api.ts');
+$customerHandlingAuthContextSource = (string) file_get_contents($root . '/customer-handling-system/src/context/AuthContext.tsx');
+$rootViteSource = (string) file_get_contents($root . '/vite.config.ts');
+$customerHandlingModuleSource = (string) file_get_contents($root . '/customer-handling-system/src/MamePilotModule.tsx');
+$sidebarConfigSource = (string) file_get_contents($root . '/src/sidebarConfig.ts');
+$devLauncherSource = (string) file_get_contents($root . '/scripts/dev.mjs');
+$rootPackage = json_decode((string) file_get_contents($root . '/package.json'), true);
 $publicEnvExamplePath = $root . '/deploy/cpanel-template/public_html/.env.example';
 $publicEnvExampleSource = (string) file_get_contents($publicEnvExamplePath);
 $publicHtaccessSource = (string) file_get_contents($root . '/deploy/cpanel-template/public_html/.htaccess');
@@ -65,6 +76,48 @@ assertDeploymentRuntime(
         && str_contains($publicHtaccessSource, '<FilesMatch "^\\.">')
         && str_contains($updateManagerSource, "['.env', '.env.local']"),
     'The public backend locator must be packaged, protected, and preserved during updates.'
+);
+
+assertDeploymentRuntime(
+    str_contains($packageScriptSource, 'npm run build')
+        && !str_contains($packageScriptSource, 'customer-handling-system\\dist')
+        && str_contains($packageScriptSource, 'customer-handling-system\\backend')
+        && !str_contains($updateManagerSource, "npm ci")
+        && str_contains($updateManagerSource, "npm run build")
+        && str_contains($updateManagerSource, "customer-handling-system")
+        && !str_contains($updateManagerSource, 'customer-handling-system' . DIRECTORY_SEPARATOR . 'node_modules')
+        && !str_contains($updateManagerSource, 'customer-handling-system' . DIRECTORY_SEPARATOR . 'dist')
+        && str_contains($rootViteSource, "'/customer-handling/api'")
+        && str_contains($publicHtaccessSource, 'RewriteRule ^customer-handling/api(?:/.*)?$ customer-handling/api/index.php')
+        && str_contains($publicHtaccessSource, '/#/customer-handling-agent/overview [R=302,L,NE]')
+        && str_contains($publicHtaccessSource, 'RewriteRule ^customer-handling(?:/|$) - [R=404,L]')
+        && str_contains($customerHandlingHtaccessSource, 'RewriteRule ^api(?:/.*)?$ api/index.php')
+        && str_contains($customerHandlingHtaccessSource, 'RewriteRule ^ - [R=404,L]')
+        && str_contains($customerHandlingApiSource, "DIRECTORY_SEPARATOR . 'customer-handling-system'")
+        && str_contains($customerHandlingApiSource, "DIRECTORY_SEPARATOR . 'source'")
+        && str_contains($customerHandlingApiSource, "\$_SERVER['REQUEST_URI'] = \$requestPath")
+        && str_contains($customerHandlingApiClientSource, "const TOKEN_KEY = 'authToken'")
+        && str_contains($sidebarConfigSource, "to: '/customer-handling-agent/overview'")
+        && !str_contains($sidebarConfigSource, "external: true")
+        && str_contains($appSource, 'path="/customer-handling-agent/*"')
+        && str_contains($appSource, '/customer-handling-agent/')
+        && str_contains($appSource, 'if (window.location.hash) return null;')
+        && str_contains($appSource, "return match ? match[1] || 'overview' : null;")
+        && str_contains($customerHandlingModuleSource, "from './pages/AgentPlaygroundPage'")
+        && str_contains($customerHandlingModuleSource, "from './pages/KnowledgePage'")
+        && ($rootPackage['scripts']['dev'] ?? null) === 'node scripts/dev.mjs'
+        && str_contains($devLauncherSource, "customer-handling-system")
+        && !str_contains($devLauncherSource, "customer-handling-system/node_modules/vite/bin/vite.js")
+        && str_contains($devLauncherSource, "customer-handling-system/backend/public/index.php")
+        && str_contains($devLauncherSource, "Customer handling API")
+        && str_contains($devLauncherSource, "Customer handling Playground worker")
+        && str_contains($devLauncherSource, "MAMEPILOT_TENANT_HOST")
+        && str_contains($devLauncherSource, "'--playground'")
+        && str_contains($devLauncherSource, "'--daemon'")
+        && str_contains($customerHandlingAuthContextSource, 'sessionError')
+        && str_contains($customerHandlingAuthContextSource, 'We could not verify your MamePilot session.')
+        && str_contains($updateManagerSource, "customer-handling-system"),
+    'Deployments must serve native Customer Handling Agent pages in MamePilot and keep only its API mounted separately.'
 );
 
 assertDeploymentRuntime(

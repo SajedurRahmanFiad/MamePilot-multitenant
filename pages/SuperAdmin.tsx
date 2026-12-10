@@ -1,4 +1,4 @@
-import React, { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import React, { FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Activity, Bell, Building2, CalendarClock, Check, ChevronDown, ChevronRight, CircleHelp, CreditCard, Eye, Globe2, LayoutDashboard, LoaderCircle, LogOut, Plus, RefreshCw, Search, Send, ShieldCheck, UserRound, Users, X, Settings, Sparkles } from 'lucide-react';
@@ -15,6 +15,9 @@ import MobileActionFab from '../components/MobileActionFab';
 import MobileTableEmptyState from '../components/MobileTableEmptyState';
 import LlmSettingsPanel from '../components/LlmSettingsPanel';
 import type { LlmConfiguration, LlmSettings } from '../types';
+import { SharedToolsActionsPanel } from '../components/platform-admin/SharedToolsActionsPanel';
+import type { SharedToolsSettings } from '../components/platform-admin/SharedToolsActionsPanel';
+import type { AgentTool } from '../customer-handling-system/src/types/tools';
 
 const PLATFORM_TOKEN_KEY = 'mamepilotPlatformToken';
 type Section = 'overview' | 'tenants' | 'tenant-developer' | 'domains' | 'plans' | 'notifications' | 'operations' | 'shared' | 'profile';
@@ -480,12 +483,20 @@ function PlatformNotificationsPanel({ tenants, notificationId, onOpen, onClose }
 }
 
 function SharedPlatformSettingsPanel() {
-  const [key, setKey] = useState<'maintenance' | 'paymentGateway' | 'fraudChecker' | 'email' | 'llms' | 'metaMessaging'>('maintenance');
+  type SharedSettingKey = 'maintenance' | 'paymentGateway' | 'fraudChecker' | 'email' | 'llms' | 'metaMessaging' | 'tools';
+  const [key, setKey] = useState<SharedSettingKey>('maintenance');
   const [values, setValues] = useState<Record<string, unknown>>({});
+  const [llmSettings, setLlmSettings] = useState<LlmSettings>({ configurations: [], assignments: {} as LlmSettings['assignments'], multimodalConfigurations: [], multimodalAssignment: null });
+  const [toolCatalog, setToolCatalog] = useState<AgentTool[]>([]);
+
+  const [sharedAgents, setSharedAgents] = useState<Record<string, Record<string, unknown>>>({});
+  const [loadedKey, setLoadedKey] = useState<SharedSettingKey | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [compressingImage, setCompressingImage] = useState(false);
+  const loadRequestRef = useRef(0);
+  const activeKeyRef = useRef(key);
   const tabs = [
     { id: 'maintenance', label: 'Maintenance' },
     { id: 'llms', label: 'LLMs' },
@@ -493,16 +504,45 @@ function SharedPlatformSettingsPanel() {
     { id: 'fraudChecker', label: 'Fraud Checker' },
     { id: 'email', label: 'Email' },
     { id: 'metaMessaging', label: 'Meta Messaging' },
+    { id: 'tools', label: 'Tools & Actions' },
   ] as const;
-  const labels = { maintenance: 'Maintenance mode', paymentGateway: 'Payment gateway', fraudChecker: 'Fraud checker', email: 'Email configuration', llms: 'Shared LLM settings', metaMessaging: 'Meta messaging' };
+  const labels = { maintenance: 'Maintenance mode', paymentGateway: 'Payment gateway', fraudChecker: 'Fraud checker', email: 'Email configuration', llms: 'Shared LLM settings', metaMessaging: 'Meta messaging', tools: 'Tools & Actions' };
   const load = useCallback(async () => {
+    const requestId = ++loadRequestRef.current;
+    setLoadedKey(null);
+    setError('');
     try {
-      const response = await platformAction<{ settings: Record<string, Record<string, unknown>> }>('fetchPlatformSharedSettings');
-      setValues((key === 'llms' ? response.settings?.llmSettings : response.settings?.[key]) || {});
-      setError('');
-    } catch (err) { setError(err instanceof Error ? err.message : 'Unable to load shared settings.'); }
+      const response = await platformAction<{
+        settings: Record<string, Record<string, unknown>>;
+        customerHandlingToolsCatalog: AgentTool[];
+
+      }>('fetchPlatformSharedSettings');
+      if (requestId !== loadRequestRef.current) return;
+      setToolCatalog(response.customerHandlingToolsCatalog || []);
+
+      setLlmSettings((response.settings?.llmSettings || {}) as unknown as LlmSettings);
+      const savedAgents = ((response.settings?.customerHandlingAgents as { agents?: Record<string, Record<string, unknown>> } | undefined)?.agents) || {};
+      setSharedAgents(savedAgents.primary_conversation_agent ? { primary_conversation_agent: savedAgents.primary_conversation_agent } : {});
+      setValues((key === 'llms' ? response.settings?.llmSettings : key === 'tools' ? response.settings?.customerHandlingTools : response.settings?.[key]) || {});
+      setLoadedKey(key);
+    } catch (err) {
+      if (requestId !== loadRequestRef.current) return;
+      setError(err instanceof Error ? err.message : 'Unable to load shared settings.');
+    }
   }, [key]);
   useEffect(() => { void load(); }, [load]);
+  function selectSetting(nextKey: SharedSettingKey) {
+    if (nextKey === key) {
+      void load();
+      return;
+    }
+    loadRequestRef.current += 1;
+    activeKeyRef.current = nextKey;
+    setLoadedKey(null);
+    setError('');
+    setMessage('');
+    setKey(nextKey);
+  }
   function setField(name: string, value: unknown) { setValues((old) => ({ ...old, [name]: value })); }
   async function save(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError(''); setMessage('');
@@ -528,26 +568,50 @@ function SharedPlatformSettingsPanel() {
     finally { setCompressingImage(false); }
   }
   async function savePlatformLlmSettings(settings: LlmSettings): Promise<LlmSettings> {
+    const requestId = ++loadRequestRef.current;
     const response = await platformAction<{ value: LlmSettings }>('savePlatformSharedSetting', { key: 'llmSettings', value: settings as unknown as Record<string, unknown> });
-    setValues(response.value as unknown as Record<string, unknown>);
+    setLlmSettings(response.value);
+    if (activeKeyRef.current === 'llms' && requestId === loadRequestRef.current) {
+      setValues(response.value as unknown as Record<string, unknown>);
+      setLoadedKey('llms');
+    }
     return response.value;
   }
   async function discoverPlatformLlmModels(configuration: LlmConfiguration): Promise<string[]> {
     const response = await platformAction<{ models: string[] }>('discoverPlatformLlmModels', { configuration });
     return response.models || [];
   }
+  async function saveCustomerHandlingTools(settings: SharedToolsSettings): Promise<SharedToolsSettings> {
+    const requestId = ++loadRequestRef.current;
+    const response = await platformAction<{ value: Record<string, unknown> }>('savePlatformSharedSetting', { key: 'customerHandlingTools', value: settings });
+    if (activeKeyRef.current === 'tools' && requestId === loadRequestRef.current) {
+      setValues(response.value);
+      setLoadedKey('tools');
+    }
+    return response.value as SharedToolsSettings;
+  }
   const input = (name: string, label: string, type = 'text', placeholder = '') => <label key={name} className="block space-y-2"><span className="text-xs font-semibold text-slate-600">{label}</span><input type={type} value={String(values[name] ?? '')} onChange={(event) => setField(name, type === 'number' ? Number(event.target.value) : event.target.value)} placeholder={placeholder} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900 outline-none transition hover:border-slate-300 focus:border-blue-500 focus:ring-4 focus:ring-blue-100" /></label>;
   return <div className="max-w-6xl space-y-6">
     <div className="rounded-2xl border border-blue-100 bg-blue-50/60 p-5 sm:p-6"><div className="flex items-start gap-3"><span className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-blue-700 shadow-sm"><Settings className="h-4 w-4" /></span><div><h2 className="text-lg font-bold tracking-tight text-slate-900">Shared tenant settings</h2><p className="mt-1 max-w-2xl text-sm leading-6 text-slate-600">These values are managed once and applied to every registered tenant domain.</p></div></div></div>
-    <div className="overflow-x-auto border-b border-slate-200"><div className="flex min-w-max gap-1" role="tablist" aria-label="Shared settings tabs">{tabs.map((tab) => <button key={tab.id} role="tab" aria-selected={key === tab.id} onClick={() => { setKey(tab.id); setMessage(''); }} className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${key === tab.id ? 'border-blue-700 text-blue-800' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{tab.label}</button>)}</div></div>
-    <form onSubmit={save} className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm shadow-slate-200/50 sm:p-8">
-      {key === 'llms' && <div className="space-y-4"><div><h3 className="text-xl font-black text-gray-900">Shared LLM settings</h3><p className="mt-1 text-sm text-gray-500">These encrypted model profiles and assignments power AI features across every tenant.</p></div><LlmSettingsPanel platformMode platformSettings={values as unknown as LlmSettings} onPlatformSave={savePlatformLlmSettings} onPlatformDiscover={discoverPlatformLlmModels} /></div>}
+    <div className="overflow-x-auto border-b border-slate-200"><div className="flex min-w-max gap-1" role="tablist" aria-label="Shared settings tabs">{tabs.map((tab) => <button key={tab.id} type="button" role="tab" aria-selected={key === tab.id} onClick={() => selectSetting(tab.id)} className={`border-b-2 px-4 py-3 text-sm font-semibold transition ${key === tab.id ? 'border-blue-700 text-blue-800' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>{tab.label}</button>)}</div></div>
+    <form onSubmit={(event) => { if (key === 'llms' || key === 'tools') event.preventDefault(); else void save(event); }} className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm shadow-slate-200/50 sm:p-8">
+      {key === 'llms' && <div className="space-y-4"><div><h3 className="text-xl font-black text-gray-900">Shared LLM settings</h3><p className="mt-1 text-sm text-gray-500">These encrypted model profiles and assignments power AI features across every tenant.</p></div>{loadedKey === 'llms' ? <LlmSettingsPanel platformMode platformSettings={values as unknown as LlmSettings} onPlatformSave={savePlatformLlmSettings} onPlatformDiscover={discoverPlatformLlmModels} /> : error ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"><span>{error}</span><button type="button" onClick={() => void load()} className="rounded-lg border border-rose-300 px-3 py-2 font-semibold hover:bg-rose-100">Retry</button></div> : <p role="status" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600">Loading shared LLM settings…</p>}</div>}
+      {key === 'tools' && (loadedKey === 'tools' ? <div className="space-y-6"><section className="space-y-4 rounded-2xl border border-slate-200 p-5"><div><h3 className="text-xl font-bold text-slate-900">Shared Primary Agent</h3><p className="mt-1 text-sm text-slate-600">Choose the main conversation model once for every tenant. Business data and tool execution remain tenant scoped.</p></div><label className="block max-w-xl space-y-2"><span className="text-xs font-semibold text-slate-600">Primary agent model</span><select value={String(sharedAgents.primary_conversation_agent?.modelId || '')} onChange={(event) => { const next = { ...sharedAgents, primary_conversation_agent: { ...(sharedAgents.primary_conversation_agent || {}), modelId: event.target.value || null } }; setSharedAgents(next); void platformAction('savePlatformSharedSetting', { key: 'customerHandlingAgents', value: { agents: { primary_conversation_agent: next.primary_conversation_agent } } }).then(() => setMessage('Primary model assigned across all tenants.')).catch((err: unknown) => setError(err instanceof Error ? err.message : 'Unable to save primary model.')); }} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm"><option value="">Select a shared LLM profile</option>{(llmSettings.configurations || []).filter((profile) => profile.enabled).map((profile) => <option key={profile.id} value={profile.id}>{profile.label || profile.model}</option>)}</select></label><label className="block space-y-2"><span className="text-xs font-semibold text-slate-600">Shared primary instructions</span><textarea rows={5} value={String(sharedAgents.primary_conversation_agent?.systemPrompt || '')} onChange={(event) => setSharedAgents((old) => ({ ...old, primary_conversation_agent: { ...(old.primary_conversation_agent || {}), systemPrompt: event.target.value } }))} className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm" /><button type="button" disabled={busy} onClick={() => { setBusy(true); void platformAction('savePlatformSharedSetting', { key: 'customerHandlingAgents', value: { agents: { primary_conversation_agent: sharedAgents.primary_conversation_agent } } }).then((response: { value?: { agents?: Record<string, Record<string, unknown>> } }) => { setSharedAgents(response.value?.agents || sharedAgents); setMessage('Primary agent instructions saved for all tenants.'); }).catch((err: unknown) => setError(err instanceof Error ? err.message : 'Unable to save instructions.')).finally(() => setBusy(false)); }} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Save instructions</button></label><p className="text-xs text-slate-500">The Primary Agent selects registered tools for each request. Model assignments for intelligent tools are configured below.</p></section><SharedToolsActionsPanel
+        settings={values as SharedToolsSettings}
+        catalog={toolCatalog}
+        llmSettings={llmSettings}
+        onSave={saveCustomerHandlingTools}
+        onMessage={(text) => { setMessage(text); setError(''); }}
+        onError={(text) => { setError(text); setMessage(''); }}
+      /> </div> : error ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"><span>{error}</span><button type="button" onClick={() => void load()} className="rounded-lg border border-rose-300 px-3 py-2 font-semibold hover:bg-rose-100">Retry</button></div> : <p role="status" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600">Loading shared tool settings…</p>)}
       {key === 'metaMessaging' && <div className="space-y-5"><div><h3 className="text-xl font-black text-gray-900">Meta messaging apps</h3><p className="mt-1 text-sm text-gray-500">Use separate Meta apps for Messenger and WhatsApp. Each app ID, secret and login configuration belongs to its matching product. App secrets are encrypted at rest. The webhook verify token is shown so you can reuse the same value in Meta.</p></div><section className="rounded-xl border border-slate-200 p-4"><h4 className="mb-3 font-bold text-slate-800">Messenger app</h4><div className="grid gap-5 md:grid-cols-2">{input('messengerAppId', 'Messenger Meta App ID')}{input('messengerAppSecret', 'Messenger Meta App Secret', 'password', values.hasMessengerAppSecret ? 'Saved. Leave blank to keep current secret.' : 'Enter the Messenger app secret')}{input('messengerConfigId', 'Messenger Login for Business configuration ID')}</div></section><section className="rounded-xl border border-slate-200 p-4"><h4 className="mb-3 font-bold text-slate-800">WhatsApp app</h4><div className="grid gap-5 md:grid-cols-2">{input('whatsappAppId', 'WhatsApp Meta App ID')}{input('whatsappAppSecret', 'WhatsApp Meta App Secret', 'password', values.hasWhatsappAppSecret ? 'Saved. Leave blank to keep current secret.' : 'Enter the WhatsApp app secret')}{input('whatsappConfigId', 'WhatsApp Embedded Signup v4 configuration ID')}</div></section><div className="grid gap-5 md:grid-cols-2">{input('verifyToken', 'Webhook verify token', 'text', values.hasVerifyToken ? 'Saved. You can reuse or replace this token.' : 'Create a secure random token')}{input('graphVersion', 'Graph API version', 'text', 'v27.0')}</div><p className="text-xs leading-5 text-slate-500">Set the Messenger app webhook to this platform’s Messenger callback and the WhatsApp app webhook to its WhatsApp callback. Both use the verify token above; signatures are checked with each app’s own secret.</p></div>}
       {key === 'maintenance' && <div className="space-y-5"><div><h3 className="text-xl font-black text-gray-900">Maintenance Mode</h3><p className="mt-1 text-sm text-gray-500">Control the maintenance page across every tenant.</p></div><label className="flex items-center gap-3 rounded-xl border border-gray-200 p-4 text-sm font-bold text-gray-700"><input type="checkbox" checked={Boolean(values.maintenanceEnabled)} onChange={(event) => setField('maintenanceEnabled', event.target.checked)} className="h-4 w-4 rounded" />Enable maintenance mode for all tenants</label><div className="grid gap-5 md:grid-cols-2"><div className="space-y-3"><span className="block text-xs font-semibold text-slate-600">Maintenance image</span><div className="flex items-center gap-4"><div className="grid h-24 w-32 shrink-0 place-items-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50">{values.imageUrl ? <img src={String(values.imageUrl)} alt="Maintenance page preview" className="h-full w-full object-cover" /> : <span className="px-2 text-center text-xs text-slate-400">No image selected</span>}</div><div><label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">{compressingImage ? 'Processing…' : values.imageUrl ? 'Change image' : 'Upload image'}<input type="file" accept="image/*" className="hidden" disabled={compressingImage} onChange={(event) => void handleMaintenanceImageUpload(event)} /></label><p className="mt-2 text-xs text-slate-500">{String(values.imageName || (values.imageUrl ? 'Current maintenance image' : 'Choose an image to upload'))}</p></div></div></div>{input('endsAt', 'End time', 'datetime-local')}{input('caption', 'Caption')}{input('subtitle', 'Subtitle')}</div><label className="block space-y-2"><span className="text-xs font-black uppercase tracking-widest text-gray-400">Explanation</span><textarea rows={4} value={String(values.explanation ?? '')} onChange={(event) => setField('explanation', event.target.value)} className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--primary-color,#0f2f57)]" /></label></div>}
       {key === 'paymentGateway' && <div className="space-y-5"><div><h3 className="text-xl font-black text-gray-900">PipraPay Gateway</h3><p className="mt-1 text-sm text-gray-500">Configure the payment gateway shared by all tenant domains. Webhook and return URLs are assigned automatically for each tenant.</p></div><div className="grid gap-5 md:grid-cols-2">{input('piprapayBaseUrl', 'PipraPay Base URL', 'url', 'https://checkout.my-domain.com')}{input('piprapayApiKey', 'PipraPay API Key', 'password')}{input('piprapayMerchantId', 'PipraPay Merchant ID')}{input('piprapayIpnSecret', 'PipraPay IPN Secret', 'password')}</div></div>}
       {key === 'fraudChecker' && <div className="space-y-5"><div><h3 className="text-xl font-black text-gray-900">Fraud Checker</h3><p className="mt-1 text-sm text-gray-500">Choose the shared fraud checker and configure its credentials.</p></div><div className="grid gap-3 md:grid-cols-2">{(['bdcourier', 'fraudspy'] as const).map((provider) => <label key={provider} className={`flex cursor-pointer items-center gap-3 rounded-xl border p-4 transition ${values.provider === provider ? 'border-[var(--primary-color,#0f2f57)] bg-blue-50/40 ring-1 ring-[var(--primary-color,#0f2f57)]' : 'border-gray-200 hover:border-gray-300'}`}><input type="radio" name="shared-fraud-provider" checked={values.provider === provider} onChange={() => setField('provider', provider)} /><span><b className="block text-sm text-gray-900">{provider === 'bdcourier' ? 'BDCourier' : 'FraudSpy'}</b><span className="text-xs text-gray-500">{provider === 'bdcourier' ? 'api.bdcourier.com' : 'FraudSpy API'}</span></span></label>)}</div><div className="grid gap-5 md:grid-cols-2">{input('apiKey', 'BDCourier API Key', 'password')}{input('fraudspyApiKey', 'FraudSpy API Key', 'password')}</div></div>}
       {key === 'email' && <div className="space-y-5"><div><h3 className="text-xl font-black text-gray-900">Email Configuration</h3><p className="mt-1 text-sm text-gray-500">Configure the recipient and authenticated SMTP server shared by every tenant.</p></div><div className="grid gap-5 md:grid-cols-2">{input('recipientEmail', 'Notification recipient', 'email')}{input('smtpHost', 'SMTP host')}{input('smtpPort', 'SMTP port', 'number')}{input('smtpUsername', 'SMTP username')}{input('smtpPassword', 'SMTP password', 'password')}{input('senderEmail', 'Sender email', 'email')}{input('senderName', 'Sender name')}<label className="block space-y-2"><span className="text-xs font-black uppercase tracking-widest text-gray-400">SMTP encryption</span><select value={String(values.smtpEncryption ?? 'tls')} onChange={(event) => setField('smtpEncryption', event.target.value)} className="w-full rounded-xl border border-gray-200 bg-white px-4 py-3"><option value="tls">TLS</option><option value="ssl">SSL</option><option value="none">None</option></select></label></div></div>}
-      {key !== 'llms' && <div className="mt-7 flex items-center gap-3"><button disabled={busy} className="rounded-xl bg-[var(--primary-color,#0f2f57)] px-5 py-3 text-sm font-black text-white disabled:opacity-50">{busy ? 'Saving…' : `Save ${tabs.find((tab) => tab.id === key)?.label}`}</button>{message && <p role="status" className="text-sm font-semibold text-emerald-700">{message}</p>}</div>}{key !== 'llms' && error && <p role="alert" className="mt-4 text-sm text-rose-700">{error}</p>}
+      {key !== 'llms' && key !== 'tools' && <div className="mt-7 flex items-center gap-3"><button disabled={busy} className="rounded-xl bg-[var(--primary-color,#0f2f57)] px-5 py-3 text-sm font-black text-white disabled:opacity-50">{busy ? 'Saving…' : `Save ${tabs.find((tab) => tab.id === key)?.label}`}</button>{message && <p role="status" className="text-sm font-semibold text-emerald-700">{message}</p>}</div>}{key !== 'llms' && key !== 'tools' && error && <p role="alert" className="mt-4 text-sm text-rose-700">{error}</p>}
+      {key === 'tools' && message && <p role="status" className="mt-4 text-sm font-semibold text-emerald-700">{message}</p>}
+      {key === 'tools' && error && <p role="alert" className="mt-4 text-sm text-rose-700">{error}</p>}
     </form>
   </div>;
 }

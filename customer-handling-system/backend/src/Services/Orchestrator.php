@@ -1,0 +1,650 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * MessageProcessor â€” the end-to-end inbound pipeline (mirrors the original
+ * orchestrator):
+ *  1 validate tenant  2 dedupe  3 resolve customer  4 resolve conversation
+ *  5 save inbound     6 attachments  7 context (memory+history)
+ *  8 knowledge retrieval  9 build prompt  10 LLM  11 moderation/rules
+ *  12 save reply  13 usage/audit  14 memory update  15 follow-up jobs
+ */
+final class Orchestrator
+{
+    /** Entry: ingest payload (API or webhook-normalized). */
+    public static function processInbound(string $tenantId, array $payload): array
+    {
+        $startedAt = microtime(true);
+
+        $tenant = Database::fetchOne('SELECT * FROM tenants WHERE id = :id', ['id' => $tenantId]);
+        if (!$tenant) throw new RuntimeException('Tenant not found');
+        if ($tenant['status'] !== 'active') throw new RuntimeException('Tenant suspended');
+
+        $channel = ($payload['channel'] ?? 'whatsapp') === 'messenger' ? 'messenger' : 'whatsapp';
+        $text = trim((string) ($payload['text'] ?? $payload['message'] ?? ''));
+        $externalId = (string) ($payload['externalMessageId'] ?? '');
+        $senderName = trim((string) ($payload['senderName'] ?? 'Customer'));
+        $resumeRunId = null;
+        $resumeInbound = null;
+
+        // Step 2: duplicate detection
+        if ($externalId !== '') {
+            $dup = Database::fetchOne(
+                "SELECT m.id, m.text, m.created_at, c.id AS conv_id, c.customer_id FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                 WHERE m.tenant_id = :t AND m.external_message_id = :e LIMIT 1", ['t' => $tenantId, 'e' => $externalId]);
+            if ($dup) {
+                $incomplete = Database::fetchOne("SELECT * FROM orchestration_runs WHERE tenant_id = :t AND conversation_id = :c AND inbound_message_id = :m ORDER BY created_at DESC LIMIT 1", ['t' => $tenantId, 'c' => $dup['conv_id'], 'm' => $dup['id']]);
+                if ($incomplete && empty($incomplete['reply_message_id'])) {
+                    $savedReply = Database::fetchOne("SELECT id, text, ai_status_decision FROM messages WHERE tenant_id = :t AND conversation_id = :c AND sender = 'ai' AND created_at >= :at ORDER BY created_at ASC LIMIT 1", ['t' => $tenantId, 'c' => $dup['conv_id'], 'at' => $dup['created_at']]);
+                    if ($savedReply) {
+                        $savedDecision = ($savedReply['ai_status_decision'] ?? '') === 'suggestion' ? 'suggestion' : 'send';
+                        Database::update('orchestration_runs', ['status' => 'completed', 'decision' => $savedDecision, 'reply_message_id' => $savedReply['id']], 'id = :id AND tenant_id = :t AND reply_message_id IS NULL', ['id' => $incomplete['id'], 't' => $tenantId]);
+                        return ['duplicate' => true, 'conversationId' => $dup['conv_id'], 'previousReply' => $savedDecision === 'suggestion' ? null : $savedReply['text']];
+                    }
+                }
+                $staleBefore = date('Y-m-d H:i:s', time() - 600);
+                $resumable = false;
+                if (!$incomplete) $resumable = (string) $dup['created_at'] <= $staleBefore;
+                elseif (empty($incomplete['reply_message_id'])) $resumable = $incomplete['status'] === 'failed'
+                    || (in_array($incomplete['status'], ['running', 'completed'], true) && (string) $incomplete['created_at'] <= $staleBefore);
+                if ($resumable) {
+                    if (!$incomplete) {
+                        $resumeInbound = $dup;
+                        $text = (string) $dup['text'];
+                    } else {
+                        $claim = Database::run("UPDATE orchestration_runs SET status = 'resuming', created_at = :now WHERE id = :id AND tenant_id = :t AND reply_message_id IS NULL AND (status = 'failed' OR (status IN ('running','completed') AND created_at <= :stale))", ['now' => Database::now(), 'id' => $incomplete['id'], 't' => $tenantId, 'stale' => $staleBefore]);
+                        if ($claim->rowCount() > 0) {
+                            $resumeRunId = (string) $incomplete['id'];
+                            $resumeInbound = $dup;
+                            $text = (string) $dup['text'];
+                        }
+                    }
+                }
+                if ($resumeInbound === null) {
+                    $last = Database::fetchOne("SELECT text FROM messages WHERE tenant_id = :t AND conversation_id = :c AND sender != 'customer' AND created_at >= :at ORDER BY created_at DESC LIMIT 1", ['t' => $tenantId, 'c' => $dup['conv_id'], 'at' => $dup['created_at']]);
+                    return ['duplicate' => true, 'conversationId' => $dup['conv_id'], 'previousReply' => $last['text'] ?? null, 'processing' => (bool) ($incomplete && empty($incomplete['reply_message_id']))];
+                }
+            }
+        }
+
+        // Step 3: resolve/create customer
+        $customer = $resumeInbound
+            ? (Database::fetchOne('SELECT * FROM customers WHERE tenant_id = :t AND id = :id', ['t' => $tenantId, 'id' => $resumeInbound['customer_id']]) ?? throw new RuntimeException('Retry customer context not found in this tenant.'))
+            : self::resolveCustomer($tenantId, $channel, $payload);
+        if ($senderName !== '' && $customer['name'] === 'Unknown Customer' && $senderName !== 'Customer') {
+            Database::update('customers', ['name' => $senderName], 'id = :id', ['id' => $customer['id']]);
+        }
+
+        // Step 4: resolve/create conversation
+        $conversation = $resumeInbound
+            ? (Database::fetchOne('SELECT * FROM conversations WHERE tenant_id = :t AND id = :id AND customer_id = :c', ['t' => $tenantId, 'id' => $resumeInbound['conv_id'], 'c' => $customer['id']]) ?? throw new RuntimeException('Retry conversation context not found in this tenant.'))
+            : self::resolveConversation($tenantId, $customer, $channel);
+
+        // Serialize turns per conversation. A later inbound is saved and processed
+        // by the worker after the active primary-agent turn releases this lease.
+        $processingToken = Util::id('proc');
+        $staleLockBefore = date('Y-m-d H:i:s', time() - 1800);
+        $processingClaim = Database::run(
+            'UPDATE conversations SET ai_processing_token = :token, ai_processing_started_at = :started
+             WHERE id = :id AND tenant_id = :tenant AND (ai_processing_token IS NULL OR ai_processing_started_at IS NULL OR ai_processing_started_at < :stale)',
+            ['token' => $processingToken, 'started' => Database::now(), 'id' => $conversation['id'], 'tenant' => $tenantId, 'stale' => $staleLockBefore]
+        );
+        if ($processingClaim->rowCount() !== 1) {
+            JobDispatcher::dispatch('process_message', $payload, $tenantId, 2, 5);
+            return ['conversationId' => $conversation['id'], 'queued' => true, 'processing' => true];
+        }
+
+        try {
+
+        // Step 5: save inbound message
+        $inboundId = $resumeInbound ? (string) $resumeInbound['id'] : Util::id('msg');
+        if (!$resumeInbound) Database::insert('messages', [
+            'id' => $inboundId,
+            'tenant_id' => $tenantId,
+            'conversation_id' => $conversation['id'],
+            'sender' => 'customer',
+            'sender_name' => $customer['name'] !== 'Unknown Customer' ? $customer['name'] : ($senderName ?: 'Customer'),
+            'text' => $text,
+            'delivery_state' => 'delivered',
+            'external_message_id' => $externalId ?: null,
+        ]);
+
+        // Step 6: attachments
+        foreach (($resumeInbound ? [] : ($payload['attachments'] ?? [])) as $att) {
+            if (!is_array($att)) continue;
+            Database::insert('message_attachments', [
+                'id' => Util::id('att'),
+                'message_id' => $inboundId,
+                'tenant_id' => $tenantId,
+                'type' => in_array(($typeVal = $att['type'] ?? ''), ['image', 'audio', 'file'], true) ? $typeVal : 'file',
+                'url' => (string) ($att['url'] ?? ''),
+                'name' => (string) ($att['name'] ?? 'attachment'),
+                'size' => $att['size'] ?? null,
+                'duration' => $att['duration'] ?? null,
+                'insights' => Database::json($att['insights'] ?? null),
+            ]);
+        }
+
+        // Refresh rolling context after each inbound customer message so every
+        // downstream agent sees the latest summary plus the recent message window.
+        if ($resumeInbound) $conversation['summary'] = (string) ($conversation['summary'] ?? '');
+        else $conversation['summary'] = self::refreshConversationSummary($tenantId, $conversation, $inboundId);
+
+        // Human-controlled? AI must not reply (preventedBecauseHumanControl)
+        if ($conversation['ai_status'] !== 'active') {
+            Database::update('conversations', [
+                'unread_count' => (int) $conversation['unread_count'] + 1,
+                'last_message_preview' => mb_substr($text, 0, 250),
+                'last_message_at' => Database::now(),
+            ], 'id = :id', ['id' => $conversation['id']]);
+            if ((int) $conversation['unread_count'] + 1 > 0 && $conversation['status'] === 'resolved') {
+                Database::update('conversations', ['status' => 'waiting'], 'id = :id', ['id' => $conversation['id']]);
+            }
+            return [
+                'conversationId' => $conversation['id'],
+                'inboundMessageId' => $inboundId,
+                'reply' => null,
+                'preventedBecauseHumanControl' => true,
+            ];
+        }
+
+        // Wallet guard: if balance is below price, fall back to safe non-AI message.
+        $agentCfg = AgentConfigService::liveConfig($tenantId);
+        $mode = $agentCfg['mode'] ?? 'automatic';
+        if ($mode === 'disabled') {
+            return ['conversationId' => $conversation['id'], 'inboundMessageId' => $inboundId, 'reply' => null, 'agentDisabled' => true];
+        }
+
+        // Step 7-10: context + retrieval + prompt + LLM
+        $recentMessages = Database::fetchAll(
+            "SELECT sender, text FROM messages WHERE conversation_id = :c AND is_internal_note = 0 AND sender IN ('customer', 'ai', 'staff') AND id != :current ORDER BY created_at DESC LIMIT 5",
+            ['c' => $conversation['id'], 'current' => $inboundId]
+        );
+        $recentMessages = array_reverse($recentMessages);
+        try {
+            $agentWork = AgentPlaygroundToolAgent::runLive($tenantId, $conversation, $customer, $text, $inboundId, [
+                'summary' => (string) ($conversation['summary'] ?? ''),
+                'recentMessages' => $recentMessages,
+                'resumeRunId' => $resumeRunId,
+            ], $mode);
+        } catch (Throwable $e) {
+            Database::update('orchestration_runs', ['status' => 'failed'], 'tenant_id = :t AND conversation_id = :c AND inbound_message_id = :m AND status IN (:running,:resuming)', ['t' => $tenantId, 'c' => $conversation['id'], 'm' => $inboundId, 'running' => 'running', 'resuming' => 'resuming']);
+            throw $e;
+        }
+        try {
+            $result = self::generate($tenantId, $tenant, $customer, $conversation, $text, $inboundId, $agentCfg, $agentWork);
+        } catch (Throwable $e) {
+            Database::update('orchestration_runs', ['status' => 'failed'], 'id = :id', ['id' => $agentWork['runId']]);
+            throw $e;
+        }
+        ConversationAgentOrchestrator::finish($agentWork['runId'], !empty($result['suggestionMode']) ? 'suggestion' : ($result['handoff'] ? 'handoff' : ($result['clarify'] ? 'clarify' : 'send')), (float) $result['confidence'], $result['replyMessageId']);
+        $latencyMs = (int) round((microtime(true) - $startedAt) * 1000);
+
+        // Step 13: usage
+        UsageService::logTurn($tenantId, $conversation['id'], $result['replyMessageId'], $result['modelId'], $result['provider'], $result['inputTokens'], $result['outputTokens'], $latencyMs);
+
+        // Step 14: memory extraction (cheap heuristics)
+
+        // Update conversation rollups
+        $firstResponse = $conversation['first_response_at'] ?: Database::now();
+        Database::update('conversations', [
+            'last_message_preview' => mb_substr($result['replyText'], 0, 250),
+            'last_message_at' => Database::now(),
+            'first_response_at' => $firstResponse,
+            'status' => $result['handoff'] ? 'needs_human' : $conversation['status'],
+            'handover_reason' => $result['handoff'] ? ($result['handoffReason'] ?? 'Low confidence') : $conversation['handover_reason'],
+            'ai_status' => $result['handoff'] ? 'paused' : $conversation['ai_status'],
+        ], 'id = :id', ['id' => $conversation['id']]);
+
+        if ($result['handoff']) {
+            UsageService::bumpHandoff($tenantId);
+            NotificationsService::notifyHandoff($tenantId, $conversation['id'], $customer['name'], $result['handoffReason'] ?? 'Escalated');
+            $escaped = null;
+            JobDispatcher::dispatch('deliver_delayed_reply', ['conversationId' => $conversation['id']], $tenantId, 8, 5);
+        } else {
+            // charge wallet per AI message
+            if (!WalletService::chargeMessage($tenantId)) {
+                Database::insert('notifications', [
+                    'id' => Util::id('ntf'),
+                    'tenant_id' => $tenantId,
+                    'title' => 'Wallet balance too low',
+                    'message' => 'Wallet balance is below the per-message price. Top up to keep AI automation running.',
+                    'type' => 'urgent',
+                    'source_module' => 'Billing',
+                ]);
+            }
+        }
+
+        AuditService::log($tenantId, 'tool_call_executed', 'AI reply generated', 'Generated AI reply with confidence ' . $result['confidence'], 'success', [
+            'target' => $conversation['id'],
+            'confidence' => $result['confidence'],
+            'model' => $result['modelId'],
+        ], null);
+
+        return [
+            'conversationId' => $conversation['id'],
+            'inboundMessageId' => $inboundId,
+            'replyMessageId' => $result['replyMessageId'],
+            'reply' => !empty($result['suggestionMode']) ? null : $result['replyText'],
+            'draftReply' => !empty($result['suggestionMode']) ? $result['replyText'] : null,
+            'confidence' => $result['confidence'],
+            'handoff' => $result['handoff'],
+            'status' => !empty($result['suggestionMode']) ? 'suggestion' : ($result['handoff'] ? 'send' : ($result['clarify'] ? 'clarify' : 'send')),
+            'sources' => $result['sources'],
+            'orchestrationRunId' => $agentWork['runId'],
+        ];
+        } finally {
+            Database::run(
+                'UPDATE conversations SET ai_processing_token = NULL, ai_processing_started_at = NULL WHERE id = :id AND tenant_id = :tenant AND ai_processing_token = :token',
+                ['id' => $conversation['id'], 'tenant' => $tenantId, 'token' => $processingToken]
+            );
+        }
+    }
+
+    private static function resolveCustomer(string $tenantId, string $channel, array $payload): array
+    {
+        $external = trim((string) ($payload['customerExternalId'] ?? $payload['externalId'] ?? ''));
+        $phone = trim((string) ($payload['customerPhone'] ?? $payload['phone'] ?? ''));
+
+        if ($phone !== '' && $channel === 'whatsapp' && $external === '') {
+            $external = 'wa_' . preg_replace('/\D/', '', $phone);
+        }
+        if ($external === '' && ($payload['messengerSenderId'] ?? null)) {
+            $external = 'fb_' . $payload['messengerSenderId'];
+        }
+        if ($external === '') {
+            $external = 'anon_' . bin2hex(random_bytes(5));
+        }
+
+        $customer = Database::fetchOne(
+            'SELECT * FROM customers WHERE tenant_id = :t AND external_id = :e LIMIT 1',
+            ['t' => $tenantId, 'e' => $external]
+        );
+        if ($customer) {
+            Database::update('customers', ['last_active_at' => Database::now()], 'id = :id', ['id' => $customer['id']]);
+            return $customer;
+        }
+
+        $id = Util::id('cst');
+        Database::insert('customers', [
+            'id' => $id,
+            'tenant_id' => $tenantId,
+            'name' => trim((string) ($payload['customerName'] ?? '')) ?: 'Unknown Customer',
+            'phone' => $phone ?: null,
+            'email' => $payload['customerEmail'] ?? null,
+            'city' => $payload['customerCity'] ?? null,
+            'external_id' => $external,
+            'channel' => $channel,
+            'language' => $payload['language'] ?? 'Bangla',
+        ]);
+        return Database::fetchOne('SELECT * FROM customers WHERE id = :id', ['id' => $id]);
+    }
+
+    private static function resolveConversation(string $tenantId, array $customer, string $channel): array
+    {
+        $conv = Database::fetchOne(
+            "SELECT * FROM conversations WHERE tenant_id = :t AND customer_id = :c
+             AND status != 'resolved' ORDER BY last_message_at DESC LIMIT 1",
+            ['t' => $tenantId, 'c' => $customer['id']]
+        );
+        if ($conv) return $conv;
+
+        $id = Util::id('cnv');
+        Database::insert('conversations', [
+            'id' => $id,
+            'tenant_id' => $tenantId,
+            'customer_id' => $customer['id'],
+            'channel' => $channel,
+            'status' => 'ai_handling',
+            'ai_status' => 'active',
+            'tags' => Database::json([]),
+        ]);
+        UsageService::bumpConversationCounter($tenantId);
+        return Database::fetchOne('SELECT * FROM conversations WHERE id = :id', ['id' => $id]);
+    }
+
+    private static function refreshConversationSummary(string $tenantId, array $conversation, string $messageId): string
+    {
+        $messages = Database::fetchAll(
+            "SELECT sender, text FROM messages WHERE conversation_id = :c AND is_internal_note = 0 AND sender IN ('customer', 'ai', 'staff') ORDER BY created_at DESC LIMIT 5",
+            ['c' => $conversation['id']]
+        );
+        $messages = array_reverse($messages);
+        $summary = ConversationSummarizer::summarize($tenantId, $messages, (string) ($conversation['summary'] ?? ''), null, $conversation['id'], $messageId, true);
+        if ($summary['summary'] !== '') Database::update('conversations', ['summary' => $summary['summary']], 'id = :id', ['id' => $conversation['id']]);
+        return (string) $summary['summary'];
+    }
+
+    public static function promptRuntimeContext(string $tenantId, array $tenant, array $agentCfg, array $agentWork = [], ?string $conversationId = null): array
+    {
+        $profile = Database::fetchOne(
+            'SELECT business_name, industry, business_description, website, contact_phone, support_email, operating_locations, time_zone
+             FROM business_profiles WHERE tenant_id = :t', ['t' => $tenantId]
+        );
+        if ($profile) $profile['operating_locations'] = Database::decodeJson($profile['operating_locations']) ?: [];
+
+        $quickTemplates = Database::fetchAll('SELECT trigger_keyword, template_text FROM quick_templates WHERE tenant_id = :t ORDER BY created_at LIMIT 50', ['t' => $tenantId]);
+        $handoverRules = Database::fetchAll(
+            "SELECT name, description, trigger_type, priority, handover_message, confidence_threshold_percent
+             FROM handover_rules WHERE tenant_id = :t AND is_active = 1
+             ORDER BY CASE priority WHEN 'urgent' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END",
+            ['t' => $tenantId]
+        );
+        $specialistOutputs = array_values(array_filter((array) ($agentWork['specialistOutputs'] ?? []), static fn($item) => is_array($item) && in_array((string) ($item['output']['status'] ?? ''), ['completed', 'no_results'], true)));
+        $plannerError = $agentWork['plan']['plannerError'] ?? null;
+        $writesSuppressed = self::writesSuppressed((array) ($agentWork['plan'] ?? []));
+        $timezone = (string) ($profile['time_zone'] ?? $tenant['timezone'] ?? 'UTC');
+        try { $now = new DateTimeImmutable('now', new DateTimeZone($timezone)); }
+        catch (Throwable) { $timezone = 'UTC'; $now = new DateTimeImmutable('now', new DateTimeZone($timezone)); }
+        $clarificationCountRow = $conversationId !== null && $conversationId !== ''
+            ? Database::fetchOne("SELECT COUNT(*) AS total FROM messages WHERE conversation_id = :c AND sender = 'ai' AND ai_status_decision = 'clarify'", ['c' => $conversationId])
+            : null;
+        return [
+            'tenantId' => $tenantId,
+            'businessProfile' => $profile ?: ['business_name' => $tenant['business_name'] ?? null],
+            'currentLocalDate' => $now->format('l, Y-m-d'),
+            'currentLocalDateTime' => $now->format('Y-m-d H:i:s'),
+            'currentLocalTimezone' => $timezone,
+            'clarificationCount' => (int) ($clarificationCountRow['total'] ?? 0),
+            'quickTemplates' => $quickTemplates,
+            'handoverRules' => $handoverRules,
+            'agentMode' => $agentCfg['mode'] ?? 'automatic',
+            'executionStatus' => [
+                'dispatch' => $plannerError === null ? 'completed' : ($specialistOutputs ? 'partial' : 'failed'),
+                'plannerError' => $plannerError,
+                'writesSuppressed' => $writesSuppressed,
+                'completedCapabilities' => array_values(array_unique(array_filter(array_map(static fn($item) => (string) ($item['agentId'] ?? ''), $specialistOutputs)))),
+                'evidenceGaps' => array_values(array_unique(array_filter((array) ($agentWork['gaps'] ?? []), 'is_string'))),
+            ],
+        ];
+    }
+
+    /** A failed read-only plan is not evidence that a customer write was suppressed. */
+    public static function writesSuppressed(array $plan): bool
+    {
+        if (!empty($plan['writeTasksDropped'])) return true;
+        $orderAuthorized = !empty($plan['taskGraph']['response_requirements']['order_authorized']);
+        return $orderAuthorized && (!empty($plan['plannerError']) || !empty($plan['readOnlyRecovery']));
+    }
+
+    private static function generate(string $tenantId, array $tenant, array $customer, array $conversation, string $text, string $inboundId, array $agentCfg, ?array $agentWork = null): array
+    {
+        // Specialist results are tenant-scoped and source-linked.
+        $sources = $agentWork['sources'] ?? KnowledgeService::retrieve($tenantId, $text, 4);
+
+        // History + memory (step 7)
+        $history = $agentWork['recentMessages'] ?? Database::fetchAll(
+            "SELECT sender, text FROM messages WHERE conversation_id = :c AND is_internal_note = 0 AND id != :current ORDER BY created_at DESC LIMIT 5",
+            ['c' => $conversation['id'], 'current' => $inboundId]
+        );
+        if (!isset($agentWork['recentMessages'])) $history = array_reverse($history);
+
+        $identity = $agentCfg['identity'] ?? [];
+        $instructions = $agentCfg['instructions'] ?? [];
+        $behavior = $agentCfg['behavior'] ?? [];
+        $responseRules = $agentCfg['responseRules'] ?? [];
+        $brand = Database::fetchOne('SELECT * FROM brand_identity WHERE tenant_id = :t', ['t' => $tenantId]);
+        $primaryAgent = AgentRegistry::get('primary_conversation_agent') ?? [];
+        $runtimeContext = self::promptRuntimeContext($tenantId, $tenant, $agentCfg, $agentWork ?? [], (string) $conversation['id']);
+
+        $prompt = PromptBuilder::build($tenant, $customer, $conversation, $identity, $instructions, $behavior, $responseRules, $brand, $sources, $history, $text, $agentWork['specialistInstructions'] ?? [], $agentWork['specialistOutputs'] ?? [], $primaryAgent, $runtimeContext, (string) ($conversation['summary'] ?? ''));
+
+        $temperature = (float) ($primaryAgent['temperature'] ?? 0.3);
+
+        $generationError = null;
+        try {
+            if (!empty($agentWork['agentExecution'])) {
+                $replyText = trim((string) ($agentWork['reply'] ?? ''));
+                if ($replyText === '') throw new RuntimeException('The shared agent execution loop returned an empty final response.');
+                $completion = [
+                    'model' => $agentWork['model'] ?? $primaryAgent['modelId'] ?? 'unavailable',
+                    'provider' => $agentWork['provider'] ?? 'unknown',
+                    'inputTokens' => (int) ($agentWork['inputTokens'] ?? 0),
+                    'outputTokens' => (int) ($agentWork['outputTokens'] ?? 0),
+                ];
+                $modelId = (string) $completion['model'];
+            } else {
+                [$provider, $modelId] = AgentRegistry::providerFor('primary_conversation_agent');
+                $retry = AgentRegistry::completeStructuredWithRetry('primary_conversation_agent', $provider, $prompt['messages'], ['model' => $modelId, 'temperature' => $temperature, 'cacheSessionId' => LLMFactory::cacheSessionId($tenantId, (string) $conversation['id'])]);
+                $completion = $retry['completion']; $replyText = $retry['output']['reply'];
+            }
+        } catch (Throwable $e) {
+            $generationError = $e->getMessage();
+            $replyText = self::failureReply($agentCfg, $customer, $history, $text);
+            $completion = ['model' => $primaryAgent['modelId'] ?? 'unavailable', 'provider' => 'fallback', 'inputTokens' => 0, 'outputTokens' => 0];
+        }
+
+        $orderWriteGuard = self::orderWriteGuard($agentWork ?? []);
+        if ($orderWriteGuard['blocked']) $replyText = $orderWriteGuard['reply'];
+        $dispatchFailed = !empty($agentWork['plan']['plannerError']);
+
+        // Step 11: moderation + rules + handover
+        $mod = ModerationService::evaluate($tenantId, $text, $replyText, $sources, $agentCfg, $agentWork['gaps'] ?? [], !empty($agentWork['plan']['taskGraph']['response_requirements']['needs_human_handover']));
+        if ($generationError !== null) { $mod['decision'] = 'handoff'; $mod['confidence'] = min(0.2, (float) $mod['confidence']); $mod['handoffReason'] = 'The reply could not be safely generated after structured-output retries.'; $mod['failedCase'] = true; $mod['failedReason'] = $mod['handoffReason']; $mod['failedCaseStatus'] = 'open'; }
+        if ($orderWriteGuard['blocked']) { $mod['decision'] = 'handoff'; $mod['confidence'] = min(0.2, (float) $mod['confidence']); $mod['handoffReason'] = 'The authorized order write was not confirmed by Order Handling.'; $mod['rewriteTo'] = null; }
+        if ($dispatchFailed) { $mod['decision'] = 'handoff'; $mod['confidence'] = min(0.2, (float) $mod['confidence']); $mod['handoffReason'] = 'Some requested checks could not be completed, so staff follow-up is required.'; $mod['rewriteTo'] = null; }
+        if ($mod['rewriteTo']) {
+            $replyText = $mod['rewriteTo'];
+        }
+
+        $confidence = $mod['confidence'];
+        $decision = $mod['decision'];   // send | clarify | handoff
+
+        $replyText = PromptBuilder::applyResponseLimits($replyText, $responseRules);
+
+        // Step 12: save AI reply
+        $replyId = Util::id('msg');
+        Database::insert('messages', [
+            'id' => $replyId,
+            'tenant_id' => $tenantId,
+            'conversation_id' => $conversation['id'],
+            'sender' => 'ai',
+            'sender_name' => (string) ($identity['agentName'] ?? 'AI Assistant'),
+            'text' => $replyText,
+            'delivery_state' => ($agentCfg['mode'] ?? 'automatic') === 'suggestion' ? null : 'sent',
+            'ai_confidence' => $confidence,
+            'ai_status_decision' => ($agentCfg['mode'] ?? 'automatic') === 'suggestion' ? 'suggestion' : ($decision === 'handoff' ? 'handoff' : ($decision === 'clarify' ? 'clarify' : 'send')),
+        ]);
+
+        // Persist retrieved sources for the UI
+        foreach ($sources as $s) {
+            Database::insert('message_sources', [
+                'id' => Util::id('msc'),
+                'message_id' => $replyId,
+                'source_id' => $s['id'] ?? null,
+                'source_type' => $s['sourceType'] ?? 'knowledge',
+                'title' => $s['title'],
+                'snippet' => mb_substr($s['text'], 0, 300),
+                'score' => $s['score'],
+            ]);
+        }
+
+        if ($mod['failedCase']) {
+            Database::insert('failed_cases', [
+                'id' => Util::id('fc'),
+                'tenant_id' => $tenantId,
+                'conversation_id' => $conversation['id'],
+                'customer_name' => $customer['name'],
+                'channel' => $conversation['channel'],
+                'snippet' => mb_substr($text, 0, 200),
+                'reason' => $mod['failedReason'],
+                'confidence' => $confidence,
+                'status' => $mod['failedCaseStatus'],
+            ]);
+        }
+
+        return [
+            'replyMessageId' => $replyId,
+            'replyText' => $replyText,
+            'suggestionMode' => ($agentCfg['mode'] ?? 'automatic') === 'suggestion',
+            'confidence' => $confidence,
+            'handoff' => $decision === 'handoff',
+            'clarify' => $decision === 'clarify',
+            'handoffReason' => $mod['handoffReason'],
+            'sources' => $sources,
+            'inputTokens' => $completion['inputTokens'],
+            'outputTokens' => $completion['outputTokens'],
+            'modelId' => $completion['model'],
+            'provider' => $completion['provider'],
+        ];
+    }
+
+    /**
+     * Test Agent (Overview) â€” run a sandbox exchange. Workflow writes are opt-in
+     * and are enabled only for a persisted playground conversation turn.
+     */
+    public static function dryRun(string $tenantId, string $question, ?string $channel = 'whatsapp', array $priorMessages = [], ?string $customerId = null, ?callable $onActivity = null, ?string $priorSummary = null, array $verifiedState = [], ?string $playgroundConversationId = null, ?string $playgroundMessageId = null, bool $allowWorkflowWrites = false, array $attachmentIds = []): array
+    {
+        $agentCfg = AgentConfigService::liveConfig($tenantId);
+        $fakeCustomer = [
+            // Playground identity is intentionally unknown. A fixture name here
+            // was being mistaken for verified customer data and persisted.
+            'id' => 'dry', 'name' => '', 'phone' => '', 'city' => '', 'language' => 'English',
+            'memory_notes' => null, 'total_orders' => 0, 'total_spent' => 0, 'external_id' => 'test',
+        ];
+        if ($customerId !== null && $customerId !== '') {
+            $savedCustomer = Database::fetchOne('SELECT * FROM customers WHERE tenant_id = :t AND id = :c', ['t' => $tenantId, 'c' => $customerId]);
+            if ($savedCustomer) $fakeCustomer = $savedCustomer;
+        }
+        $canWrite = $allowWorkflowWrites && is_string($playgroundConversationId) && preg_match('/^[a-f0-9-]{36}$/i', $playgroundConversationId) && is_string($playgroundMessageId) && preg_match('/^[a-f0-9-]{36}$/i', $playgroundMessageId);
+        // A persisted Playground conversation is safe context for read-only
+        // attachment inspection even when this turn is not authorized to write.
+        // Write access is controlled separately by $canWrite and the execution mode.
+        $conversationId = is_string($playgroundConversationId) && preg_match('/^[a-f0-9-]{36}$/i', $playgroundConversationId)
+            ? $playgroundConversationId
+            : 'dry';
+        $fakeConv = ['id' => $conversationId, 'channel' => $channel === 'messenger' ? 'messenger' : 'whatsapp'];
+        self::activity($onActivity, ['stage' => 'orchestration', 'status' => 'started', 'message' => $canWrite ? 'Starting a playground turn; validated customer and order writes will be saved for this tenant.' : 'Starting a sandbox turn using the configured orchestration.']);
+        $primaryHistory = [];
+        foreach (array_slice($priorMessages, -5) as $priorMessage) {
+            if (!is_array($priorMessage) || !isset($priorMessage['text'])) continue;
+            $role = ($priorMessage['role'] ?? '') === 'assistant' ? 'assistant' : 'user';
+            $primaryHistory[] = ['role' => $role, 'text' => mb_substr((string) $priorMessage['text'], 0, 3000)];
+        }
+        $agentRunId = Util::id('run');
+        self::activity($onActivity, ['stage' => 'orchestration', 'status' => 'started', 'message' => 'The Primary Agent will choose and call registered tools through the configured provider.']);
+        try {
+            $agentResult = AgentPlaygroundToolAgent::run(
+                $tenantId,
+                (string) $fakeConv['id'],
+                $agentRunId,
+                (string) $fakeCustomer['id'],
+                $question,
+                $primaryHistory,
+                (string) ($priorSummary ?? ''),
+                $attachmentIds,
+                $onActivity,
+                $canWrite ? 'automatic' : 'suggestion',
+                $canWrite,
+                $playgroundMessageId ?: hash('sha256', $question),
+            );
+        } catch (Throwable $error) {
+            self::activity($onActivity, ['stage' => 'orchestration', 'status' => 'failed', 'message' => 'The Primary Agent tool loop could not complete.', 'error' => mb_substr($error->getMessage(), 0, 240)]);
+            throw $error;
+        }
+        $sources = (array) ($agentResult['sources'] ?? []);
+        $calls = (array) ($agentResult['toolCalls'] ?? []);
+        $handoverReason = is_string($agentResult['handover'] ?? null) ? $agentResult['handover'] : null;
+        $moderation = ModerationService::evaluate($tenantId, $question, (string) $agentResult['reply'], $sources, $agentCfg, [], $handoverReason !== null);
+        $decision = (string) ($moderation['decision'] ?? 'send');
+        $reply = PromptBuilder::applyResponseLimits((string) $agentResult['reply'], $agentCfg['responseRules'] ?? []);
+        $result = [
+            'reply' => $reply,
+            'confidence' => (float) ($moderation['confidence'] ?? 0.7),
+            'decision' => $decision,
+            'sources' => AgentTrace::redact($sources),
+            'model' => (string) ($agentResult['model'] ?? ''),
+            'provider' => (string) ($agentResult['provider'] ?? ''),
+            'systemPrompt' => (string) ($agentResult['systemPrompt'] ?? ''),
+            'conversationSummary' => (string) ($priorSummary ?? ''),
+            'summaryError' => null,
+            'toolCalls' => AgentTrace::redact($calls),
+            'specialistOutputs' => [],
+            'orchestration' => [
+                'planner' => 'provider-native-tool-loop',
+                'toolCalls' => count($calls),
+                'iterations' => (int) ($agentResult['iterations'] ?? 0),
+                'errors' => array_values(array_filter(array_map(static fn($call) => !empty($call['ok']) ? null : ['tool' => $call['name'] ?? null, 'error' => $call['result']['message'] ?? $call['result']['error'] ?? 'Tool failed'], $calls))),
+                'models' => [['agentId' => 'primary_conversation_agent', 'modelId' => $agentResult['model'] ?? null, 'provider' => $agentResult['provider'] ?? null]],
+                'calls' => AgentTrace::redact($calls),
+            ],
+        ];
+        self::activity($onActivity, ['stage' => 'reply', 'status' => 'completed', 'message' => 'The Primary Agent completed its provider-native tool loop.', 'decision' => $decision]);
+        if ($onActivity) $onActivity(['type' => 'result', 'result' => $result, 'at' => gmdate('c')]);
+        return $result;
+    }
+
+    private static function failureReply(array $agentConfig, array $customer, array $history, string $currentMessage): string
+    {
+        $instructions = (array) ($agentConfig['instructions'] ?? []);
+        $language = null;
+        $containsBangla = static fn(string $text): bool => preg_match('/[\x{0980}-\x{09FF}]/u', $text) === 1;
+        foreach (array_reverse($history) as $message) {
+            if (($message['sender'] ?? $message['role'] ?? '') !== 'ai' && ($message['role'] ?? '') !== 'assistant') continue;
+            $previousReply = (string) ($message['text'] ?? '');
+            if (trim($previousReply) === '') continue;
+            $language = $containsBangla($previousReply) ? 'bangla' : 'english';
+            break;
+        }
+        if ($containsBangla($currentMessage)) $language = 'bangla';
+        if ($language === null) {
+            $profileLanguage = strtolower(trim((string) ($customer['language'] ?? '')));
+            if (str_contains($profileLanguage, 'bang') || str_contains($profileLanguage, 'beng') || $profileLanguage === 'bn') $language = 'bangla';
+            elseif ($profileLanguage === 'english' || $profileLanguage === 'en') $language = 'english';
+        }
+        if ($language === null) {
+            $configuredLanguage = strtolower(trim((string) ($agentConfig['identity']['primaryLanguage'] ?? '')));
+            $language = str_contains($configuredLanguage, 'bang') || str_contains($configuredLanguage, 'beng') ? 'bangla' : 'english';
+        }
+        $configured = $language === 'bangla' ? ($instructions['failureResponseBangla'] ?? '') : ($instructions['failureResponseEnglish'] ?? '');
+        if (is_string($configured) && trim($configured) !== '') return trim($configured);
+        return $language === 'bangla' ? 'à¦¯à¦¾à¦šà¦¾à¦‡ à¦•à¦°à¦›à¦¿, à¦…à¦¨à§à¦—à§à¦°à¦¹ à¦•à¦°à§‡ à¦à¦•à¦Ÿà§ à¦…à¦ªà§‡à¦•à§à¦·à¦¾ à¦•à¦°à§à¦¨à¥¤' : 'Checking, please wait a while.';
+    }
+
+    /** Block any generated success claim unless Order Handling returned a real order ID. */
+    private static function orderWriteGuard(array $agentWork): array
+    {
+        $graph = (array) ($agentWork['plan']['taskGraph'] ?? []);
+        if (empty($graph['response_requirements']['order_authorized'])) return ['blocked' => false, 'reply' => ''];
+        $operation = null;
+        foreach ((array) ($graph['tasks'] ?? []) as $task) {
+            if (($task['specialist'] ?? '') !== 'order_handling') continue;
+            $operation = (string) ($task['inputs']['operation'] ?? 'create');
+            break;
+        }
+        if ($operation === null) return ['blocked' => false, 'reply' => ''];
+        $results = array_values(array_filter((array) ($agentWork['specialistOutputs'] ?? []), static fn($item) => is_array($item) && ($item['agentId'] ?? '') === 'order_handling'));
+        foreach ($results as $result) {
+            $output = (array) ($result['output'] ?? []);
+            $data = (array) ($output['data'] ?? []);
+            if (!empty($data['simulated'])) return ['blocked' => false, 'reply' => ''];
+            if (($output['status'] ?? '') !== 'completed' || empty($data['order_id'])) continue;
+            if ($operation === 'update' && empty($data['updated'])) continue;
+            if (empty($data['customer_confirmation']['recordVerified']) || empty($data['customer_confirmation']['writeCompleted'])) continue;
+            return ['blocked' => false, 'reply' => ''];
+        }
+        foreach ($results as $result) {
+            $output = (array) ($result['output'] ?? []);
+            if (($output['status'] ?? '') !== 'needs_clarification') continue;
+            $question = trim((string) ($output['suggested_question'] ?? ''));
+            if ($question !== '') return ['blocked' => true, 'reply' => $question];
+        }
+        $action = $operation === 'update' ? 'updated' : 'created';
+        return ['blocked' => true, 'reply' => "I could not confirm that the order was {$action}, so I have not marked it as done. Please try again or contact support."];
+    }
+
+    private static function activity(?callable $callback, array $event): void
+    {
+        if ($callback) $callback($event + ['type' => 'activity', 'at' => gmdate('c')]);
+    }
+
+    private static function tagModelActivity(?callable $callback, string $role): ?callable
+    {
+        if ($callback === null) return null;
+        return static function (array $event) use ($callback, $role): void {
+            $event['modelRole'] = $role;
+            $callback($event);
+        };
+    }
+
+}

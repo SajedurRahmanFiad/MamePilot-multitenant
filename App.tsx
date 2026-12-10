@@ -121,6 +121,7 @@ const Undoer = lazyPage(() => import('./pages/Undoer'));
 const GrowYourBusiness = lazyPage(() => import('./pages/GrowYourBusiness'));
 const InboxPage = lazyPage(() => import('./pages/Inbox'));
 const SuperAdmin = lazyPage(() => import('./pages/SuperAdmin'));
+const CustomerHandlingAgent = lazyPage(() => import('./customer-handling-system/src/MamePilotModule'));
 
 function isCentralPlatformHostname(): boolean {
   const hostname = window.location.hostname.toLowerCase().replace(/\.$/, '');
@@ -316,6 +317,19 @@ const AppRouter: React.FC<{ user: any; profile: any }> = ({ user, profile }) => 
       <Suspense fallback={<RouteFallback />}>
         <Routes key={location.pathname}>
         <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+        <Route path="/customer-handling" element={<Navigate to="/customer-handling-agent/overview" replace />} />
+        <Route path="/customer-handling/overview" element={<Navigate to="/customer-handling-agent/overview" replace />} />
+        <Route path="/customer-handling/knowledge" element={<Navigate to="/customer-handling-agent/knowledge" replace />} />
+        <Route path="/customer-handling/agent" element={<Navigate to="/customer-handling-agent/agent" replace />} />
+        <Route path="/customer-handling/ai-playground" element={<Navigate to="/customer-handling-agent/ai-playground" replace />} />
+        <Route path="/customer-handling/*" element={<Navigate to="/customer-handling-agent/overview" replace />} />
+        <Route path="/customer-handling-agent/*" element={
+          isAuthenticated
+            ? (hasCapability('messenger') || hasCapability('whatsapp')
+              ? <Layout><CustomerHandlingAgent /></Layout>
+              : <Navigate to={defaultProtectedRoute} replace />)
+            : <Navigate to="/login" replace />
+        } />
         <Route path="/maintenance" element={
           maintenanceEnabled ? <MaintenancePage /> : (isAuthenticated ? <Navigate to={defaultProtectedRoute} replace /> : <Navigate to="/login" replace />)
         } />
@@ -645,7 +659,21 @@ const AppContent: React.FC = () => {
   return <AppRouter user={user} profile={profile} />;
 };
 
+function legacyCustomerHandlingPage(): string | null {
+  if (window.location.hash) return null;
+  const match = window.location.pathname.match(/^\/customer-handling(?:\/(overview|knowledge|agent|ai-playground))?\/?$/);
+  return match ? match[1] || 'overview' : null;
+}
+
 const App: React.FC = () => {
+  const legacyCustomerHandlingPath = legacyCustomerHandlingPage();
+
+  useEffect(() => {
+    if (legacyCustomerHandlingPath === null) return;
+    window.location.replace(`/#/customer-handling-agent/${legacyCustomerHandlingPath}${window.location.search}`);
+  }, [legacyCustomerHandlingPath]);
+
+  if (legacyCustomerHandlingPath !== null) return <RouteFallback />;
   if (window.location.pathname === '/privacy-policy') {
     return <PrivacyPolicyPage />;
   }

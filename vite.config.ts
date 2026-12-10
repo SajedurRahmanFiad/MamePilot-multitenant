@@ -44,6 +44,7 @@ export default defineConfig(({ mode }) => {
       },
       server: {
         port: 3000,
+        strictPort: true,
         host: '0.0.0.0',
         allowedHosts: true,
         proxy: {
@@ -51,6 +52,11 @@ export default defineConfig(({ mode }) => {
             target: env.VITE_API_PROXY_TARGET || 'http://127.0.0.1:8001',
             changeOrigin: false,
             rewrite: (requestPath) => requestPath.replace(/^\/api/, ''),
+          },
+          '/customer-handling/api': {
+            target: env.VITE_CUSTOMER_HANDLING_API_TARGET || 'http://127.0.0.1:8000',
+            changeOrigin: false,
+            rewrite: (requestPath) => requestPath.replace(/^\/customer-handling\/api/, ''),
           },
         },
       },
@@ -62,6 +68,7 @@ export default defineConfig(({ mode }) => {
         'import.meta.env.VITE_APP_VERSION': JSON.stringify(packageJson.version)
       },
       resolve: {
+        dedupe: ['react', 'react-dom', 'react-router-dom'],
         alias: {
           '@': path.resolve(__dirname, '.'),
         }

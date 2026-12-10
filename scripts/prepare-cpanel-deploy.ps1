@@ -24,6 +24,10 @@ if (-not $SkipBuild) {
   Push-Location $repoRoot
   try {
     npm run build
+    if ($LASTEXITCODE -ne 0) {
+      throw "MamePilot frontend build failed with exit code $LASTEXITCODE"
+    }
+
   }
   finally {
     Pop-Location
@@ -41,6 +45,8 @@ if (Test-Path $zipPath) {
 New-Item -ItemType Directory -Path $publicRoot -Force | Out-Null
 New-Item -ItemType Directory -Path $appRoot -Force | Out-Null
 New-Item -ItemType Directory -Path (Join-Path $publicRoot 'api') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $publicRoot 'customer-handling\api') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $appRoot 'customer-handling-system\backend') -Force | Out-Null
 
 Write-Host 'Copying frontend build...'
 Copy-Item -Path (Join-Path $repoRoot 'dist\*') -Destination $publicRoot -Recurse -Force
@@ -48,6 +54,8 @@ Copy-Item -Path (Join-Path $repoRoot 'dist\*') -Destination $publicRoot -Recurse
 Write-Host 'Copying cPanel frontend template...'
 Copy-Item -LiteralPath (Join-Path $templateRoot 'public_html\.htaccess') -Destination (Join-Path $publicRoot '.htaccess') -Force
 Copy-Item -LiteralPath (Join-Path $templateRoot 'public_html\.env.example') -Destination (Join-Path $publicRoot '.env.example') -Force
+Copy-Item -LiteralPath (Join-Path $templateRoot 'public_html\customer-handling\.htaccess') -Destination (Join-Path $publicRoot 'customer-handling\.htaccess') -Force
+Copy-Item -LiteralPath (Join-Path $templateRoot 'public_html\customer-handling\api\index.php') -Destination (Join-Path $publicRoot 'customer-handling\api\index.php') -Force
 Copy-Item -LiteralPath (Join-Path $templateRoot 'public_html\api\.htaccess') -Destination (Join-Path $publicRoot 'api\.htaccess') -Force
 Copy-Item -LiteralPath (Join-Path $templateRoot 'public_html\api\app-root.php') -Destination (Join-Path $publicRoot 'api\app-root.php') -Force
 Copy-Item -LiteralPath (Join-Path $templateRoot 'public_html\api\index.php') -Destination (Join-Path $publicRoot 'api\index.php') -Force
@@ -63,6 +71,24 @@ Copy-Item -LiteralPath (Join-Path $templateRoot 'public_html\api\courier-webhook
 Write-Host 'Copying backend app...'
 Copy-Item -Path (Join-Path $repoRoot 'backend') -Destination (Join-Path $appRoot 'backend') -Recurse -Force
 Copy-Item -Path (Join-Path $repoRoot 'migrations') -Destination (Join-Path $appRoot 'migrations') -Recurse -Force
+Write-Host 'Copying customer-handling backend runtime...'
+$customerHandlingRoot = Join-Path $appRoot 'customer-handling-system'
+$customerHandlingBackendSource = Join-Path $repoRoot 'customer-handling-system\backend'
+$customerHandlingBackendTarget = Join-Path $customerHandlingRoot 'backend'
+foreach ($directory in @('config', 'routes', 'src')) {
+  Copy-Item -Path (Join-Path $customerHandlingBackendSource $directory) -Destination $customerHandlingBackendTarget -Recurse -Force
+}
+New-Item -ItemType Directory -Path (Join-Path $customerHandlingBackendTarget 'database') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $customerHandlingBackendTarget 'public') -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $customerHandlingBackendSource 'database\schema.mysql.sql') -Destination (Join-Path $customerHandlingBackendTarget 'database\schema.mysql.sql') -Force
+Copy-Item -LiteralPath (Join-Path $customerHandlingBackendSource 'public\index.php') -Destination (Join-Path $customerHandlingBackendTarget 'public\index.php') -Force
+foreach ($file in @('bootstrap.php', 'worker.php')) {
+  Copy-Item -LiteralPath (Join-Path $customerHandlingBackendSource $file) -Destination (Join-Path $customerHandlingBackendTarget $file) -Force
+}
+$customerHandlingEnv = Join-Path $customerHandlingBackendTarget '.env'
+$customerHandlingEnvLocal = Join-Path $customerHandlingBackendTarget '.env.local'
+if (Test-Path $customerHandlingEnv) { Remove-Item $customerHandlingEnv -Force }
+if (Test-Path $customerHandlingEnvLocal) { Remove-Item $customerHandlingEnvLocal -Force }
 Copy-Item -LiteralPath (Join-Path $repoRoot '.env.example') -Destination (Join-Path $appRoot '.env.example') -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'VERSION') -Destination (Join-Path $appRoot 'VERSION') -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'VERSION') -Destination (Join-Path $packageRoot 'VERSION') -Force

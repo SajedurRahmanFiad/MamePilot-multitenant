@@ -96,6 +96,7 @@ Set the actual values for at least the following settings, using the exact key n
 * The tenant database provisioning username and password.
 * Production mail, payment, AI, and integration settings only when those features are configured.
 * Update settings. This VPS uses manual releases, so keep automatic updates disabled unless you have deliberately configured and tested them.
+* No manual Playground vector settings are required. `npm run release:push` provisions Docker Engine and Compose over the configured root SSH key, creates the two private service secrets in `.env` the first time if needed, and keeps one shared service installation for all tenants. It preserves existing secrets across releases.
 
 Protect the file so the deployment account and PHP group can read it while web visitors cannot:
 
@@ -106,7 +107,31 @@ sudo chmod 640 /var/www/mamepilot/source/.env
 
 Never paste the contents of `.env` into a terminal transcript or deployment guide. To check that it exists without revealing it, use `sudo test -s /var/www/mamepilot/source/.env && echo .env-present`.
 
-## 7. First-time central platform setup
+## 7. Start the Playground vector services
+
+The Customer Handling Playground uses separate Qdrant collections per tenant for knowledge retrieval and semantic product candidates, plus a local multilingual embedding service. The product catalog is read from the tenant's MamePilot database, and product details are re-read there before results are returned. Customer records are not sent to the vector service. Knowledge sources, published FAQs and policies, business context, and the shared Primary Agent instructions are synchronized from that tenant's database when the Playground retrieves knowledge. The SQL database remains the source of truth, so the vector indexes can be rebuilt.
+
+The release command installs Docker Engine and Compose from Docker's official Ubuntu package repository when they are missing, enables the Docker service at boot, and grants the deployment account access to run Compose. It then fills any missing vector settings and random service secrets into the existing private `.env`, without printing the secret values or creating tenant-specific credentials. Root SSH access and the VPS deployment account are already configured for this host.
+
+To run the service check manually for recovery, use:
+
+```bash
+cd /var/www/mamepilot/source
+bash scripts/ensure-vps-vector-services.sh
+```
+
+The first start downloads the embedding model and may take several minutes. The helper checks the Compose configuration, starts the containers, waits for health, confirms both ports are loopback-only, and verifies the Qdrant key and embedding token without displaying either secret. `npm run release:push` runs this provisioning and verification before and after updating the VPS checkout, so a failed prerequisite stops the release before deployment. Docker's restart policy brings the containers back after a VPS reboot.
+
+You can inspect service health without revealing secrets:
+
+```bash
+curl --fail http://127.0.0.1:8081/health
+docker compose ps vector-db vector-embeddings
+```
+
+Do not open ports `6333` or `8081` in the VPS firewall, and do not change the Compose port bindings to `0.0.0.0`. PHP reads the same private `.env` file. Playground knowledge retrieval reports an error if either vector service or the Qdrant API key is unavailable; Inbox knowledge retrieval continues to use its existing SQL-backed path.
+
+## 8. First-time central platform setup
 
 After configuring `.env`, run the platform installer from the source directory:
 
@@ -119,7 +144,7 @@ The command applies the idempotent central DDL from `deploy/central-platform-sch
 
 The installer is safe to run again for central schema upgrades. On an existing database, it does not mean that tenant databases have been upgraded; follow the tenant schema update section below as well.
 
-## 8. Build and publish the frontend
+## 9. Build and publish the frontend
 
 The frontend must be built with the platform root domain so it generates the right tenant URLs. In the project checkout on Windows, the release script runs the frontend build and generates the production-safe tenant schema artifact automatically. To build by hand for inspection, set the Vite domain for that shell and run:
 
@@ -128,7 +153,9 @@ $env:VITE_PLATFORM_ROOT_DOMAIN = 'app.fiad.me'
 npm run build
 ```
 
-The resulting `dist` directory is copied to `/var/www/mamepilot/public` during redeployment. Preserve `/var/www/mamepilot/public/uploads`; it contains tenant logos and other live files. Do not use a blanket delete of the public directory. The safest synchronization uses `rsync` with an explicit uploads exclusion, after verifying the source and destination paths:
+The MamePilot `dist` directory is copied to `/var/www/mamepilot/public`, and the customer-handling build is published under `/var/www/mamepilot/public/customer-handling`. Preserve `/var/www/mamepilot/public/uploads`; it contains tenant logos and other live files. Do not use a blanket delete of the public directory. The release script synchronizes both builds while preserving the MamePilot uploads and customer-handling API wrapper.
+
+`npm run release:push` installs the Customer Handling API route into the existing MamePilot Nginx site, validates it with `nginx -t`, and reloads Nginx. The helper saves a timestamped copy of the site configuration and restores it if validation fails. The static application remains under `/customer-handling/`; the API wrapper forwards `/customer-handling/api/` requests to the PHP front controller.
 
 ```bash
 sudo rsync -a --delete --exclude='uploads/' /var/www/mamepilot/source/dist/ /var/www/mamepilot/public/
@@ -136,7 +163,7 @@ sudo rsync -a --delete --exclude='uploads/' /var/www/mamepilot/source/dist/ /var
 
 If `rsync` is unavailable, install it or copy files carefully without deleting the uploads directory. Never copy `.env` into `public`.
 
-## 9. Normal release from Windows
+## 10. Normal release from Windows
 
 Before release, inspect all changes and make sure they belong in the deployment:
 
@@ -151,11 +178,11 @@ Then use the repository release command:
 npm run release:push
 ```
 
-`npm run release:push` now runs the complete manual VPS release: it checks SSH access and protected runtime files, builds the frontend for `app.fiad.me`, regenerates the production-safe `backend/database/schema-only.sql`, prepares the release package, commits and pushes the release, preserves any dirty VPS checkout in a named stash, fast-forwards the VPS, builds and publishes the frontend while excluding uploads, applies the central platform schema, updates every active tenant from `schema-only.sql`, runs pending tenant migrations, and checks the platform health endpoint. Keep the deployment console open and review each tenant result. The command fails immediately if any step fails or the VPS commit does not match the pushed commit.
+`npm run release:push` runs the complete release: it checks both SSH paths and protected runtime files, ensures Docker and the vector services are ready, builds both frontends, regenerates the production-safe `backend/database/schema-only.sql`, prepares the release package, commits and pushes the release, preserves any dirty VPS checkout in a named stash, fast-forwards the VPS, rebuilds the vector services, publishes both applications while preserving uploads and the customer-handling API wrapper, applies the central platform schema, updates every active tenant from `schema-only.sql`, runs pending tenant migrations, and checks the platform health endpoint. It stops immediately if a prerequisite fails or the VPS commit does not match the pushed commit.
 
 The following section documents the individual server commands used by the release script and is also useful for recovery when a deployment stops partway through.
 
-## 10. VPS redeployment steps used by the release command
+## 11. VPS redeployment steps used by the release command
 
 First open PowerShell and connect:
 
@@ -181,7 +208,7 @@ git rev-parse --short HEAD
 
 If Git refuses the pull, stop and inspect `git status` and `git stash list`; do not reset the checkout. The commit shown by `git rev-parse` should match the commit pushed from Windows.
 
-Build the frontend on the VPS using the domain setting. If the VPS has limited memory, keep Node's heap within the server's available memory:
+Build the MamePilot frontend on the VPS. Customer Handling Agent is included in this bundle. If the VPS has limited memory, keep Node's heap within the server's available memory:
 
 ```bash
 cd /var/www/mamepilot/source
@@ -192,6 +219,9 @@ Publish the built files while preserving uploads:
 
 ```bash
 sudo rsync -a --delete --exclude='uploads/' /var/www/mamepilot/source/dist/ /var/www/mamepilot/public/
+sudo mkdir -p /var/www/mamepilot/public/customer-handling/api
+sudo cp /var/www/mamepilot/source/deploy/cpanel-template/public_html/customer-handling/.htaccess /var/www/mamepilot/public/customer-handling/.htaccess
+sudo cp /var/www/mamepilot/source/deploy/cpanel-template/public_html/customer-handling/api/index.php /var/www/mamepilot/public/customer-handling/api/index.php
 ```
 
 Install or update central platform tables, and then apply tenant schema changes as described in the next section:
@@ -209,7 +239,7 @@ sudo nginx -t
 
 Do not restore the stashed server checkout changes without reviewing them. Retain the stash until the deployment and live checks are complete. Uploads and `.env` should still be present.
 
-## 11. Database schema updates: the important distinction
+## 12. Database schema updates: the important distinction
 
 There are two schema update paths. Use both when a release changes both databases.
 
@@ -268,7 +298,7 @@ Before applying a risky schema change, take a verified backup of the central dat
 
 Never use `DROP DATABASE`, an installer `--fresh` option, or restore a backup over a live database as a routine update. If an application release needs a destructive data migration, plan and rehearse the conversion and rollback separately.
 
-## 12. Verify the deployment
+## 13. Verify the deployment
 
 After publishing, visit `https://app.fiad.me` and sign in to the platform. Check the platform overview and tenant list. Test a known tenant at `https://<tenant-slug>.app.fiad.me`. The following health endpoint should return JSON with `ok: true` and a successful database check:
 
@@ -280,17 +310,17 @@ Also inspect the latest PHP-FPM and Nginx logs if a page returns an error. Commo
 
 For a tenant creation failure, inspect the platform provisioning job and server-side PHP logs. Check that the provisioning database account can create the database/user and grant rights for the tenant database prefix. Do not fix it by granting unrestricted global privileges to the normal application database user. The tenant provisioning fix in this codebase avoids requiring MariaDB's global `RELOAD` privilege just to flush privileges; account and grants should be verified through a real tenant creation in the platform.
 
-## 13. Rollback and recovery
+## 14. Rollback and recovery
 
 If the frontend is broken immediately after deployment, retain the current checkout and deployment logs. You can redeploy the prior known-good Git commit by checking it out in a separate recovery plan and rebuilding; do not use `git reset --hard` on the live checkout when local changes or stashes may exist. A code rollback does not reverse database migrations. Database rollback needs a migration-specific reverse procedure or restoration from the verified backup, and restoring data can discard writes made after the backup.
 
 If the schema step fails, stop before accepting new tenant activity when the application requires the missing field/table. Record which database and migration failed, preserve the error, and fix forward or restore from backup according to the migration plan. Do not mark a partially upgraded database as healthy.
 
-## 14. Regular maintenance checklist
+## 15. Regular maintenance checklist
 
 Before each deployment, review the changes and confirm the current version. Push with `npm run release:push`. On the VPS, preserve `.env` and stashed runtime changes, fast-forward the source checkout, build with `VITE_PLATFORM_ROOT_DOMAIN=app.fiad.me`, sync `dist` while excluding `uploads/`, run `platform_install.php` for central DDL, and run the tenant schema and migration steps when tenant schema files changed. Verify the platform, tenant API health, tenant creation, Nginx configuration, and logs. Keep a recent verified backup and monitor certificate expiry and renewal.
 
-## 15. Files to know
+## 16. Files to know
 
 | File | Purpose |
 | --- | --- |

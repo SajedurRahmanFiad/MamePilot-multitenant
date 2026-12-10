@@ -10,6 +10,15 @@ DirectoryIndex index.html
   # Route tenant uploads through PHP so one tenant hostname cannot read another tenant's files.
   RewriteRule ^uploads/tenants/([a-f0-9]{24})/([A-Za-z0-9_-]+)/([A-Za-z0-9_.-]+)$ api/index.php?action=serveTenantUpload&path=/uploads/tenants/$1/$2/$3 [QSA,L]
 
+  # Keep the customer-handling API mounted while the UI lives in MamePilot.
+  RewriteRule ^customer-handling/api/index\.php$ - [L]
+  RewriteRule ^customer-handling/api(?:/.*)?$ customer-handling/api/index.php [QSA,L]
+  RewriteRule ^customer-handling(?:/overview)?/?$ /#/customer-handling-agent/overview [R=302,L,NE]
+  RewriteRule ^customer-handling/knowledge/?$ /#/customer-handling-agent/knowledge [R=302,L,NE]
+  RewriteRule ^customer-handling/agent/?$ /#/customer-handling-agent/agent [R=302,L,NE]
+  RewriteRule ^customer-handling/ai-playground/?$ /#/customer-handling-agent/ai-playground [R=302,L,NE]
+  RewriteRule ^customer-handling(?:/|$) - [R=404,L]
+
   RewriteCond %{REQUEST_FILENAME} -f [OR]
   RewriteCond %{REQUEST_FILENAME} -d
   RewriteRule ^ - [L]

@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   ShoppingCart,
   Package,
+  Bot,
   Users,
   CreditCard,
   BarChart3,
@@ -97,7 +98,8 @@ export const ICONS = {
   Lock: <Lock size={16} />,
   WhatsApp: <WhatsAppIcon />,
   Messenger: <MessengerIcon />,
-  Message: <MessageSquare size={20} />
+  Message: <MessageSquare size={20} />,
+  CustomerHandling: <Bot size={20} />,
 };
 
 export const formatCurrency = (amount: number) => {

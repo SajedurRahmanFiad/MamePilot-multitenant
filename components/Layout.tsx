@@ -28,6 +28,7 @@ type SidebarConfigItemWithActive = SidebarConfigItem & {
 
 interface SidebarItemProps {
   to?: string;
+  external?: boolean;
   icon: React.ReactNode;
   label: string;
   active: boolean;
@@ -40,6 +41,7 @@ interface SidebarItemProps {
 
 const SidebarItem: React.FC<SidebarItemProps> = ({
   to,
+  external = false,
   icon,
   label,
   active,
@@ -71,7 +73,7 @@ const SidebarItem: React.FC<SidebarItemProps> = ({
     </span>
   );
 
-  const rowClasses = `relative flex h-11 w-full items-center px-1 ${theme.radius.md} ${theme.transitions.colors}`;
+  const rowClasses = `relative flex h-11 w-full items-center px-1 ${theme.radius.md} ${theme.transitions.colors} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]`;
   const idleRowClasses = 'text-gray-500 hover:bg-gray-100 hover:text-gray-900';
   const labelClasses = `text-sm font-medium whitespace-nowrap transition-all duration-200 motion-reduce:transition-none ${
     expanded ? 'opacity-100 translate-x-0' : 'opacity-0 -translate-x-2 pointer-events-none'
@@ -130,6 +132,27 @@ const SidebarItem: React.FC<SidebarItemProps> = ({
     );
   }
 
+  const rowContent = (
+    <>
+      {rowActive && <span aria-hidden="true" className={activeSurfaceClasses} />}
+      {iconNode}
+      <span className={`${labelClasses} min-w-0 overflow-hidden`}>{label}</span>
+    </>
+  );
+
+  if (external) {
+    return (
+      <a
+        href={to || '#'}
+        onClick={onClick}
+        title={expanded ? undefined : label}
+        className={`${rowClasses} ${rowMarkClasses}`}
+      >
+        {rowContent}
+      </a>
+    );
+  }
+
   return (
     <Link
       to={to || '#'}
@@ -137,9 +160,7 @@ const SidebarItem: React.FC<SidebarItemProps> = ({
       title={expanded ? undefined : label}
       className={`${rowClasses} ${rowMarkClasses}`}
     >
-      {rowActive && <span aria-hidden="true" className={activeSurfaceClasses} />}
-      {iconNode}
-      <span className={`${labelClasses} min-w-0 overflow-hidden`}>{label}</span>
+      {rowContent}
     </Link>
   );
 };
@@ -541,6 +562,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                       <SidebarItem
                         expanded
                         to={item.to}
+                        external={item.external}
                         icon={item.icon}
                         label={item.label}
                         active={item.active}
@@ -576,6 +598,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                       <SidebarItem
                         expanded
                         to={item.to}
+                        external={item.external}
                         icon={item.icon}
                         label={item.label}
                         active={item.active}
@@ -659,6 +682,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                         <SidebarItem
                           expanded={isDockExpanded}
                           to={item.to}
+                          external={item.external}
                           icon={item.icon}
                           label={item.label}
                           active={item.active}
@@ -679,6 +703,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                       <SidebarItem
                         expanded={isDockExpanded}
                         to={item.to}
+                        external={item.external}
                         icon={item.icon}
                         label={item.label}
                         active={item.active}

@@ -56,6 +56,11 @@ final class PlatformApi
     {
         $this->authorize('platform.settings.manage');
         $settings = (new CentralPlatformSettings($this->config))->all();
+        if (!is_array($settings['customerHandlingAgents'] ?? null)) $settings['customerHandlingAgents'] = $this->normalizeCustomerHandlingAgents([]);
+        if (!is_array($settings['customerHandlingTools'] ?? null)) $settings['customerHandlingTools'] = $this->normalizeCustomerHandlingTools([]);
+        // Legacy agent prompts and assignments are retained in the encrypted
+        // archive for migration/audit, but are not part of the shared runtime API.
+        unset($settings['customerHandlingToolsLegacyArchive']);
         if (isset($settings['metaMessaging'])) {
             foreach (['messengerAppSecret', 'whatsappAppSecret'] as $secretField) {
                 $settings['metaMessaging']['has' . ucfirst($secretField)] = trim((string) ($settings['metaMessaging'][$secretField] ?? '')) !== '';
@@ -64,7 +69,11 @@ final class PlatformApi
             $settings['metaMessaging']['hasVerifyToken'] = trim((string) ($settings['metaMessaging']['verifyToken'] ?? '')) !== '';
             unset($settings['metaMessaging']['appSecret']);
         }
-        return ['settings' => $settings];
+        return [
+            'settings' => $settings,
+            'customerHandlingToolsCatalog' => $this->customerHandlingToolsCatalog(),
+            'customerHandlingAgentsCatalog' => $this->customerHandlingAgentsCatalog(),
+        ];
     }
 
     public function savePlatformSharedSetting(array $payload): array
@@ -72,7 +81,7 @@ final class PlatformApi
         $admin = $this->authorize('platform.settings.manage');
         $key = trim((string) ($payload['key'] ?? ''));
         $value = $payload['value'] ?? null;
-        if (!in_array($key, ['maintenance', 'paymentGateway', 'fraudChecker', 'email', 'llmSettings', 'metaMessaging'], true) || !is_array($value)) {
+        if (!in_array($key, ['maintenance', 'paymentGateway', 'fraudChecker', 'email', 'llmSettings', 'metaMessaging', 'customerHandlingTools', 'customerHandlingAgents'], true) || !is_array($value)) {
             throw new RuntimeException('Choose a supported shared setting and provide its values.');
         }
         $fields = [
@@ -82,6 +91,8 @@ final class PlatformApi
             'email' => ['recipientEmail', 'smtpHost', 'smtpPort', 'smtpUsername', 'smtpPassword', 'smtpEncryption', 'senderEmail', 'senderName'],
             'llmSettings' => ['configurations', 'assignments', 'multimodalConfigurations', 'multimodalAssignment'],
             'metaMessaging' => ['messengerAppId', 'messengerAppSecret', 'whatsappAppId', 'whatsappAppSecret', 'messengerConfigId', 'whatsappConfigId', 'verifyToken', 'graphVersion'],
+            'customerHandlingTools' => ['toolModelAssignments', 'toolSettings'],
+            'customerHandlingAgents' => ['agents'],
         ];
         $value = array_intersect_key($value, array_fill_keys($fields[$key], true));
         if ($key === 'maintenance') {
@@ -91,7 +102,26 @@ final class PlatformApi
             unset($value['imageName']);
         }
         if ($key === 'fraudChecker') $value['provider'] = ($value['provider'] ?? '') === 'fraudspy' ? 'fraudspy' : 'bdcourier';
-        if ($key === 'llmSettings') $value = $this->normalizePlatformLlmSettings($value);
+        if ($key === 'llmSettings') {
+            $value = $this->normalizePlatformLlmSettings($value);
+            $this->ensureCustomerHandlingModelsRemainAvailable($value);
+        }
+        if ($key === 'customerHandlingTools') {
+            $shared = new CentralPlatformSettings($this->config);
+            $previous = $shared->get('customerHandlingTools') ?? [];
+            $value = $this->normalizeCustomerHandlingTools(array_merge($previous, $value));
+            if ($previous !== [] && $shared->get('customerHandlingToolsLegacyArchive') === null) {
+                $shared->save('customerHandlingToolsLegacyArchive', $previous, (string) $admin['id']);
+            }
+        }
+        if ($key === 'customerHandlingAgents') {
+            $shared = new CentralPlatformSettings($this->config);
+            $previous = $shared->get('customerHandlingAgents') ?? [];
+            $value = $this->normalizeCustomerHandlingAgents(array_merge($previous, $value));
+            if ($previous !== [] && $shared->get('customerHandlingAgentsLegacyArchive') === null) {
+                $shared->save('customerHandlingAgentsLegacyArchive', $previous, (string) $admin['id']);
+            }
+        }
         if ($key === 'email') {
             if (isset($value['smtpEncryption']) && !in_array($value['smtpEncryption'], ['tls', 'ssl', 'none'], true)) throw new RuntimeException('Email encryption must be tls, ssl, or none.');
             if (isset($value['smtpPort'])) $value['smtpPort'] = max(1, min(65535, (int) $value['smtpPort']));
@@ -116,7 +146,188 @@ final class PlatformApi
         }
         (new CentralPlatformSettings($this->config))->save($key, $value, (string) $admin['id']);
         $this->audit('save_platform_shared_setting', '', ['setting' => $key]);
-        return ['ok' => true, 'value' => in_array($key, ['maintenance', 'llmSettings'], true) ? $value : null];
+        return ['ok' => true, 'value' => in_array($key, ['maintenance', 'llmSettings', 'customerHandlingTools', 'customerHandlingAgents'], true) ? $value : null];
+    }
+
+    private function customerHandlingToolsCatalog(): array
+    {
+        $catalogPath = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'customer-handling-system'
+            . DIRECTORY_SEPARATOR . 'backend' . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR
+            . 'Services' . DIRECTORY_SEPARATOR . 'AgentToolExecutor.php';
+        if (!is_file($catalogPath)) throw new RuntimeException('The customer-handling tool catalog is unavailable.');
+        require_once $catalogPath;
+        if (!class_exists(\AgentToolExecutor::class, false)) throw new RuntimeException('The customer-handling tool catalog could not be loaded.');
+        return \AgentToolExecutor::defaultCatalog();
+    }
+
+    private function customerHandlingAgentsCatalog(): array
+    {
+        $catalogPath = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'customer-handling-system'
+            . DIRECTORY_SEPARATOR . 'backend' . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR
+            . 'Services' . DIRECTORY_SEPARATOR . 'AgentRegistry.php';
+        if (!is_file($catalogPath)) throw new RuntimeException('The customer-handling agent catalog is unavailable.');
+        require_once $catalogPath;
+        if (!class_exists(\AgentRegistry::class, false)) throw new RuntimeException('The customer-handling agent catalog could not be loaded.');
+        $agents = [];
+        foreach (\AgentRegistry::definitions() as $id => $agent) {
+            if ($id === 'task_planner') continue;
+            $agents[] = ['id' => $id, 'label' => $agent['label'], 'description' => $agent['description']];
+        }
+        return $agents;
+    }
+
+    private function normalizeCustomerHandlingTools(array $settings): array
+    {
+        $catalog = $this->customerHandlingToolsCatalog();
+        $intelligent = [];
+        foreach ($catalog as $tool) if (!empty($tool['requiresModel'])) $intelligent[(string) $tool['name']] = true;
+
+        $llmSettings = (new CentralPlatformSettings($this->config))->get('llmSettings') ?? [];
+        $profiles = [];
+        foreach ((array) ($llmSettings['configurations'] ?? []) as $configuration) {
+            if (is_array($configuration) && !empty($configuration['enabled'])) {
+                $id = trim((string) ($configuration['id'] ?? ''));
+                if ($id !== '') $profiles[$id] = true;
+            }
+        }
+        $roles = is_array($llmSettings['assignments'] ?? null) ? $llmSettings['assignments'] : [];
+        $legacyPrimary = trim((string) ($settings['primaryModelId'] ?? ''));
+        if ($legacyPrimary === '') $legacyPrimary = trim((string) ($roles['mame_ai_fast'] ?? $roles['mame_ai'] ?? ''));
+        $legacyAttachment = trim((string) ($settings['attachmentModelId'] ?? ''));
+        $rawAssignments = $settings['toolModelAssignments'] ?? [];
+        if (!is_array($rawAssignments) || count($rawAssignments) > count($intelligent)) {
+            throw new RuntimeException('Select valid shared model assignments for the intelligent tools.');
+        }
+
+        $assignments = [];
+        foreach (array_keys($intelligent) as $toolName) {
+            $raw = $rawAssignments[$toolName] ?? null;
+            if ($raw === null) {
+                $modelId = $toolName === 'inspect_attachment' && $legacyAttachment !== '' ? $legacyAttachment : $legacyPrimary;
+                $fallbackId = $toolName === 'inspect_attachment'
+                    ? trim((string) ($settings['attachmentFallbackModelId'] ?? ''))
+                    : trim((string) ($settings['primaryFallbackModelId'] ?? ''));
+            } else {
+                if (!is_array($raw)) throw new RuntimeException("The {$toolName} model assignment is invalid.");
+                $modelId = trim((string) ($raw['modelId'] ?? ''));
+                $fallbackId = trim((string) ($raw['fallbackModelId'] ?? ''));
+            }
+            if ($modelId === '') {
+                if ($fallbackId !== '') throw new RuntimeException("Choose a {$toolName} model before setting a fallback.");
+                continue;
+            }
+            if (!isset($profiles[$modelId])) throw new RuntimeException("The {$toolName} model must refer to an enabled shared LLM profile.");
+            if ($fallbackId !== '' && !isset($profiles[$fallbackId])) throw new RuntimeException("The {$toolName} fallback must refer to an enabled shared LLM profile.");
+            if ($fallbackId === $modelId) throw new RuntimeException("Choose a different fallback model for {$toolName}.");
+            $assignments[$toolName] = ['modelId' => $modelId, 'fallbackModelId' => $fallbackId !== '' ? $fallbackId : null];
+        }
+        $toolSettings = [];
+        $rawToolSettings = is_array($settings['toolSettings'] ?? null) ? $settings['toolSettings'] : [];
+        foreach ($catalog as $tool) {
+            $name = (string) $tool['name'];
+            $raw = is_array($rawToolSettings[$name] ?? null) ? $rawToolSettings[$name] : [];
+            $toolSettings[$name] = [
+                'enabled' => array_key_exists('enabled', $raw) ? (bool) $raw['enabled'] : true,
+                'approvalRequirement' => in_array(($raw['approvalRequirement'] ?? 'autonomous'), ['autonomous', 'staff_approval'], true) ? ($raw['approvalRequirement'] ?? 'autonomous') : 'staff_approval',
+            ];
+        }
+        return ['toolCatalogVersion' => 3, 'toolModelAssignments' => $assignments, 'toolSettings' => $toolSettings];
+    }
+
+    private function normalizeCustomerHandlingAgents(array $settings): array
+    {
+        $catalog = $this->customerHandlingAgentsCatalog();
+        $known = array_fill_keys(array_column($catalog, 'id'), true);
+        $llm = (new CentralPlatformSettings($this->config))->get('llmSettings') ?? [];
+        $profiles = [];
+        foreach ((array) ($llm['configurations'] ?? []) as $profile) if (is_array($profile) && !empty($profile['enabled'])) $profiles[(string) ($profile['id'] ?? '')] = true;
+        $input = is_array($settings['agents'] ?? null) ? $settings['agents'] : [];
+        if (!isset($input['primary_conversation_agent']['modelId'])) {
+            $legacyAssignments = is_array($llm['assignments'] ?? null) ? $llm['assignments'] : [];
+            $legacyPrimary = trim((string) ($legacyAssignments['mame_ai_fast'] ?? $legacyAssignments['mame_ai'] ?? ''));
+            if ($legacyPrimary !== '' && isset($profiles[$legacyPrimary])) {
+                $input['primary_conversation_agent'] = array_merge((array) ($input['primary_conversation_agent'] ?? []), ['modelId' => $legacyPrimary]);
+            }
+        }
+        $agents = [];
+        foreach ($input as $id => $agent) {
+            if (!isset($known[$id]) || !is_array($agent)) continue;
+            $out = [];
+            foreach (['systemPrompt', 'modelId', 'fallbackModelId', 'temperature', 'maxTokens', 'tools', 'settings'] as $field) {
+                if (!array_key_exists($field, $agent)) continue;
+                $v = $agent[$field];
+                if ($field === 'systemPrompt') {
+                    if (!is_string($v) || trim($v) === '' || mb_strlen($v) > 40000) throw new RuntimeException("{$id} instructions must contain 1 to 40000 characters.");
+                    $out[$field] = trim($v);
+                } elseif ($field === 'temperature') {
+                    if (!is_numeric($v) || (float) $v < 0 || (float) $v > 2) throw new RuntimeException("{$id} temperature must be between 0 and 2.");
+                    $out[$field] = (float) $v;
+                } elseif ($field === 'maxTokens') {
+                    if (!is_numeric($v) || (int) $v < 64 || (int) $v > 8192) throw new RuntimeException("{$id} max tokens must be between 64 and 8192.");
+                    $out[$field] = (int) $v;
+                } elseif ($field === 'tools') {
+                    $allowed = (array) ($this->agentDefinition($id)['tools'] ?? []);
+                    if (!is_array($v) || !array_is_list($v) || array_filter($v, static fn($tool) => !is_string($tool)) !== [] || array_diff($v, $allowed) !== []) throw new RuntimeException("{$id} contains an unregistered tool.");
+                    $out[$field] = array_values(array_unique($v));
+                } elseif ($field === 'settings') {
+                    if (!is_array($v) || count($v) > 80 || strlen(json_encode($v) ?: '') > 12000) throw new RuntimeException("{$id} settings are invalid or too large.");
+                    $out[$field] = $v;
+                } else {
+                    $v = is_string($v) ? trim($v) : '';
+                    if ($v !== '' && !isset($profiles[$v])) throw new RuntimeException("{$id} must use an enabled shared LLM profile.");
+                    $out[$field] = $v !== '' ? $v : null;
+                }
+            }
+            if (isset($out['fallbackModelId'], $out['modelId']) && $out['fallbackModelId'] === $out['modelId']) throw new RuntimeException("Choose a different fallback model for {$id}.");
+            if (isset($agent['isEnabled'])) {
+                if (!is_bool($agent['isEnabled'])) throw new RuntimeException("{$id} enabled state must be boolean.");
+                $out['isEnabled'] = $agent['isEnabled'];
+            }
+            $agents[$id] = $out;
+        }
+        return ['version' => 1, 'agents' => $agents];
+    }
+
+    private function agentDefinition(string $id): array
+    {
+        $path = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'customer-handling-system' . DIRECTORY_SEPARATOR . 'backend' . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'Services' . DIRECTORY_SEPARATOR . 'AgentRegistry.php';
+        require_once $path;
+        return \AgentRegistry::definitions()[$id] ?? [];
+    }
+    private function normalizeSharedAgentConfig(mixed $value, array $defaults, string $label): array
+    {
+        if ($value !== null && !is_array($value)) throw new RuntimeException("$label settings must be an object.");
+        $value = is_array($value) ? $value : [];
+        $legacy = [];
+        foreach (['description', 'instructions'] as $field) {
+            if (isset($value[$field]) && is_string($value[$field]) && trim($value[$field]) !== '') $legacy[] = trim($value[$field]);
+        }
+        $text = $value['systemInstruction'] ?? ($legacy !== [] ? implode("\n\n", $legacy) : $defaults['systemInstruction']);
+        if (!is_string($text)) throw new RuntimeException("$label system instructions must be text.");
+        $text = trim($text);
+        if ($text === '') throw new RuntimeException("$label system instructions cannot be empty.");
+        if (mb_strlen($text) > 40000) throw new RuntimeException("$label system instructions are too long.");
+        return ['systemInstruction' => $text];
+    }
+
+    private function ensureCustomerHandlingModelsRemainAvailable(array $llmSettings): void
+    {
+        $tools = (new CentralPlatformSettings($this->config))->get('customerHandlingTools') ?? [];
+        $profiles = [];
+        foreach (($llmSettings['configurations'] ?? []) as $configuration) {
+            if (is_array($configuration) && !empty($configuration['enabled'])) $profiles[(string) ($configuration['id'] ?? '')] = true;
+        }
+        $toolAssignments = $tools['toolModelAssignments'] ?? [];
+        if (!is_array($toolAssignments)) throw new RuntimeException('Shared intelligent tool model assignments are invalid.');
+        foreach ($toolAssignments as $toolName => $assignment) {
+            if (!is_array($assignment)) throw new RuntimeException('A shared intelligent tool model assignment is invalid.');
+            foreach (['modelId', 'fallbackModelId'] as $field) {
+                $id = trim((string) ($assignment[$field] ?? ''));
+                if ($id !== '' && !isset($profiles[$id])) {
+                    throw new RuntimeException("Update the {$toolName} model assignment before disabling or removing its selected shared LLM profile.");
+                }
+            }
+        }
     }
 
     private function normalizePlatformLlmSettings(array $settings): array

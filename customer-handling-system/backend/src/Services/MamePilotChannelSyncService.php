@@ -1,0 +1,425 @@
+<?php
+declare(strict_types=1);
+
+final class MamePilotChannelSyncService
+{
+    private const CHANNELS = ['messenger', 'whatsapp'];
+
+    public static function syncPending(int $limit = 25): int
+    {
+        if (!Database::usesSharedConnection()) {
+            throw new RuntimeException('Live channel sync requires the MamePilot tenant database.');
+        }
+
+        $limit = max(1, min(100, $limit));
+        $completed = 0;
+
+        foreach (self::CHANNELS as $channel) {
+            Database::run(
+                'INSERT IGNORE INTO channel_sync_cursors (channel, cursor_at) VALUES (:channel, UTC_TIMESTAMP())',
+                ['channel' => $channel]
+            );
+            $cursor = Database::fetchOne(
+                'SELECT cursor_at FROM channel_sync_cursors WHERE channel = :channel',
+                ['channel' => $channel]
+            );
+            if ($cursor === null) {
+                throw new RuntimeException("Could not initialize the {$channel} sync cursor.");
+            }
+
+            foreach (self::inboundMessages($channel, (string) $cursor['cursor_at'], $limit) as $message) {
+                $outcome = self::handleMessage($channel, $message);
+                if ($outcome === 'waiting') break;
+                self::advanceCursor($channel, (string) $message['message_at']);
+                $completed++;
+            }
+        }
+
+        return $completed;
+    }
+
+    private static function inboundMessages(string $channel, string $cursorAt, int $limit): array
+    {
+        if ($channel === 'messenger') {
+            return $GLOBALS['mamepilot_database']->fetchAll(
+                "SELECT m.id AS source_row_id, m.mid AS source_message_id, m.contact_id,
+                        m.message_text, m.message_type, m.attachment_url, m.attachments_json,
+                        m.media_mime_type, m.file_name, m.message_at,
+                        c.psid AS external_contact_id, c.name AS sender_name, NULL AS customer_phone
+                 FROM messenger_messages m
+                 JOIN messenger_contacts c ON c.id = m.contact_id
+                 WHERE m.direction = 'inbound' AND m.mid IS NOT NULL AND m.mid <> ''
+                   AND m.message_type NOT IN ('reaction', 'unsent')
+                   AND m.message_at >= :cursor_at
+                 ORDER BY m.message_at ASC, m.id ASC
+                 LIMIT {$limit}",
+                ['cursor_at' => $cursorAt]
+            );
+        }
+
+        return $GLOBALS['mamepilot_database']->fetchAll(
+            "SELECT m.id AS source_row_id, m.wa_message_id AS source_message_id, m.contact_id,
+                    COALESCE(NULLIF(m.message_text, ''), m.caption) AS message_text,
+                    m.message_type, m.media_url AS attachment_url, NULL AS attachments_json,
+                    m.media_mime_type, m.file_name, m.message_at,
+                    c.wa_id AS external_contact_id, c.name AS sender_name, c.phone_number AS customer_phone
+             FROM whatsapp_messages m
+             JOIN whatsapp_contacts c ON c.id = m.contact_id
+             WHERE m.direction = 'inbound' AND m.wa_message_id IS NOT NULL AND m.wa_message_id <> ''
+               AND m.message_type <> 'reaction'
+               AND m.message_at >= :cursor_at
+             ORDER BY m.message_at ASC, m.id ASC
+             LIMIT {$limit}",
+            ['cursor_at' => $cursorAt]
+        );
+    }
+
+    private static function handleMessage(string $channel, array $message): string
+    {
+        $sourceId = (string) $message['source_message_id'];
+        $state = Database::fetchOne(
+            'SELECT * FROM channel_message_states WHERE channel = :channel AND source_message_id = :source_id',
+            ['channel' => $channel, 'source_id' => $sourceId]
+        );
+
+        if ($state === null) {
+            Database::run(
+                "INSERT IGNORE INTO channel_message_states
+                    (channel, source_message_id, source_row_id, contact_id, status)
+                 VALUES (:channel, :source_id, :row_id, :contact_id, 'pending')",
+                [
+                    'channel' => $channel,
+                    'source_id' => $sourceId,
+                    'row_id' => (string) $message['source_row_id'],
+                    'contact_id' => (string) $message['contact_id'],
+                ]
+            );
+            $state = Database::fetchOne(
+                'SELECT * FROM channel_message_states WHERE channel = :channel AND source_message_id = :source_id',
+                ['channel' => $channel, 'source_id' => $sourceId]
+            );
+            if ($state === null) {
+                throw new RuntimeException("Could not create sync state for {$channel} message {$sourceId}.");
+            }
+        }
+
+        if (in_array($state['status'], ['sent', 'handoff', 'skipped'], true)) return 'done';
+
+        if ($state['status'] === 'sending') {
+            if (!self::claimStaleSending($channel, $sourceId)) return 'waiting';
+            $existing = self::findExistingOutbound($channel, (string) $message['contact_id'], $sourceId);
+            if ($existing !== null) {
+                self::markSent($channel, $sourceId, $existing);
+                return 'done';
+            }
+            Database::run(
+                "UPDATE channel_message_states SET status = 'ready', updated_at = UTC_TIMESTAMP()
+                 WHERE channel = :channel AND source_message_id = :source_id AND status = 'sending'",
+                ['channel' => $channel, 'source_id' => $sourceId]
+            );
+            $state['status'] = 'ready';
+        }
+
+        if ($state['status'] === 'processing') {
+            $claimed = Database::run(
+                "UPDATE channel_message_states SET updated_at = UTC_TIMESTAMP(), attempts = attempts + 1
+                 WHERE channel = :channel AND source_message_id = :source_id AND status = 'processing'
+                   AND updated_at < UTC_TIMESTAMP() - INTERVAL 30 MINUTE",
+                ['channel' => $channel, 'source_id' => $sourceId]
+            )->rowCount();
+            if ($claimed !== 1) return 'waiting';
+            $state['status'] = 'processing';
+        }
+
+        if ($state['status'] === 'failed' && trim((string) ($state['reply_text'] ?? '')) !== '') {
+            Database::run(
+                "UPDATE channel_message_states SET status = 'ready', updated_at = UTC_TIMESTAMP()
+                 WHERE channel = :channel AND source_message_id = :source_id AND status = 'failed'",
+                ['channel' => $channel, 'source_id' => $sourceId]
+            );
+            $state['status'] = 'ready';
+        }
+
+        if ($state['status'] === 'ready') {
+            return self::publishReply($channel, $message, $state) ? 'done' : 'waiting';
+        }
+
+        $claim = Database::run(
+            "UPDATE channel_message_states SET status = 'processing', attempts = attempts + 1,
+                    error_message = NULL, updated_at = UTC_TIMESTAMP()
+             WHERE channel = :channel AND source_message_id = :source_id AND status IN ('pending','failed')",
+            ['channel' => $channel, 'source_id' => $sourceId]
+        );
+        if ($claim->rowCount() !== 1) return 'waiting';
+
+        try {
+            $result = Orchestrator::processInbound(
+                MamePilotTenantContext::tenantId(),
+                self::orchestratorPayload($channel, $message)
+            );
+        } catch (Throwable $e) {
+            self::markFailed($channel, $sourceId, $e->getMessage());
+            throw $e;
+        }
+
+        if (!empty($result['queued']) || !empty($result['processing'])) {
+            Database::run(
+                "UPDATE channel_message_states SET status = 'pending', updated_at = UTC_TIMESTAMP()
+                 WHERE channel = :channel AND source_message_id = :source_id",
+                ['channel' => $channel, 'source_id' => $sourceId]
+            );
+            return 'waiting';
+        }
+
+        $duplicate = !empty($result['duplicate'])
+            ? self::duplicateOutcome($channel, $sourceId)
+            : ['reply' => null, 'replyMessageId' => null, 'handoff' => false];
+        $reply = trim((string) ($duplicate['reply'] ?? $result['reply'] ?? ''));
+        $replyMessageId = $duplicate['replyMessageId'] ?? $result['replyMessageId'] ?? null;
+        $handoff = !empty($result['handoff']) || !empty($duplicate['handoff']);
+        if ($handoff) {
+            Database::run(
+                "UPDATE channel_message_states SET status = 'handoff', reply_message_id = :reply_id,
+                        reply_text = :reply_text, updated_at = UTC_TIMESTAMP()
+                 WHERE channel = :channel AND source_message_id = :source_id",
+                [
+                    'reply_id' => $replyMessageId,
+                    'reply_text' => $reply !== '' ? $reply : null,
+                    'channel' => $channel,
+                    'source_id' => $sourceId,
+                ]
+            );
+            return 'done';
+        }
+
+        if ($reply === '') {
+            Database::run(
+                "UPDATE channel_message_states SET status = 'skipped', updated_at = UTC_TIMESTAMP()
+                 WHERE channel = :channel AND source_message_id = :source_id",
+                ['channel' => $channel, 'source_id' => $sourceId]
+            );
+            return 'done';
+        }
+
+        Database::run(
+            "UPDATE channel_message_states SET status = 'ready', reply_message_id = :reply_id,
+                    reply_text = :reply_text, updated_at = UTC_TIMESTAMP()
+             WHERE channel = :channel AND source_message_id = :source_id",
+            [
+                'reply_id' => $replyMessageId,
+                'reply_text' => $reply,
+                'channel' => $channel,
+                'source_id' => $sourceId,
+            ]
+        );
+        $state['status'] = 'ready';
+        $state['reply_text'] = $reply;
+        return self::publishReply($channel, $message, $state) ? 'done' : 'waiting';
+    }
+
+    private static function orchestratorPayload(string $channel, array $message): array
+    {
+        $rawText = trim((string) ($message['message_text'] ?? ''));
+        $attachments = self::attachments($message);
+        $text = $rawText !== '' ? $rawText : '[Customer sent a ' . ($attachments[0]['type'] ?? 'message') . ' attachment]';
+
+        return [
+            'channel' => $channel,
+            'text' => $text,
+            'externalMessageId' => $channel . ':' . (string) $message['source_message_id'],
+            'customerExternalId' => ($channel === 'messenger' ? 'fb_' : 'wa_') . (string) $message['external_contact_id'],
+            'customerPhone' => (string) ($message['customer_phone'] ?? ''),
+            'senderName' => trim((string) ($message['sender_name'] ?? '')) ?: 'Customer',
+            'attachments' => $attachments,
+        ];
+    }
+
+    private static function attachments(array $message): array
+    {
+        $items = Database::decodeJson(isset($message['attachments_json']) ? (string) $message['attachments_json'] : null);
+        if (!is_array($items)) $items = [];
+
+        if ($items === [] && trim((string) ($message['attachment_url'] ?? '')) !== '') {
+            $items[] = [
+                'type' => $message['message_type'] ?? 'file',
+                'url' => $message['attachment_url'],
+                'name' => $message['file_name'] ?? 'attachment',
+                'mimeType' => $message['media_mime_type'] ?? null,
+            ];
+        }
+
+        $attachments = [];
+        foreach ($items as $item) {
+            if (!is_array($item)) continue;
+            $payload = is_array($item['payload'] ?? null) ? $item['payload'] : [];
+            $url = trim((string) ($item['url'] ?? $payload['url'] ?? ''));
+            if ($url === '') continue;
+            $type = strtolower((string) ($item['type'] ?? 'file'));
+            $type = in_array($type, ['image', 'audio'], true) ? $type : 'file';
+            $attachments[] = [
+                'type' => $type,
+                'url' => $url,
+                'name' => (string) ($item['name'] ?? $item['title'] ?? $message['file_name'] ?? 'attachment'),
+                'insights' => ['mimeType' => $item['mimeType'] ?? $message['media_mime_type'] ?? null],
+            ];
+        }
+        return $attachments;
+    }
+
+    private static function duplicateOutcome(string $channel, string $sourceId): array
+    {
+        $externalId = $channel . ':' . $sourceId;
+        $run = Database::fetchOne(
+            'SELECT r.decision, r.reply_message_id, m.sender, m.text
+             FROM messages inbound
+             JOIN orchestration_runs r
+               ON r.tenant_id = inbound.tenant_id AND r.inbound_message_id = inbound.id
+             LEFT JOIN messages m
+               ON m.tenant_id = r.tenant_id AND m.id = r.reply_message_id
+             WHERE inbound.tenant_id = :tenant_id AND inbound.external_message_id = :external_id
+             ORDER BY r.created_at DESC LIMIT 1',
+            ['tenant_id' => MamePilotTenantContext::tenantId(), 'external_id' => $externalId]
+        );
+        if (($run['decision'] ?? null) === 'handoff') {
+            return ['reply' => null, 'replyMessageId' => $run['reply_message_id'] ?? null, 'handoff' => true];
+        }
+        if (in_array($run['decision'] ?? null, ['send', 'clarify'], true)
+            && ($run['sender'] ?? null) === 'ai'
+            && trim((string) ($run['text'] ?? '')) !== '') {
+            return [
+                'reply' => (string) $run['text'],
+                'replyMessageId' => $run['reply_message_id'] ?? null,
+                'handoff' => false,
+            ];
+        }
+        return ['reply' => null, 'replyMessageId' => null, 'handoff' => false];
+    }
+
+    private static function publishReply(string $channel, array $message, array $state): bool
+    {
+        $sourceId = (string) $message['source_message_id'];
+        $existing = self::findExistingOutbound($channel, (string) $message['contact_id'], $sourceId);
+        if ($existing !== null) {
+            self::markSent($channel, $sourceId, $existing);
+            return true;
+        }
+
+        $claim = Database::run(
+            "UPDATE channel_message_states SET status = 'sending', updated_at = UTC_TIMESTAMP()
+             WHERE channel = :channel AND source_message_id = :source_id AND status = 'ready'",
+            ['channel' => $channel, 'source_id' => $sourceId]
+        );
+        if ($claim->rowCount() !== 1) return false;
+
+        try {
+            $database = $GLOBALS['mamepilot_database'];
+            $config = $GLOBALS['mamepilot_config'];
+            $userId = self::systemUserId($database);
+            $auth = $GLOBALS['mamepilot_auth']->forUserId($userId);
+            $params = [
+                'contactId' => (string) $message['contact_id'],
+                'text' => (string) $state['reply_text'],
+            ];
+            if ($channel === 'messenger') {
+                $params['replyToMid'] = $sourceId;
+                $outbound = (new \App\MessengerApi($database, $auth, $config))->sendMessengerMessage($params);
+            } else {
+                $params['replyToMessageId'] = $sourceId;
+                $outbound = (new \App\WhatsAppApi($database, $auth, $config))->sendWhatsAppMessage($params);
+            }
+            $outboundId = (string) ($outbound['id'] ?? $outbound['messageId'] ?? '');
+            Database::run(
+                "UPDATE channel_message_states SET status = 'sent', outbound_message_id = :outbound_id,
+                        error_message = NULL, updated_at = UTC_TIMESTAMP()
+                 WHERE channel = :channel AND source_message_id = :source_id AND status = 'sending'",
+                [
+                    'outbound_id' => $outboundId !== '' ? $outboundId : null,
+                    'channel' => $channel,
+                    'source_id' => $sourceId,
+                ]
+            );
+            return true;
+        } catch (Throwable $e) {
+            self::markFailed($channel, $sourceId, $e->getMessage());
+            throw $e;
+        }
+    }
+
+    private static function systemUserId(\App\Database $database): string
+    {
+        $user = $database->fetchOne(
+            "SELECT id FROM users
+             WHERE deleted_at IS NULL
+             ORDER BY is_system DESC, CASE WHEN role IN ('Admin','Developer') THEN 0 ELSE 1 END,
+                      created_at ASC, id ASC
+             LIMIT 1"
+        );
+        if ($user === null) {
+            throw new RuntimeException('A MamePilot user is required to send automated channel replies.');
+        }
+        return (string) $user['id'];
+    }
+
+    private static function findExistingOutbound(string $channel, string $contactId, string $sourceId): ?string
+    {
+        if ($channel === 'messenger') {
+            $id = $GLOBALS['mamepilot_database']->scalar(
+                "SELECT mid FROM messenger_messages
+                 WHERE contact_id = :contact_id AND direction = 'outbound' AND reply_to_mid = :source_id
+                 ORDER BY message_at DESC, id DESC LIMIT 1",
+                ['contact_id' => $contactId, 'source_id' => $sourceId]
+            );
+        } else {
+            $id = $GLOBALS['mamepilot_database']->scalar(
+                "SELECT wa_message_id FROM whatsapp_messages
+                 WHERE contact_id = :contact_id AND direction = 'outbound' AND reply_to_message_id = :source_id
+                 ORDER BY message_at DESC, id DESC LIMIT 1",
+                ['contact_id' => $contactId, 'source_id' => $sourceId]
+            );
+        }
+        return is_string($id) && $id !== '' ? $id : null;
+    }
+
+    private static function claimStaleSending(string $channel, string $sourceId): bool
+    {
+        return Database::run(
+            "UPDATE channel_message_states SET updated_at = UTC_TIMESTAMP()
+             WHERE channel = :channel AND source_message_id = :source_id AND status = 'sending'
+               AND updated_at < UTC_TIMESTAMP() - INTERVAL 10 MINUTE",
+            ['channel' => $channel, 'source_id' => $sourceId]
+        )->rowCount() === 1;
+    }
+
+    private static function markSent(string $channel, string $sourceId, string $outboundId): void
+    {
+        Database::run(
+            "UPDATE channel_message_states SET status = 'sent', outbound_message_id = :outbound_id,
+                    error_message = NULL, updated_at = UTC_TIMESTAMP()
+             WHERE channel = :channel AND source_message_id = :source_id",
+            ['outbound_id' => $outboundId, 'channel' => $channel, 'source_id' => $sourceId]
+        );
+    }
+
+    private static function markFailed(string $channel, string $sourceId, string $error): void
+    {
+        Database::run(
+            "UPDATE channel_message_states SET status = 'failed', error_message = :error,
+                    updated_at = UTC_TIMESTAMP()
+             WHERE channel = :channel AND source_message_id = :source_id",
+            [
+                'error' => mb_substr($error, 0, 2000),
+                'channel' => $channel,
+                'source_id' => $sourceId,
+            ]
+        );
+    }
+
+    private static function advanceCursor(string $channel, string $messageAt): void
+    {
+        Database::run(
+            'UPDATE channel_sync_cursors SET cursor_at = GREATEST(cursor_at, :message_at),
+                    updated_at = UTC_TIMESTAMP() WHERE channel = :channel',
+            ['message_at' => $messageAt, 'channel' => $channel]
+        );
+    }
+}

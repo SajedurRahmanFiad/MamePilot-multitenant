@@ -17,6 +17,7 @@
  *
  * --in takes a directory of DTCG files (default: tokens/) or a single self-contained
  * file, which is what a product repo scaffolded from templates/product-design/ has.
+ * --colors-only emits the shared light/dark palette without platform token groups.
  */
 import { readFileSync, readdirSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
@@ -30,6 +31,7 @@ const IN = resolve(arg('in') || join(ROOT, 'tokens'));
 // resolved is dropped and the var simply never appears, which is how a
 // colours-only build stood for four releases while CI checked only exit status.
 const CHECK = process.argv.includes('--check');
+const COLORS_ONLY = process.argv.includes('--colors-only');
 const unresolved = [];
 const SINGLE = statSync(IN).isFile();
 const TOKENS = SINGLE ? dirname(IN) : IN;
@@ -215,13 +217,15 @@ function emitLeafOrGroup(node, prefix, bucket, dark = null) {
   } else emitGroup(node, prefix, bucket, dark);
 }
 
-for (const [paths, prefix] of GROUPS) emitLeafOrGroup(at(paths), prefix, 'light');
+if (!COLORS_ONLY) {
+  for (const [paths, prefix] of GROUPS) emitLeafOrGroup(at(paths), prefix, 'light');
 
-// a shadow that references a surface (the focus ring's gap colour) has to follow dark
-if (colors.dark) {
-  const darkMap = flattenDark(colors.dark);
-  emitLeafOrGroup(at(['shadow', 'shadows.elevation']), 'shadow-', 'dark', darkMap);
-  emitLeafOrGroup(at(['shadows.focus-ring']), 'shadow-focus-ring', 'dark', darkMap);
+  // a shadow that references a surface (the focus ring's gap colour) has to follow dark
+  if (colors.dark) {
+    const darkMap = flattenDark(colors.dark);
+    emitLeafOrGroup(at(['shadow', 'shadows.elevation']), 'shadow-', 'dark', darkMap);
+    emitLeafOrGroup(at(['shadows.focus-ring']), 'shadow-focus-ring', 'dark', darkMap);
+  }
 }
 
 /* Ten short names the examples once used were emitted here as aliases through

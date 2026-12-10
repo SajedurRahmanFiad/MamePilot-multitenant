@@ -106,10 +106,14 @@ Then it copies:
 - `dist/*` to `UPDATE_DOCUMENT_ROOT`
 - `deploy/cpanel-template/public_html/.htaccess` to `UPDATE_DOCUMENT_ROOT/.htaccess`
 - `deploy/cpanel-template/public_html/api/` to `UPDATE_DOCUMENT_ROOT/api/`
+- the customer-handling API wrapper to `UPDATE_DOCUMENT_ROOT/customer-handling/` (the UI is part of the MamePilot bundle)
 - `backend/` to `UPDATE_BACKEND_ROOT/backend/`
+- the customer-handling runtime (`config/`, `routes/`, `src/`, worker, and schema) to `UPDATE_BACKEND_ROOT/customer-handling-system/backend/`
 - `.env.example` and `VERSION` to `UPDATE_BACKEND_ROOT/`
 
 Then it applies `schema-only.sql`.
+
+The Customer Handling Agent screens are native MamePilot routes. Its API remains mounted at `/customer-handling/api` and uses the same tenant database and authenticated MamePilot session. Configure the regular worker for each tenant hostname using the command in `customer-handling-system/backend/README.md`; Playground jobs may use its documented persistent worker. Do not copy the child app's `.env`, storage, or credential key into a release.
 
 Important: `git pull --ff-only` will fail if the server has local file changes. That is good. It prevents accidental overwrites.
 

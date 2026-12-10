@@ -1,0 +1,27 @@
+@import "tailwindcss";
+@import "./design-tokens.css";
+
+@theme {
+  --color-ui-page: var(--color-surface-page);
+  --color-ui-card: var(--color-surface-card);
+  --color-ui-sunken: var(--color-surface-sunken);
+  --color-ui-primary: var(--color-text-primary);
+  --color-ui-secondary: var(--color-text-secondary);
+  --color-ui-on-action: var(--color-text-on-action);
+  --color-ui-action: var(--color-action-primary);
+  --color-ui-action-hover: var(--color-action-primary-hover);
+  --color-ui-action-active: var(--color-action-primary-active);
+  --color-ui-border-default: var(--color-border-default);
+  --color-ui-border-strong: var(--color-border-strong);
+  --color-ui-border-focus: var(--color-border-focus);
+  --color-ui-error-bg: var(--color-feedback-error-bg);
+  --color-ui-error-text: var(--color-feedback-error-text);
+  --color-ui-error-border: var(--color-feedback-error-border);
+}
+
+@layer base {
+  body {
+    background-color: var(--color-surface-page);
+    color: var(--color-text-primary);
+  }
+}

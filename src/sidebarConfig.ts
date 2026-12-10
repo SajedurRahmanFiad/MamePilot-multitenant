@@ -17,6 +17,7 @@ export interface SidebarConfigItem {
   key: string;
   label: string;
   to?: string;
+  external?: boolean;
   icon: React.ReactNode;
   children?: SidebarConfigItem[];
   visible?: (context: SidebarPermissionContext) => boolean;
@@ -126,6 +127,18 @@ const rawSidebarConfig: SidebarConfigItem[] = [
     label: 'Inbox',
     to: '/inbox',
     icon: ICONS.Message,
+    visible: ({ hasCapability }) => hasCapability('messenger') || hasCapability('whatsapp'),
+  },
+  {
+    key: 'customer_handling',
+    label: 'Customer Handling Agent',
+    icon: ICONS.CustomerHandling,
+    children: [
+      { key: 'customer_handling_overview', label: 'Overview', to: '/customer-handling-agent/overview', icon: ICONS.Dashboard },
+      { key: 'customer_handling_knowledge', label: 'AI Knowledge', to: '/customer-handling-agent/knowledge', icon: ICONS.Reports },
+      { key: 'customer_handling_agent', label: 'Agent Configuration', to: '/customer-handling-agent/agent', icon: ICONS.CustomerHandling },
+      { key: 'customer_handling_playground', label: 'AI Playground', to: '/customer-handling-agent/ai-playground', icon: ICONS.Bell },
+    ],
     visible: ({ hasCapability }) => hasCapability('messenger') || hasCapability('whatsapp'),
   },
   {

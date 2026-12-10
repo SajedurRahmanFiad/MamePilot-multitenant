@@ -248,11 +248,10 @@ final class UpdateManager
         }
 
         $command = trim((string) $this->config->get('UPDATE_BUILD_COMMAND', 'npm run build'));
-        if ($command === '') {
-            return;
+        if ($command !== '') {
+            $this->runShellCommand($gitRoot, $command);
         }
 
-        $this->runShellCommand($gitRoot, $command);
     }
 
     /** @return array{schema: string, path: string} */
@@ -299,6 +298,8 @@ final class UpdateManager
         $templateRoot = $gitRoot . DIRECTORY_SEPARATOR . 'deploy' . DIRECTORY_SEPARATOR . 'cpanel-template' . DIRECTORY_SEPARATOR . 'public_html';
         $distRoot = $gitRoot . DIRECTORY_SEPARATOR . 'dist';
         $backendSource = $gitRoot . DIRECTORY_SEPARATOR . 'backend';
+        $customerHandlingBackend = $gitRoot . DIRECTORY_SEPARATOR . 'customer-handling-system'
+            . DIRECTORY_SEPARATOR . 'backend';
 
         if (!is_dir($distRoot)) {
             throw new RuntimeException("Frontend build output not found after build: {$distRoot}");
@@ -306,12 +307,30 @@ final class UpdateManager
         if (!is_dir($backendSource)) {
             throw new RuntimeException("Backend source not found in git checkout: {$backendSource}");
         }
+        if (!is_dir($customerHandlingBackend)) {
+            throw new RuntimeException("Customer-handling backend source not found: {$customerHandlingBackend}");
+        }
         if (!is_dir($templateRoot)) {
             throw new RuntimeException("cPanel template not found: {$templateRoot}");
         }
 
         $this->copyDirectory($distRoot, $documentRoot, []);
         $this->copyFile($templateRoot . DIRECTORY_SEPARATOR . '.htaccess', $documentRoot . DIRECTORY_SEPARATOR . '.htaccess');
+
+        $customerHandlingPublicRoot = $documentRoot . DIRECTORY_SEPARATOR . 'customer-handling';
+        $customerHandlingTemplate = $templateRoot . DIRECTORY_SEPARATOR . 'customer-handling';
+        $this->copyFile(
+            $customerHandlingTemplate . DIRECTORY_SEPARATOR . '.htaccess',
+            $customerHandlingPublicRoot . DIRECTORY_SEPARATOR . '.htaccess'
+        );
+        $customerHandlingApiRoot = $customerHandlingPublicRoot . DIRECTORY_SEPARATOR . 'api';
+        if (!is_dir($customerHandlingApiRoot) && !mkdir($customerHandlingApiRoot, 0755, true) && !is_dir($customerHandlingApiRoot)) {
+            throw new RuntimeException("Failed to create customer-handling API directory: {$customerHandlingApiRoot}");
+        }
+        $this->copyFile(
+            $customerHandlingTemplate . DIRECTORY_SEPARATOR . 'api' . DIRECTORY_SEPARATOR . 'index.php',
+            $customerHandlingApiRoot . DIRECTORY_SEPARATOR . 'index.php'
+        );
 
         $apiRoot = $documentRoot . DIRECTORY_SEPARATOR . 'api';
         if (!is_dir($apiRoot) && !mkdir($apiRoot, 0755, true) && !is_dir($apiRoot)) {
@@ -323,6 +342,30 @@ final class UpdateManager
             throw new RuntimeException("Failed to create backend root: {$backendRoot}");
         }
         $this->copyDirectory($backendSource, $backendRoot . DIRECTORY_SEPARATOR . 'backend', ['.env', '.env.local']);
+        $customerHandlingBackendRoot = $backendRoot
+            . DIRECTORY_SEPARATOR . 'customer-handling-system'
+            . DIRECTORY_SEPARATOR . 'backend';
+        foreach (['config', 'routes', 'src'] as $directory) {
+            $this->copyDirectory(
+                $customerHandlingBackend . DIRECTORY_SEPARATOR . $directory,
+                $customerHandlingBackendRoot . DIRECTORY_SEPARATOR . $directory,
+                ['.env', '.env.local', 'storage', 'node_modules', 'dist', '.git']
+            );
+        }
+        $this->copyFile(
+            $customerHandlingBackend . DIRECTORY_SEPARATOR . 'database' . DIRECTORY_SEPARATOR . 'schema.mysql.sql',
+            $customerHandlingBackendRoot . DIRECTORY_SEPARATOR . 'database' . DIRECTORY_SEPARATOR . 'schema.mysql.sql'
+        );
+        $this->copyFile(
+            $customerHandlingBackend . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'index.php',
+            $customerHandlingBackendRoot . DIRECTORY_SEPARATOR . 'public' . DIRECTORY_SEPARATOR . 'index.php'
+        );
+        foreach (['bootstrap.php', 'worker.php'] as $file) {
+            $this->copyFile(
+                $customerHandlingBackend . DIRECTORY_SEPARATOR . $file,
+                $customerHandlingBackendRoot . DIRECTORY_SEPARATOR . $file
+            );
+        }
         $this->copyFile($gitRoot . DIRECTORY_SEPARATOR . '.env.example', $backendRoot . DIRECTORY_SEPARATOR . '.env.example');
         $this->copyFile($gitRoot . DIRECTORY_SEPARATOR . 'VERSION', $backendRoot . DIRECTORY_SEPARATOR . 'VERSION');
     }

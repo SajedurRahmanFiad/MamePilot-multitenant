@@ -10,8 +10,10 @@ $packagePath = Join-Path $repoRoot 'package.json'
 $schemaPath = Join-Path $repoRoot 'backend\database\schema.sql'
 $seedPath = Join-Path $repoRoot 'backend\database\seed.sql'
 $schemaOnlyPath = Join-Path $repoRoot 'backend\database\schema-only.sql'
+$vpsDockerProvisionerPath = Join-Path $repoRoot 'scripts\provision-vps-docker.sh'
 $sshKeyPath = Join-Path $env:USERPROFILE '.ssh\id_ed25519'
 $vpsTarget = 'fiad@160.236.59.24'
+$vpsRootTarget = 'root@160.236.59.24'
 $vpsSource = '/var/www/mamepilot/source'
 $vpsPublic = '/var/www/mamepilot/public'
 
@@ -37,6 +39,37 @@ function Invoke-VpsCommand {
   return ($output -join "`n")
 }
 
+function Invoke-VpsRootCommand {
+  param([Parameter(Mandatory = $true)][string]$Command)
+
+  Write-Host "VPS root: $Command"
+  $output = & ssh.exe -i $sshKeyPath -o BatchMode=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=120 $vpsRootTarget $Command
+  if ($LASTEXITCODE -ne 0) {
+    throw "VPS root command failed with exit code ${LASTEXITCODE}: $Command"
+  }
+  if ($output) { $output | ForEach-Object { Write-Host $_ } }
+  return ($output -join "`n")
+}
+
+function Invoke-VpsDockerProvisioning {
+  if (-not (Test-Path $vpsDockerProvisionerPath)) {
+    throw "VPS Docker provisioner not found: $vpsDockerProvisionerPath"
+  }
+
+  $remotePath = "/tmp/mamepilot-provision-docker-$PID.sh"
+  Write-Host "Checking Docker Engine and Compose on the VPS; installing them from Docker's official Ubuntu repository if needed..."
+  $copyArguments = @('-i', $sshKeyPath, '-o', 'BatchMode=yes', $vpsDockerProvisionerPath, "${vpsRootTarget}:$remotePath")
+  & scp.exe @copyArguments
+  if ($LASTEXITCODE -ne 0) { throw "Could not upload the temporary VPS Docker provisioner (exit code $LASTEXITCODE)." }
+
+  try {
+    $null = Invoke-VpsRootCommand "bash $remotePath fiad"
+  }
+  finally {
+    & ssh.exe -i $sshKeyPath -o BatchMode=yes $vpsRootTarget "rm -f -- $remotePath"
+  }
+}
+
 if (-not (Test-Path $versionPath)) {
   throw "VERSION file not found: $versionPath"
 }
@@ -49,6 +82,8 @@ if (-not (Test-Path $sshKeyPath)) {
 
 Write-Host 'Checking VPS access and protected runtime configuration...'
 $null = Invoke-VpsCommand "cd $vpsSource && test -s .env && test -d $vpsPublic/uploads && echo vps-ready"
+Invoke-VpsDockerProvisioning
+$null = Invoke-VpsCommand "cd $vpsSource && bash scripts/ensure-vps-vector-services.sh"
 
 $currentVersion = (Get-Content $versionPath -Raw).Trim()
 if ($currentVersion -notmatch '^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$') {
@@ -89,6 +124,18 @@ Push-Location $repoRoot
 try {
   npm run build
   if ($LASTEXITCODE -ne 0) { throw "npm run build failed with exit code $LASTEXITCODE" }
+  Push-Location (Join-Path $repoRoot 'customer-handling-system')
+  try {
+    if (-not (Test-Path (Join-Path (Get-Location) 'node_modules'))) {
+      npm ci
+      if ($LASTEXITCODE -ne 0) { throw "Customer-handling dependency installation failed with exit code $LASTEXITCODE" }
+    }
+    npm run build
+    if ($LASTEXITCODE -ne 0) { throw "Customer-handling frontend build failed with exit code $LASTEXITCODE" }
+  }
+  finally {
+    Pop-Location
+  }
 }
 finally {
   Pop-Location
@@ -148,11 +195,17 @@ if ($serverCommit.Trim() -ne $releaseCommit) {
   throw "VPS commit $($serverCommit.Trim()) does not match pushed release $releaseCommit."
 }
 
+$null = Invoke-VpsRootCommand "cd $vpsSource && bash scripts/provision-vps-docker.sh fiad"
+$null = Invoke-VpsCommand "cd $vpsSource && bash scripts/ensure-vps-vector-services.sh"
+
 Write-Host 'Building the production frontend on the VPS...'
 $null = Invoke-VpsCommand "cd $vpsSource && VITE_PLATFORM_ROOT_DOMAIN=app.fiad.me NODE_OPTIONS=--max-old-space-size=768 npm run build"
+$null = Invoke-VpsCommand "cd $vpsSource/customer-handling-system && if [ ! -d node_modules ]; then npm ci; fi && npm run build"
 
 Write-Host 'Publishing frontend files while preserving uploads...'
-$null = Invoke-VpsCommand "cd $vpsSource && test -w $vpsPublic && rsync -a --delete --exclude=uploads/ $vpsSource/dist/ $vpsPublic/"
+$null = Invoke-VpsCommand "cd $vpsSource && test -w $vpsPublic && test -d customer-handling-system/dist && rsync -a --delete --exclude=uploads/ --exclude=customer-handling/ $vpsSource/dist/ $vpsPublic/"
+$null = Invoke-VpsCommand "mkdir -p $vpsPublic/customer-handling/api && rsync -a --delete --exclude=api/ $vpsSource/customer-handling-system/dist/ $vpsPublic/customer-handling/ && cp $vpsSource/deploy/cpanel-template/public_html/customer-handling/.htaccess $vpsPublic/customer-handling/.htaccess && cp $vpsSource/deploy/cpanel-template/public_html/customer-handling/api/index.php $vpsPublic/customer-handling/api/index.php"
+$null = Invoke-VpsRootCommand "cd $vpsSource && bash scripts/ensure-vps-customer-handling-nginx.sh"
 
 Write-Host 'Applying central and tenant database schema updates...'
 $null = Invoke-VpsCommand "cd $vpsSource && php -l backend/src/MessengerApi.php && php -l backend/src/WhatsAppApi.php && php backend/bin/platform_install.php && php backend/bin/update_tenant_schemas.php && php backend/bin/migrate_tenants.php"
@@ -161,6 +214,10 @@ Write-Host 'Checking the deployed application health...'
 $health = Invoke-VpsCommand 'curl -fsS https://app.fiad.me/api/?action=health'
 if ($health -notmatch '"ok"\s*:\s*true') {
   throw "The VPS health endpoint did not report success: $health"
+}
+$customerHandlingHealth = Invoke-VpsCommand 'curl -fsS https://app.fiad.me/customer-handling/api/health'
+if ($customerHandlingHealth -notmatch '"ok"\s*:\s*true') {
+  throw "The Customer Handling API health endpoint did not report success: $customerHandlingHealth"
 }
 
 Write-Host "Deployed v$newVersion ($releaseCommit) to the MamePilot VPS."

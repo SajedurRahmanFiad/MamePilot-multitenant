@@ -1,0 +1,27 @@
+services:
+  vector-db:
+    image: qdrant/qdrant:v1.14.1
+    restart: unless-stopped
+    environment:
+      QDRANT__SERVICE__API_KEY: ${VECTOR_DB_API_KEY:?Set VECTOR_DB_API_KEY in .env}
+    ports:
+      - "127.0.0.1:${VECTOR_DB_PORT:-6333}:6333"
+    volumes:
+      - customer-handling-vectors:/qdrant/storage
+
+  vector-embeddings:
+    build:
+      context: ./services/vector-embeddings
+    restart: unless-stopped
+    environment:
+      VECTOR_EMBEDDING_MODEL: ${VECTOR_EMBEDDING_MODEL:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}
+      VECTOR_EMBEDDING_TOKEN: ${VECTOR_EMBEDDING_TOKEN:-}
+      HF_HOME: /opt/huggingface
+    ports:
+      - "127.0.0.1:${VECTOR_EMBEDDING_PORT:-8081}:8081"
+    volumes:
+      - customer-handling-model-cache:/opt/huggingface
+
+volumes:
+  customer-handling-vectors:
+  customer-handling-model-cache:

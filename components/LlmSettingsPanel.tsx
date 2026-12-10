@@ -5,7 +5,6 @@ import { useLlmSettings } from '../src/hooks/useQueries';
 import { useUpdateLlmSettings } from '../src/hooks/useMutations';
 import { discoverLlmModels } from '../src/services/supabaseQueries';
 import { useToastNotifications } from '../src/contexts/ToastContext';
-import { useCapabilities } from '../src/hooks/useCapabilities';
 import { translateBusinessInventoryTerms } from '../src/utils/businessMode';
 
 const PROVIDERS: Array<{ id: LlmProvider; label: string; baseUrl: string; note: string }> = [
@@ -77,7 +76,6 @@ type LlmSettingsPanelProps = {
 };
 
 const LlmSettingsPanel: React.FC<LlmSettingsPanelProps> = ({ platformMode = false, platformSettings, onPlatformSave, onPlatformDiscover }) => {
-  const { settings: capabilitySettings } = useCapabilities();
   const toast = useToastNotifications();
   const { data, isPending: loadingTenantSettings } = useLlmSettings(!platformMode);
   const updateSettings = useUpdateLlmSettings();
@@ -192,7 +190,7 @@ const LlmSettingsPanel: React.FC<LlmSettingsPanelProps> = ({ platformMode = fals
             <h3 className="text-xl font-black text-gray-900">Feature model assignments</h3>
             <p className="mt-1 max-w-3xl text-sm font-medium text-gray-500">Each AI feature uses exactly one enabled model profile. Credentials stay on the server and are never exposed to customer or vendor forms.</p>
           </div>
-          <Button onClick={save} variant="primary" disabled={updateSettings.isPending}>Save LLM Settings</Button>
+          <Button type="button" onClick={save} variant="primary" disabled={updateSettings.isPending}>Save LLM Settings</Button>
         </div>
         <div className="grid gap-4">
           <div className={`rounded-2xl border px-5 py-4 ${assignmentIssues.length === 0 ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
@@ -226,7 +224,7 @@ const LlmSettingsPanel: React.FC<LlmSettingsPanelProps> = ({ platformMode = fals
             <h3 className="text-xl font-black text-gray-900">Model API profiles</h3>
             <p className="mt-1 text-sm font-medium text-gray-500">Add multiple keys or models from the same provider when different features need different cost, speed, or privacy profiles.</p>
           </div>
-          <Button onClick={() => setForm((current) => ({ ...current, configurations: [...current.configurations, newConfiguration()] }))} variant="secondary">Add Model API</Button>
+          <Button type="button" onClick={() => setForm((current) => ({ ...current, configurations: [...current.configurations, newConfiguration()] }))} variant="secondary">Add Model API</Button>
         </div>
 
         {form.configurations.length === 0 && (
@@ -255,7 +253,7 @@ const LlmSettingsPanel: React.FC<LlmSettingsPanelProps> = ({ platformMode = fals
                       <input type="checkbox" checked={configuration.enabled} onChange={(event) => patchConfiguration(configuration.id, { enabled: event.target.checked })} className="h-4 w-4 rounded text-[#3c5a82]" />
                       Enabled
                     </label>
-                    <Button onClick={() => removeConfiguration(configuration.id)} variant="danger" size="sm">Remove</Button>
+                    <Button type="button" onClick={() => removeConfiguration(configuration.id)} variant="danger" size="sm">Remove</Button>
                   </div>
                 </div>
 
@@ -335,9 +333,9 @@ const LlmSettingsPanel: React.FC<LlmSettingsPanelProps> = ({ platformMode = fals
         <div className="flex flex-col gap-3 border-b border-gray-100 pb-5 md:flex-row md:items-end md:justify-between">
           <div>
             <h3 className="text-xl font-black text-gray-900">Multimodal lead analysis profiles</h3>
-            <p className="mt-1 max-w-3xl text-sm font-medium text-gray-500">{translateBusinessInventoryTerms('Store separate vision/audio-capable API profiles for realtime lead analysis. The lead analyst uses database tools to search products and customer data only when needed.', capabilitySettings?.businessMode)}</p>
+            <p className="mt-1 max-w-3xl text-sm font-medium text-gray-500">{translateBusinessInventoryTerms('Store separate vision/audio-capable API profiles for realtime lead analysis. The lead analyst uses database tools to search products and customer data only when needed.')}</p>
           </div>
-          <Button onClick={() => setForm((current) => ({ ...current, multimodalConfigurations: [...current.multimodalConfigurations, newMultimodalConfiguration()] }))} variant="secondary">Add Multimodal API</Button>
+          <Button type="button" onClick={() => setForm((current) => ({ ...current, multimodalConfigurations: [...current.multimodalConfigurations, newMultimodalConfiguration()] }))} variant="secondary">Add Multimodal API</Button>
         </div>
         <div className="grid gap-4 rounded-2xl border border-purple-100 bg-purple-50/60 p-5 md:grid-cols-[1fr_minmax(260px,420px)] md:items-center">
           <div><p className="font-black text-gray-900">Active lead analysis profile</p><p className="mt-1 text-sm font-medium text-gray-500">This model analyzes new Messenger and WhatsApp messages.</p></div>
@@ -352,7 +350,7 @@ const LlmSettingsPanel: React.FC<LlmSettingsPanelProps> = ({ platformMode = fals
             const provider = PROVIDERS.find((item) => item.id === configuration.provider)!;
             const modelOptions = modelsById[configuration.id] || [];
             return <article key={configuration.id} className="space-y-5 rounded-2xl border border-purple-100 bg-white p-6 shadow-sm">
-              <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between"><div className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-100 text-sm font-black text-purple-800">{index + 1}</span><div><p className="font-black text-gray-900">{configuration.label || 'New multimodal profile'}</p><p className="text-xs font-bold uppercase tracking-wider text-gray-400">{provider.label}</p></div></div><div className="flex items-center gap-3"><label className="flex cursor-pointer items-center gap-2 text-sm font-bold text-gray-600"><input type="checkbox" checked={configuration.enabled} onChange={(event) => patchMultimodalConfiguration(configuration.id, { enabled: event.target.checked })} className="h-4 w-4 rounded text-purple-700" />Enabled</label><Button onClick={() => removeMultimodalConfiguration(configuration.id)} variant="danger" size="sm">Remove</Button></div></div>
+              <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between"><div className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-purple-100 text-sm font-black text-purple-800">{index + 1}</span><div><p className="font-black text-gray-900">{configuration.label || 'New multimodal profile'}</p><p className="text-xs font-bold uppercase tracking-wider text-gray-400">{provider.label}</p></div></div><div className="flex items-center gap-3"><label className="flex cursor-pointer items-center gap-2 text-sm font-bold text-gray-600"><input type="checkbox" checked={configuration.enabled} onChange={(event) => patchMultimodalConfiguration(configuration.id, { enabled: event.target.checked })} className="h-4 w-4 rounded text-purple-700" />Enabled</label><Button type="button" onClick={() => removeMultimodalConfiguration(configuration.id)} variant="danger" size="sm">Remove</Button></div></div>
               <div className="grid gap-4 md:grid-cols-2"><label className="space-y-2"><span className="text-xs font-black uppercase tracking-widest text-gray-400">Profile name</span><input className={inputClass} value={configuration.label} onChange={(event) => patchMultimodalConfiguration(configuration.id, { label: event.target.value })} /></label><label className="space-y-2"><span className="text-xs font-black uppercase tracking-widest text-gray-400">Provider</span><select className={inputClass} value={configuration.provider} onChange={(event) => { const providerId = event.target.value as LlmProvider; patchMultimodalConfiguration(configuration.id, { provider: providerId, baseUrl: PROVIDERS.find((item) => item.id === providerId)?.baseUrl || '', model: '' }); setModelsById((current) => ({ ...current, [configuration.id]: [] })); }}>{PROVIDERS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label></div>
               <div className="rounded-xl border border-purple-100 bg-purple-50 px-4 py-3 text-sm font-medium text-purple-800">{provider.note}</div>
               <div className="grid gap-4 md:grid-cols-2"><label className="space-y-2 md:col-span-2"><span className="text-xs font-black uppercase tracking-widest text-gray-400">Base URL</span><input className={inputClass} value={configuration.baseUrl} onChange={(event) => patchMultimodalConfiguration(configuration.id, { baseUrl: event.target.value })} /></label><label className="space-y-2"><span className="text-xs font-black uppercase tracking-widest text-gray-400">API key</span><input className={inputClass} type="text" value={configuration.apiKey} onChange={(event) => patchMultimodalConfiguration(configuration.id, { apiKey: event.target.value })} autoComplete="off" /></label><label className="space-y-2"><span className="text-xs font-black uppercase tracking-widest text-gray-400">Model</span><div className="flex gap-2"><input className={inputClass} list={`models-${configuration.id}`} value={configuration.model} onChange={(event) => patchMultimodalConfiguration(configuration.id, { model: event.target.value })} placeholder="Enter or load a model id" /><button type="button" className="whitespace-nowrap rounded-xl border border-gray-200 px-4 text-xs font-black text-gray-600 hover:bg-gray-50 disabled:opacity-50" disabled={loadingModelsId === configuration.id || !configuration.apiKey.trim()} onClick={() => loadModels(configuration)}>{loadingModelsId === configuration.id ? 'Loading...' : 'Load models'}</button></div><datalist id={`models-${configuration.id}`}>{modelOptions.map((model) => <option key={model} value={model} />)}</datalist></label></div>
