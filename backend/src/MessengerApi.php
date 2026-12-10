@@ -920,6 +920,36 @@ final class MessengerApi extends BaseService
         }
     }
 
+    private function findLocalMessengerImage(array $row): array
+    {
+        $fileName = trim((string) ($row['file_name'] ?? ''));
+        $messageAt = strtotime((string) ($row['message_at'] ?? '') . ' UTC');
+        $baseName = $this->sanitizeFileName(pathinfo($fileName, PATHINFO_FILENAME));
+        if ($fileName === '' || $messageAt === false || $baseName === '') return ['', ''];
+
+        $directory = $this->uploadPublicPath('messenger');
+        if (!is_dir($directory)) return ['', ''];
+        $bestPath = '';
+        $bestDifference = 601;
+        foreach (new \DirectoryIterator($directory) as $entry) {
+            if (!$entry->isFile() || !str_starts_with($entry->getFilename(), $baseName . '-')) continue;
+            if (!in_array(strtolower($entry->getExtension()), ['gif', 'jpeg', 'jpg', 'png', 'webp'], true)) continue;
+            $difference = abs($entry->getMTime() - $messageAt);
+            if ($difference < $bestDifference) {
+                $bestPath = $entry->getPathname();
+                $bestDifference = $difference;
+            }
+        }
+        if ($bestPath === '') return ['', ''];
+
+        $mime = (new \finfo(FILEINFO_MIME_TYPE))->file($bestPath);
+        if (!is_string($mime) || !str_starts_with($mime, 'image/')) return ['', ''];
+        return [
+            '/uploads/' . $this->uploadRelativePath('messenger') . '/' . rawurlencode(basename($bestPath)),
+            $mime,
+        ];
+    }
+
     private function resolveMissingImageAttachment(array $row, ?array $settings): array
     {
         $attachments = $this->jsonDecodeList($row['attachments_json'] ?? null);
@@ -943,6 +973,15 @@ final class MessengerApi extends BaseService
         $payload = is_array($attachment['payload'] ?? null) ? $attachment['payload'] : [];
         $url = trim((string) ($row['attachment_url'] ?? '')) ?: trim((string) ($payload['url'] ?? ''));
         $mime = $mime ?: trim((string) ($payload['mime_type'] ?? ''));
+
+        if ($url === '' && $type === 'image' && ($row['direction'] ?? '') === 'outbound') {
+            [$url, $localMime] = $this->findLocalMessengerImage($row);
+            $mime = $mime ?: $localMime;
+            if ($url !== '' && $imageIndex === null) {
+                $attachments[] = ['type' => 'image', 'payload' => []];
+                $imageIndex = array_key_last($attachments);
+            }
+        }
 
         $eventPayload = json_decode((string) ($row['payload_json'] ?? ''), true);
         $eventMessage = is_array($eventPayload['message'] ?? null) ? $eventPayload['message'] : [];
