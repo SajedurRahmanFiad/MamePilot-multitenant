@@ -911,6 +911,25 @@ final class MessengerApi extends BaseService
         $url = trim((string) ($row['attachment_url'] ?? '')) ?: trim((string) ($payload['url'] ?? ''));
         $mime = $mime ?: trim((string) ($payload['mime_type'] ?? ''));
 
+        $eventPayload = json_decode((string) ($row['payload_json'] ?? ''), true);
+        $eventMessage = is_array($eventPayload['message'] ?? null) ? $eventPayload['message'] : [];
+        $eventAttachments = is_array($eventMessage['attachments'] ?? null) ? $eventMessage['attachments'] : [];
+        foreach ($eventAttachments as $eventAttachment) {
+            if (!is_array($eventAttachment) || strtolower((string) ($eventAttachment['type'] ?? '')) !== 'image') continue;
+            $eventAttachmentPayload = is_array($eventAttachment['payload'] ?? null) ? $eventAttachment['payload'] : [];
+            $url = $url ?: trim((string) ($eventAttachmentPayload['url'] ?? ''));
+            $mime = $mime ?: trim((string) ($eventAttachmentPayload['mime_type'] ?? ''));
+            if ($imageIndex === null) {
+                $attachments[] = $eventAttachment;
+                $imageIndex = array_key_last($attachments);
+                $payload = $eventAttachmentPayload;
+            } else {
+                $payload = array_merge($eventAttachmentPayload, $payload);
+                $attachments[$imageIndex]['payload'] = $payload;
+            }
+            break;
+        }
+
         if ($url === '' && trim((string) ($row['mid'] ?? '')) !== '' && $settings !== null) {
             try {
                 $response = $this->graphRequest('GET', '/' . rawurlencode((string) $row['mid']) . '/attachments', null, $settings, ['fields' => 'id,mime_type,file_url,name']);

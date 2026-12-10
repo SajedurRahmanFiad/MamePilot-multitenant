@@ -1,0 +1,1 @@
+import{ac as a}from"./vendor-Dx5rp07P.js";import{bB as o}from"./index-C7_5VH0v.js";function d(t){const{searchQuery:s,setSearchQuery:r}=o(),[c,n]=a.useState(null),e=c!==t;return a.useEffect(()=>{e&&(s!==t&&r(t),n(t))},[e,s,r,t]),{searchQuery:e?t:s,setSearchQuery:r,isHydratingFromUrl:e}}export{d as u};
