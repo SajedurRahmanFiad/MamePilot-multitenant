@@ -131,6 +131,8 @@ docker compose ps vector-db vector-embeddings
 
 Do not open ports `6333` or `8081` in the VPS firewall, and do not change the Compose port bindings to `0.0.0.0`. PHP reads the same private `.env` file. Playground knowledge retrieval reports an error if either vector service or the Qdrant API key is unavailable; Inbox knowledge retrieval continues to use its existing SQL-backed path.
 
+The release also installs and starts `mamepilot-playground-worker.service`. Its supervisor reads active, fully provisioned tenant domains from the platform database and starts one persistent `--playground --daemon` worker per tenant. It refreshes tenant membership every 15 seconds, starts workers automatically after tenant provisioning completes, and stops them when tenants are suspended or removed. The systemd unit runs as `fiad:www-data`; worker output is available with `sudo journalctl -u mamepilot-playground-worker.service -f`.
+
 ## 8. First-time central platform setup
 
 After configuring `.env`, run the platform installer from the source directory:
@@ -305,6 +307,15 @@ After publishing, visit `https://app.fiad.me` and sign in to the platform. Check
 ```bash
 curl -fsS https://<tenant-slug>.app.fiad.me/api/?action=health
 ```
+
+Confirm that the Playground worker supervisor is active and has started one child for each active tenant:
+
+```bash
+sudo systemctl status mamepilot-playground-worker.service --no-pager
+sudo journalctl -u mamepilot-playground-worker.service -n 100 --no-pager
+```
+
+The log should contain `Started Playground worker for tenant ...` for each fully provisioned tenant. A newly created tenant is discovered within 15 seconds after activation; no per-tenant systemd command or manual worker restart is needed.
 
 Also inspect the latest PHP-FPM and Nginx logs if a page returns an error. Common locations include `/var/log/nginx/error.log` and the configured PHP-FPM journal/service log. Do not post logs publicly until you have removed credentials, phone numbers, and customer data.
 

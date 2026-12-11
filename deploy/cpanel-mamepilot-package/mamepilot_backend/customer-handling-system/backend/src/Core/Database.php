@@ -23,6 +23,17 @@ final class Database
         self::$sharedConnection = true;
     }
 
+    public static function useDedicatedConnection(PDO $pdo): void
+    {
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') {
+            throw new RuntimeException('Customer handling requires a MySQL AI support database.');
+        }
+
+        self::$pdo = $pdo;
+        self::$driver = 'mysql';
+        self::$sharedConnection = false;
+    }
+
     public static function usesSharedConnection(): bool
     {
         return self::$sharedConnection;

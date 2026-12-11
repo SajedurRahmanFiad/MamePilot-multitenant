@@ -406,7 +406,7 @@ final class MamePilotService
         ];
 
         $link = self::recordLink($tenantId, 'order', $orderId);
-        $api = self::operationsApi();
+        $api = self::operationsApiForAgentPersona($tenantId);
         $rootOrderId = $link ?? (string) $payload['id'];
         $rootOrderExists = self::rootDatabase()->fetchOne(
             'SELECT id FROM orders WHERE id = :id LIMIT 1',
@@ -470,6 +470,35 @@ final class MamePilotService
     private static function operationsApi(): \App\OperationsApi
     {
         return new \App\OperationsApi(self::rootDatabase(), self::rootAuth(), self::rootConfig());
+    }
+
+    private static function operationsApiForAgentPersona(string $tenantId): \App\OperationsApi
+    {
+        $identity = AgentConfigService::liveConfig($tenantId)['identity'] ?? [];
+        $personaName = trim((string) ($identity['agentName'] ?? ''));
+        if ($personaName === '') $personaName = AgentConfigService::defaultIdentity()['agentName'];
+
+        $db = self::rootDatabase();
+        $personaId = 'ch_agent_' . substr(hash('sha256', $tenantId), 0, 32);
+        $personaPhone = 'ch-agent-' . substr(hash('sha256', $tenantId), 0, 32);
+        $persona = $db->fetchOne('SELECT id, name, is_system FROM users WHERE id = :id LIMIT 1', [':id' => $personaId]);
+        $now = $db->nowUtc();
+        if ($persona === null) {
+            $db->execute(
+                'INSERT INTO users (id, name, phone, role, is_system, password_hash, created_at, updated_at)
+                 VALUES (:id, :name, :phone, :role, 1, :password_hash, :created_at, :updated_at)',
+                [':id' => $personaId, ':name' => $personaName, ':phone' => $personaPhone, ':role' => 'Admin', ':password_hash' => password_hash(bin2hex(random_bytes(32)), PASSWORD_BCRYPT), ':created_at' => $now, ':updated_at' => $now]
+            );
+        } elseif ((string) $persona['name'] !== $personaName || (int) $persona['is_system'] !== 1) {
+            $db->execute(
+                'UPDATE users SET name = :name, role = :role, is_system = 1, deleted_at = NULL, deleted_by = NULL, updated_at = :updated_at WHERE id = :id',
+                [':name' => $personaName, ':role' => 'Admin', ':updated_at' => $now, ':id' => $personaId]
+            );
+        }
+
+        $auth = $GLOBALS['mamepilot_auth'] ?? null;
+        if (!$auth instanceof \App\Auth) throw new RuntimeException('MamePilot authentication is not initialized.');
+        return new \App\OperationsApi($db, $auth->forUserId($personaId), self::rootConfig());
     }
 
     private static function rootConfig(): \App\Config

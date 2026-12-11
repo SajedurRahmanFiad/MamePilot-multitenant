@@ -166,31 +166,61 @@ final class TenantProvisioningService
             $databaseName = 'mp_' . substr(hash('sha256', $tenantId), 0, 24);
             $databaseUsername = 'mp_' . substr(hash('sha256', $tenantId), 0, 20);
             $databasePassword = $this->randomSecret(32);
+            $domain = $this->platform->fetchOne(
+                'SELECT hostname FROM tenant_domains WHERE tenant_id = :tenant_id AND is_primary = 1 ORDER BY created_at ASC LIMIT 1',
+                [':tenant_id' => $tenantId]
+            );
+            $hostname = strtolower(trim((string) ($domain['hostname'] ?? '')));
+            if ($hostname === '') throw new RuntimeException('The tenant primary domain is unavailable.');
+            $aiSupportDatabaseName = $this->aiSupportDatabaseName($hostname, $tenantId);
+            $aiSupportDatabaseUsername = 'ai_' . substr(hash('sha256', $tenantId), 0, 20);
+            $aiSupportDatabasePassword = $this->randomSecret(32);
             if (is_array($existingInfrastructure)) {
                 $databaseName = (string) ($existingInfrastructure['database_name'] ?? $databaseName);
                 $databaseUsername = (string) ($existingInfrastructure['database_username'] ?? $databaseUsername);
+                $aiSupportDatabaseName = (string) ($existingInfrastructure['ai_support_database_name'] ?? $aiSupportDatabaseName);
+                $aiSupportDatabaseUsername = (string) ($existingInfrastructure['ai_support_database_username'] ?? $aiSupportDatabaseUsername);
                 $existingPassword = $this->decryptCredentials((string) ($existingInfrastructure['credentials_encrypted'] ?? ''));
-                if ($existingPassword !== '') {
-                    $databasePassword = $existingPassword;
-                }
+                if ($existingPassword !== '') $databasePassword = $existingPassword;
+                $existingAiPassword = $this->decryptCredentials((string) ($existingInfrastructure['ai_support_credentials_encrypted'] ?? ''));
+                if ($existingAiPassword !== '') $aiSupportDatabasePassword = $existingAiPassword;
             }
             $host = (string) ($existingInfrastructure['host'] ?? $this->config->get('DB_HOST', '127.0.0.1'));
             $port = (int) ($existingInfrastructure['port'] ?? $this->config->get('DB_PORT', '3306'));
 
-            $this->step($jobId, 'create_database', 'Tenant database and isolated login created.', function () use (&$databaseName, &$databaseUsername, &$databasePassword, &$host, &$port, $tenantId, $existingInfrastructure): void {
-                $connection = $this->createDatabase($databaseName, $databaseUsername, $databasePassword, is_array($existingInfrastructure));
+            $this->step($jobId, 'create_database', 'Tenant MamePilot and AI support databases and isolated logins created.', function () use (&$databaseName, &$databaseUsername, &$databasePassword, &$aiSupportDatabaseName, &$aiSupportDatabaseUsername, &$aiSupportDatabasePassword, &$host, &$port, $tenantId, $existingInfrastructure): void {
+                $connection = $this->createDatabase(
+                    $databaseName,
+                    $databaseUsername,
+                    $databasePassword,
+                    $aiSupportDatabaseName,
+                    $aiSupportDatabaseUsername,
+                    $aiSupportDatabasePassword,
+                    is_array($existingInfrastructure),
+                );
                 $databaseName = $connection['database'];
                 $databaseUsername = $connection['username'];
                 $databasePassword = $connection['password'];
+                $aiSupportDatabaseName = $connection['aiSupportDatabase'];
+                $aiSupportDatabaseUsername = $connection['aiSupportUsername'];
+                $aiSupportDatabasePassword = $connection['aiSupportPassword'];
                 $host = $connection['host'];
                 $port = $connection['port'];
                 $encrypted = $this->encryptCredentials(json_encode(['password' => $databasePassword]) ?: '{}');
+                $aiEncrypted = $this->encryptCredentials(json_encode(['password' => $aiSupportDatabasePassword]) ?: '{}');
                 $this->platform->execute(
                     'INSERT INTO tenant_infrastructure
-                     (tenant_id, host, port, database_name, database_username, credentials_encrypted, storage_prefix, health_status)
-                     VALUES (:tenant_id, :host, :port, :database_name, :username, :credentials, :prefix, :health)
+                     (tenant_id, host, port, database_name, database_username, credentials_encrypted,
+                      ai_support_database_name, ai_support_database_username, ai_support_credentials_encrypted,
+                      storage_prefix, health_status)
+                     VALUES (:tenant_id, :host, :port, :database_name, :username, :credentials,
+                      :ai_database, :ai_username, :ai_credentials, :prefix, :health)
                      ON DUPLICATE KEY UPDATE database_name = VALUES(database_name), database_username = VALUES(database_username),
-                       credentials_encrypted = VALUES(credentials_encrypted), updated_at = UTC_TIMESTAMP()',
+                       credentials_encrypted = VALUES(credentials_encrypted),
+                       ai_support_database_name = VALUES(ai_support_database_name),
+                       ai_support_database_username = VALUES(ai_support_database_username),
+                       ai_support_credentials_encrypted = VALUES(ai_support_credentials_encrypted),
+                       updated_at = UTC_TIMESTAMP()',
                     [
                         ':tenant_id' => $tenantId,
                         ':host' => $host,
@@ -198,6 +228,9 @@ final class TenantProvisioningService
                         ':database_name' => $databaseName,
                         ':username' => $databaseUsername,
                         ':credentials' => $encrypted,
+                        ':ai_database' => $aiSupportDatabaseName,
+                        ':ai_username' => $aiSupportDatabaseUsername,
+                        ':ai_credentials' => $aiEncrypted,
                         ':prefix' => 'tenants/' . $tenantId,
                         ':health' => 'unknown',
                     ]
@@ -212,11 +245,31 @@ final class TenantProvisioningService
                 'password' => $databasePassword,
             ]);
 
-            $this->step($jobId, 'initialize_schema', 'Current tenant schema installed.', function (): void {
+            $this->step($jobId, 'initialize_schema', 'Current MamePilot and AI support schemas installed.', function () use ($databaseName, $databaseUsername, $databasePassword, $aiSupportDatabaseName, $aiSupportDatabaseUsername, $aiSupportDatabasePassword, $host, $port): void {
                 $schemaManager = new SchemaManager($this->config, $this->database);
                 $schemaManager->runSqlFile(dirname(__DIR__) . '/database/schema.sql', false);
                 $migrationManager = new MigrationManager($this->config, $this->database);
                 $migrationManager->run(dirname(__DIR__, 2) . '/migrations');
+
+                $this->database->useTenantConnection([
+                    'host' => $host,
+                    'port' => $port,
+                    'database' => $aiSupportDatabaseName,
+                    'username' => $aiSupportDatabaseUsername,
+                    'password' => $aiSupportDatabasePassword,
+                ]);
+                (new SchemaManager($this->config, $this->database))->runSqlFile(
+                    dirname(__DIR__, 2) . '/customer-handling-system/backend/database/schema.mysql.sql',
+                    false,
+                );
+
+                $this->database->useTenantConnection([
+                    'host' => $host,
+                    'port' => $port,
+                    'database' => $databaseName,
+                    'username' => $databaseUsername,
+                    'password' => $databasePassword,
+                ]);
             });
 
             $this->step($jobId, 'seed_defaults', 'Default tenant settings initialized.', function (): void {
@@ -255,9 +308,27 @@ final class TenantProvisioningService
                 );
             });
 
-            $this->step($jobId, 'health_check', 'Tenant database health check passed.', function () use ($tenantId): void {
+            $this->step($jobId, 'health_check', 'Tenant MamePilot and AI support database health checks passed.', function () use ($tenantId, $databaseName, $databaseUsername, $databasePassword, $aiSupportDatabaseName, $aiSupportDatabaseUsername, $aiSupportDatabasePassword, $host, $port): void {
+                $this->database->useTenantConnection([
+                    'host' => $host,
+                    'port' => $port,
+                    'database' => $databaseName,
+                    'username' => $databaseUsername,
+                    'password' => $databasePassword,
+                ]);
                 $row = $this->database->fetchOne('SELECT 1 AS ok');
-                if (!is_array($row) || (int) $row['ok'] !== 1) throw new RuntimeException('Tenant database health check failed.');
+                if (!is_array($row) || (int) $row['ok'] !== 1) throw new RuntimeException('Tenant MamePilot database health check failed.');
+
+                $this->database->useTenantConnection([
+                    'host' => $host,
+                    'port' => $port,
+                    'database' => $aiSupportDatabaseName,
+                    'username' => $aiSupportDatabaseUsername,
+                    'password' => $aiSupportDatabasePassword,
+                ]);
+                $aiRow = $this->database->fetchOne('SELECT 1 AS ok');
+                if (!is_array($aiRow) || (int) $aiRow['ok'] !== 1) throw new RuntimeException('Tenant AI support database health check failed.');
+
                 $this->platform->execute(
                     'UPDATE tenant_infrastructure SET health_status = :health, last_health_check_at = UTC_TIMESTAMP(), migration_status = :migration WHERE tenant_id = :tenant_id',
                     [':health' => 'healthy', ':migration' => 'current', ':tenant_id' => $tenantId]
@@ -393,12 +464,30 @@ final class TenantProvisioningService
         return trim(preg_replace('/-+/', '-', $value) ?? '', '-');
     }
 
-    private function createDatabase(string $databaseName, string $username, string $password, bool $existingInfrastructure = false): array
+    private function aiSupportDatabaseName(string $hostname, string $tenantId): string
     {
+        $domain = strtolower(trim($hostname, '.'));
+        $normalized = preg_replace('/[^a-z0-9]+/', '_', $domain) ?? '';
+        $normalized = trim(preg_replace('/_+/', '_', $normalized) ?? '', '_');
+        if ($normalized === '') throw new RuntimeException('A valid tenant domain is required for the AI support database.');
+        $name = 'mp_' . $normalized . '_ai_support';
+        if (strlen($name) <= 64) return $name;
+        $suffix = substr(hash('sha256', $tenantId), 0, 12);
+        return substr($name, 0, 51) . '_' . $suffix;
+    }
+
+    private function createDatabase(
+        string $databaseName,
+        string $username,
+        string $password,
+        string $aiSupportDatabaseName,
+        string $aiSupportUsername,
+        string $aiSupportPassword,
+        bool $existingInfrastructure = false,
+    ): array {
         if ($this->usesCpanelProvisioning()) {
             if (!$existingInfrastructure) {
-                // cPanel creates prefixed, quota-aware names and a strong password.
-                // The returned password goes directly into the encrypted platform record.
+                // cPanel creates prefixed, quota-aware names and strong passwords.
                 $result = $this->callCpanelUapi('Mysql', 'setup_db_and_user', ['prefix' => 'mp']);
                 $data = is_array($result['data'] ?? null) ? $result['data'] : [];
                 $databaseName = trim((string) ($data['database'] ?? ''));
@@ -407,31 +496,116 @@ final class TenantProvisioningService
                 if ($databaseName === '' || $username === '' || $password === '') {
                     throw new RuntimeException('cPanel did not return the tenant database credentials. Check that its MySQL UAPI is enabled.');
                 }
+
+                $aiResult = $this->callCpanelUapi('Mysql', 'setup_db_and_user', ['prefix' => 'ai']);
+                $aiData = is_array($aiResult['data'] ?? null) ? $aiResult['data'] : [];
+                $aiSupportDatabaseName = trim((string) ($aiData['database'] ?? ''));
+                $aiSupportUsername = trim((string) ($aiData['database_user'] ?? ''));
+                $aiSupportPassword = (string) ($aiData['database_user_password'] ?? '');
+                if ($aiSupportDatabaseName === '' || $aiSupportUsername === '' || $aiSupportPassword === '') {
+                    throw new RuntimeException('cPanel did not return the AI support database credentials. Check that its MySQL UAPI is enabled.');
+                }
                 $host = trim((string) ($data['hostname'] ?? $this->config->get('DB_HOST', '127.0.0.1')));
                 $port = (int) ($data['port'] ?? $this->config->get('DB_PORT', '3306'));
             } else {
                 $host = (string) $this->config->get('DB_HOST', '127.0.0.1');
                 $port = (int) $this->config->get('DB_PORT', '3306');
-                $result = $this->callCpanelUapi('Mysql', 'set_privileges_on_database', [
-                    'user' => $username, 'database' => $databaseName, 'privileges' => 'ALL PRIVILEGES',
-                ]);
-                if ($result === null) throw new RuntimeException('cPanel could not restore this tenant database user access. Check the cPanel API token permissions.');
+                foreach ([
+                    ['user' => $username, 'database' => $databaseName],
+                    ['user' => $aiSupportUsername, 'database' => $aiSupportDatabaseName],
+                ] as $grant) {
+                    $result = $this->callCpanelUapi('Mysql', 'set_privileges_on_database', [
+                        'user' => $grant['user'], 'database' => $grant['database'], 'privileges' => 'ALL PRIVILEGES',
+                    ]);
+                    if ($result === null) throw new RuntimeException('cPanel could not restore a tenant database user access. Check the cPanel API token permissions.');
+                }
             }
-            return ['database' => $databaseName, 'username' => $username, 'password' => $password, 'host' => $host, 'port' => $port];
+            return [
+                'database' => $databaseName,
+                'username' => $username,
+                'password' => $password,
+                'aiSupportDatabase' => $aiSupportDatabaseName,
+                'aiSupportUsername' => $aiSupportUsername,
+                'aiSupportPassword' => $aiSupportPassword,
+                'host' => $host,
+                'port' => $port,
+            ];
         }
-        if (!preg_match('/^[a-zA-Z0-9_-]{1,64}$/', $databaseName) || !preg_match('/^[a-zA-Z0-9_]{1,32}$/', $username)) {
-            throw new RuntimeException('Invalid generated database identifier.');
+
+        $identifiers = [
+            [$databaseName, 'database'],
+            [$username, 'user'],
+            [$aiSupportDatabaseName, 'AI support database'],
+            [$aiSupportUsername, 'AI support user'],
+        ];
+        foreach ($identifiers as [$identifier, $label]) {
+            $pattern = str_contains($label, 'database') ? '/^[a-zA-Z0-9_-]{1,64}$/' : '/^[a-zA-Z0-9_]{1,32}$/';
+            if (preg_match($pattern, $identifier) !== 1) throw new RuntimeException("Invalid generated {$label} identifier.");
         }
+
         $pdo = $this->database->connectServer();
-        $pdo->exec('CREATE DATABASE IF NOT EXISTS `' . str_replace('`', '``', $databaseName) . '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
         $host = (string) $this->config->get('DB_TENANT_USER_HOST', 'localhost');
-        $escapedUser = str_replace("'", "''", $username);
         $escapedHost = str_replace("'", "''", $host);
-        $escapedPassword = str_replace("'", "''", $password);
-        $pdo->exec("CREATE USER IF NOT EXISTS '{$escapedUser}'@'{$escapedHost}' IDENTIFIED BY '{$escapedPassword}'");
-        $pdo->exec("ALTER USER '{$escapedUser}'@'{$escapedHost}' IDENTIFIED BY '{$escapedPassword}'");
-        $pdo->exec("GRANT ALL PRIVILEGES ON `{$databaseName}`.* TO '{$escapedUser}'@'{$escapedHost}'");
-        return ['database' => $databaseName, 'username' => $username, 'password' => $password, 'host' => (string) $this->config->get('DB_HOST', '127.0.0.1'), 'port' => (int) $this->config->get('DB_PORT', '3306')];
+        foreach ([
+            ['database' => $databaseName, 'username' => $username, 'password' => $password],
+            ['database' => $aiSupportDatabaseName, 'username' => $aiSupportUsername, 'password' => $aiSupportPassword],
+        ] as $databaseConnection) {
+            $database = $databaseConnection['database'];
+            $user = $databaseConnection['username'];
+            $passwordValue = $databaseConnection['password'];
+            $pdo->exec('CREATE DATABASE IF NOT EXISTS `' . str_replace('`', '``', $database) . '` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci');
+            $escapedUser = str_replace("'", "''", $user);
+            $escapedPassword = str_replace("'", "''", $passwordValue);
+            $pdo->exec("CREATE USER IF NOT EXISTS '{$escapedUser}'@'{$escapedHost}' IDENTIFIED BY '{$escapedPassword}'");
+            $pdo->exec("ALTER USER '{$escapedUser}'@'{$escapedHost}' IDENTIFIED BY '{$escapedPassword}'");
+            $pdo->exec("GRANT ALL PRIVILEGES ON `{$database}`.* TO '{$escapedUser}'@'{$escapedHost}'");
+        }
+
+        return [
+            'database' => $databaseName,
+            'username' => $username,
+            'password' => $password,
+            'aiSupportDatabase' => $aiSupportDatabaseName,
+            'aiSupportUsername' => $aiSupportUsername,
+            'aiSupportPassword' => $aiSupportPassword,
+            'host' => (string) $this->config->get('DB_HOST', '127.0.0.1'),
+            'port' => (int) $this->config->get('DB_PORT', '3306'),
+        ];
+    }
+
+    public function deleteDatabases(array $infrastructure): void
+    {
+        $databases = array_values(array_filter([
+            (string) ($infrastructure['database_name'] ?? ''),
+            (string) ($infrastructure['ai_support_database_name'] ?? ''),
+        ], static fn(string $name): bool => preg_match('/^[a-zA-Z0-9_-]{1,64}$/', $name) === 1));
+        $users = array_values(array_filter([
+            (string) ($infrastructure['database_username'] ?? ''),
+            (string) ($infrastructure['ai_support_database_username'] ?? ''),
+        ], static fn(string $user): bool => preg_match('/^[a-zA-Z0-9_]{1,32}$/', $user) === 1));
+
+        if ($this->usesCpanelProvisioning()) {
+            foreach ($databases as $databaseName) {
+                if ($this->callCpanelUapi('Mysql', 'delete_database', ['name' => $databaseName]) === null) {
+                    throw new RuntimeException('cPanel could not delete a tenant database. Check the cPanel API token permissions.');
+                }
+            }
+            foreach ($users as $username) {
+                if ($this->callCpanelUapi('Mysql', 'remove_user', ['user' => $username]) === null) {
+                    throw new RuntimeException('cPanel could not delete a tenant database user. Check the cPanel API token permissions.');
+                }
+            }
+            return;
+        }
+
+        $pdo = $this->database->connectServer();
+        foreach ($databases as $databaseName) {
+            $pdo->exec('DROP DATABASE IF EXISTS `' . str_replace('`', '``', $databaseName) . '`');
+        }
+        $host = (string) $this->config->get('DB_TENANT_USER_HOST', 'localhost');
+        foreach ($users as $username) {
+            $pdo->exec("DROP USER IF EXISTS '" . str_replace("'", "''", $username) . "'@'" . str_replace("'", "''", $host) . "'");
+        }
     }
 
     private function usesCpanelProvisioning(): bool

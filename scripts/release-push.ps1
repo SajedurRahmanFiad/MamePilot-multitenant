@@ -209,6 +209,7 @@ $null = Invoke-VpsRootCommand "cd $vpsSource && bash scripts/ensure-vps-customer
 
 Write-Host 'Applying central and tenant database schema updates...'
 $null = Invoke-VpsCommand "cd $vpsSource && php -l backend/src/MessengerApi.php && php -l backend/src/WhatsAppApi.php && php backend/bin/platform_install.php && php backend/bin/update_tenant_schemas.php && php backend/bin/migrate_tenants.php"
+$null = Invoke-VpsRootCommand "cd $vpsSource && bash scripts/ensure-vps-playground-worker.sh"
 
 Write-Host 'Checking the deployed application health...'
 $health = Invoke-VpsCommand 'curl -fsS https://app.fiad.me/api/?action=health'

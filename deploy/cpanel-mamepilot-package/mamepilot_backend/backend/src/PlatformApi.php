@@ -997,21 +997,20 @@ final class PlatformApi
         if ($hostname === '' || !hash_equals($hostname, $confirmation)) throw new RuntimeException('Type the tenant domain exactly to confirm deletion.');
         $job = $this->platform->fetchOne("SELECT id FROM provisioning_jobs WHERE tenant_id = :id AND status = 'running' LIMIT 1", [':id' => $tenantId]);
         if ($job !== null) throw new RuntimeException('Wait for tenant provisioning to finish before deleting it.');
-        $infrastructure = $this->platform->fetchOne('SELECT database_name, database_username FROM tenant_infrastructure WHERE tenant_id = :id LIMIT 1', [':id' => $tenantId]);
+        $infrastructure = $this->platform->fetchOne(
+            'SELECT database_name, database_username, ai_support_database_name, ai_support_database_username
+             FROM tenant_infrastructure WHERE tenant_id = :id LIMIT 1',
+            [':id' => $tenantId]
+        );
         if (is_array($infrastructure)) {
-            $databaseName = (string) ($infrastructure['database_name'] ?? '');
-            $username = (string) ($infrastructure['database_username'] ?? '');
-            if ($databaseName !== '' && preg_match('/^[A-Za-z0-9_-]{1,64}$/', $databaseName)) {
-                $host = (string) $this->config->get('DB_TENANT_USER_HOST', 'localhost');
-                $pdo = (new Database($this->config))->connectServer();
-                $pdo->exec('DROP DATABASE IF EXISTS `' . str_replace('`', '``', $databaseName) . '`');
-                if ($username !== '' && preg_match('/^[A-Za-z0-9_]+$/', $username)) {
-                    $pdo->exec("DROP USER IF EXISTS '" . str_replace("'", "''", $username) . "'@'" . str_replace("'", "''", $host) . "'");
-                }
-            }
+            $this->provisioning->deleteDatabases($infrastructure);
         }
         $this->platform->execute('DELETE FROM tenants WHERE id = :id', [':id' => $tenantId]);
-        $this->audit('delete_tenant', $tenantId, ['hostname' => $hostname, 'database' => $infrastructure['database_name'] ?? null]);
+        $this->audit('delete_tenant', $tenantId, [
+            'hostname' => $hostname,
+            'database' => $infrastructure['database_name'] ?? null,
+            'aiSupportDatabase' => $infrastructure['ai_support_database_name'] ?? null,
+        ]);
         return ['ok' => true];
     }
 

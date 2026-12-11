@@ -1,0 +1,23 @@
+[Unit]
+Description=MamePilot tenant Playground worker supervisor
+After=network-online.target mariadb.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fiad
+Group=www-data
+WorkingDirectory=/var/www/mamepilot/source
+ExecStart=/usr/bin/php /var/www/mamepilot/source/customer-handling-system/backend/playground-worker-supervisor.php 15
+Restart=always
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=30
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

@@ -7,7 +7,7 @@ final class MamePilotChannelSyncService
 
     public static function syncPending(int $limit = 25): int
     {
-        if (!Database::usesSharedConnection()) {
+        if (!isset($GLOBALS['mamepilot_database'])) {
             throw new RuntimeException('Live channel sync requires the MamePilot tenant database.');
         }
 

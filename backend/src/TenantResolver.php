@@ -60,6 +60,20 @@ final class TenantResolver
             throw new RuntimeException('This tenant has not finished provisioning.');
         }
 
+        $aiSupport = null;
+        if (
+            trim((string) ($infrastructure['ai_support_database_name'] ?? '')) !== ''
+            && trim((string) ($infrastructure['ai_support_database_username'] ?? '')) !== ''
+        ) {
+            $aiSupport = [
+                'host' => (string) ($infrastructure['host'] ?? $this->config->get('DB_HOST', '127.0.0.1')),
+                'port' => (int) ($infrastructure['port'] ?? $this->config->get('DB_PORT', '3306')),
+                'database' => (string) $infrastructure['ai_support_database_name'],
+                'username' => (string) $infrastructure['ai_support_database_username'],
+                'password' => $this->decryptPassword((string) ($infrastructure['ai_support_credentials_encrypted'] ?? '')),
+            ];
+        }
+
         return [
             'tenant' => [
                 'id' => (string) $domain['tenant_id'],
@@ -72,6 +86,7 @@ final class TenantResolver
             'domain' => $domain,
             'infrastructure' => array_merge($infrastructure, [
                 'password' => $this->decryptPassword((string) ($infrastructure['credentials_encrypted'] ?? '')),
+                'ai_support' => $aiSupport,
             ]),
         ];
     }

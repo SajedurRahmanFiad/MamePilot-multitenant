@@ -16,8 +16,8 @@ final class AgentToolExecutor
         'inspect_attachment' => ['label' => 'Attachment understanding', 'description' => 'Use the assigned intelligent-tool model to analyze selected tenant-scoped image, document, or audio attachments and return evidence-grounded observations.', 'requiresModel' => true],
         'upsert_customer' => ['label' => 'Resolve or save customer', 'description' => 'Find by tenant-scoped phone identity and persist verified customer information.'],
         'create_customer' => ['label' => 'Create customer', 'description' => 'Create a tenant customer with the MamePilot-required name and phone; address is optional. Never update an existing customer.'],
-        'place_order' => ['label' => 'Place order', 'description' => 'Resolve or create the customer and place an order from verified products and a configured delivery zone. The server reads current prices and calculates all totals.'],
-        'create_order' => ['label' => 'Create order', 'description' => 'Create an order for an existing tenant customer from product IDs and quantities. The server resolves current stock, prices, delivery fees, totals, timestamps, and retry idempotency.'],
+        'place_order' => ['label' => 'Place order', 'description' => 'Resolve or create the customer, then create an order from verified products. Delivery coverage and fees are checked separately against tenant delivery policies; a configured zone is not required to persist the order. The server reads current prices and calculates totals.'],
+        'create_order' => ['label' => 'Create order', 'description' => 'Create an order for an existing tenant customer from verified product IDs and quantities. The server validates current stock and prices and calculates totals. Delivery coverage and fees are checked separately against tenant delivery policies; a configured zone is not required to persist the order.'],
         'update_order' => ['label' => 'Update order', 'description' => 'Apply explicitly requested changes to an active order owned by the current tenant and customer; server verifies and recalculates all item totals.'],
     ];
 
@@ -130,7 +130,7 @@ final class AgentToolExecutor
             'lookup_delivery_options' => ['type' => 'object', 'properties' => ['location' => ['type' => 'string']], 'required' => []],
             'upsert_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string'], 'phone' => ['type' => 'string'], 'email' => ['type' => 'string'], 'city' => ['type' => 'string'], 'delivery_address' => ['type' => 'string'], 'channel' => ['type' => 'string'], 'language' => ['type' => 'string'], 'memory_notes' => ['type' => 'string'], 'tags' => ['type' => 'array', 'items' => ['type' => 'string']]], 'required' => []],
             'create_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer name'], 'phone' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer phone number'], 'address' => ['type' => 'string', 'description' => 'Optional customer address']], 'required' => ['name', 'phone']],
-            'place_order' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'description' => 'Customer name required to create or resolve a customer'], 'phone' => ['type' => 'string', 'description' => 'Customer phone required to create or resolve a customer'], 'delivery_address' => ['type' => 'string', 'description' => 'Customer delivery address'], 'delivery_location' => ['type' => 'string', 'description' => 'City or configured delivery zone used to calculate shipping'], 'items' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity'], 'maxItems' => 20]]], 'required' => ['name', 'phone', 'delivery_address', 'delivery_location', 'items']],
+            'place_order' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'description' => 'Customer name required to create or resolve a customer'], 'phone' => ['type' => 'string', 'description' => 'Customer phone required to create or resolve a customer'], 'delivery_address' => ['type' => 'string', 'description' => 'Customer delivery address'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or locality for separate delivery-policy validation'], 'items' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity'], 'maxItems' => 20]]], 'required' => ['name', 'phone', 'delivery_address', 'items']],
             'create_order' => ['type' => 'object', 'properties' => ['customer_id' => ['type' => 'string', 'description' => 'Existing tenant customer ID'], 'items' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity'], 'maxItems' => 20], 'description' => 'Products and quantities only. Current prices and totals are calculated by the backend.'], 'delivery_address' => ['type' => 'string', 'description' => 'Optional new delivery address; existing customer address is used when omitted'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or delivery zone; profile location/address is used when available']], 'required' => ['customer_id', 'items']],
             'update_order' => ['type' => 'object', 'properties' => ['order_reference' => ['type' => 'string'], 'customer_name' => ['type' => 'string'], 'customer_phone' => ['type' => 'string'], 'customer_email' => ['type' => 'string'], 'delivery_address' => ['type' => 'string'], 'items_to_add' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string'], 'quantity' => ['type' => 'integer']], 'required' => ['product_id', 'quantity']]], 'shipping_cost' => ['type' => 'number'], 'shipping_zone' => ['type' => 'string'], 'shipping_policy_source_id' => ['type' => 'string'], 'shipping_policy_quote' => ['type' => 'string'], 'idempotency_key' => ['type' => 'string']], 'required' => ['order_reference', 'idempotency_key']],
             default => ['type' => 'object', 'properties' => [], 'required' => []],
@@ -717,9 +717,7 @@ final class AgentToolExecutor
         $name = trim((string) ($customer['name'] ?? ''));
         $phone = trim((string) ($customer['phone'] ?? ''));
         $address = trim((string) ($input['delivery_address'] ?? $customer['delivery_address'] ?? ''));
-        $location = trim((string) ($input['delivery_location'] ?? $customer['city'] ?? $address));
-        if ($location === '') $missing[] = 'delivery_location';
-        if ($missing !== []) return ['order_id' => null, 'customer_id' => (string) $customer['id'], 'created' => false, 'missing_information' => array_values(array_unique($missing)), 'clarification_needed' => true];
+        $location = trim((string) ($input['delivery_location'] ?? $customer['city'] ?? ''));
 
         $items = $input['items'];
         $quantities = [];
@@ -732,34 +730,26 @@ final class AgentToolExecutor
             $products[$productId] = $product;
         }
         $pricing = self::calculatePlaceOrderAmounts($products, $quantities);
-        $zones = Database::fetchAll('SELECT zone, standard_fee FROM delivery_zones WHERE tenant_id = :t ORDER BY zone', ['t' => $tenantId]);
-        $zoneResolution = self::selectPlaceOrderDeliveryZone($location, $zones);
-        if (($zoneResolution['status'] ?? '') !== 'matched') return [
-            'order_id' => null, 'customer_id' => (string) $customer['id'], 'created' => false, 'clarification_needed' => true,
-            'missing_information' => ['delivery_location'],
-            'available_delivery_zones' => array_map(static fn(array $zone): string => (string) $zone['zone'], $zones),
-            'reason' => 'A configured delivery zone could not be selected. No order was created.',
-        ];
         $profile = Database::fetchOne('SELECT time_zone FROM business_profiles WHERE tenant_id = :t', ['t' => $tenantId]);
         $timezone = trim((string) ($profile['time_zone'] ?? '')) ?: (string) (Database::scalar('SELECT timezone FROM tenants WHERE id = :t', ['t' => $tenantId]) ?: 'UTC');
         try { $dateZone = new DateTimeZone($timezone); } catch (Throwable) { $dateZone = new DateTimeZone('UTC'); $timezone = 'UTC'; }
         $orderedAt = (new DateTimeImmutable('now', $dateZone))->format('Y-m-d H:i:s');
         $result = self::createOrder($tenantId, [
             'customer_id' => (string) $customer['id'], 'items' => $items,
-            'subtotal' => $pricing['subtotal'], 'shipping_cost' => round((float) $zoneResolution['zone']['standard_fee'], 2),
-            'total_amount' => round($pricing['subtotal'] + (float) $zoneResolution['zone']['standard_fee'], 2),
+            'subtotal' => $pricing['subtotal'], 'shipping_cost' => 0.0,
+            'total_amount' => $pricing['subtotal'],
             'delivery_address' => $address, 'ordered_at' => $orderedAt, 'timezone' => $timezone,
-            'shipping_zone' => (string) $zoneResolution['zone']['zone'], 'idempotency_key' => (string) ($input['idempotency_key'] ?? ''),
+            'shipping_zone' => null, 'idempotency_key' => (string) ($input['idempotency_key'] ?? ''),
         ], $dryRun);
         $result['subtotal'] = $pricing['subtotal'];
-        $result['shipping_cost'] = round((float) $zoneResolution['zone']['standard_fee'], 2);
-        $result['shipping_zone'] = (string) $zoneResolution['zone']['zone'];
+        $result['shipping_cost'] = 0.0;
+        $result['shipping_zone'] = null;
         return $result;
     }
 
     private static function placeOrder(string $tenantId, array $input, bool $dryRun = false): array
     {
-        $required = ['name', 'phone', 'delivery_address', 'delivery_location', 'items'];
+        $required = ['name', 'phone', 'delivery_address', 'items'];
         $missing = [];
         foreach ($required as $field) {
             if (!array_key_exists($field, $input) || $input[$field] === '' || $input[$field] === null || ($field === 'items' && $input[$field] === [])) $missing[] = $field;
@@ -800,24 +790,11 @@ final class AgentToolExecutor
         $subtotal = $pricing['subtotal'];
         $currency = $pricing['currency_code'];
 
-        // Only a configured delivery zone can supply a charge. Ambiguous or unmatched locations require clarification.
-        $location = trim((string) $input['delivery_location']);
-        $zones = Database::fetchAll('SELECT zone, standard_fee FROM delivery_zones WHERE tenant_id = :t ORDER BY zone', ['t' => $tenantId]);
-        $zoneResolution = self::selectPlaceOrderDeliveryZone($location, $zones);
-        if (($zoneResolution['status'] ?? '') === 'unmatched') return [
-            'order_id' => null, 'created' => false, 'clarification_needed' => true,
-            'missing_information' => ['delivery_location'],
-            'available_delivery_zones' => array_map(static fn(array $zone): string => (string) $zone['zone'], $zones),
-            'reason' => 'No configured delivery zone matched this location. No customer or order was created.',
-        ];
-        if (($zoneResolution['status'] ?? '') === 'ambiguous') return [
-            'order_id' => null, 'created' => false, 'clarification_needed' => true,
-            'missing_information' => ['delivery_location'],
-            'available_delivery_zones' => array_map(static fn(array $zone): string => (string) $zone['zone'], (array) ($zoneResolution['candidates'] ?? [])),
-            'reason' => 'The location matches more than one configured delivery zone. No customer or order was created.',
-        ];
-        $shipping = round((float) $zoneResolution['zone']['standard_fee'], 2);
-        $zoneName = (string) $zoneResolution['zone']['zone'];
+        // Delivery coverage/fees are a separate policy lookup. An absent zone
+        // must not block resolving the customer or creating its product order.
+        $location = trim((string) ($input['delivery_location'] ?? $input['city'] ?? $input['delivery_address']));
+        $shipping = 0.0;
+        $zoneName = null;
 
         $profile = Database::fetchOne('SELECT time_zone FROM business_profiles WHERE tenant_id = :t', ['t' => $tenantId]);
         $timezone = trim((string) ($profile['time_zone'] ?? '')) ?: (string) (Database::scalar('SELECT timezone FROM tenants WHERE id = :t', ['t' => $tenantId]) ?: 'UTC');
@@ -1014,6 +991,10 @@ final class AgentToolExecutor
 
     private static function verifiedShippingFee(string $tenantId, float $fee, array $input): bool
     {
+        // An order may be recorded before delivery terms are resolved. Zero
+        // here means no shipping charge has been applied, not that delivery
+        // is free or covered by a configured option.
+        if (abs($fee) < 0.01) return true;
         if (Database::fetchOne('SELECT id FROM delivery_zones WHERE tenant_id = :t AND ABS(standard_fee - :fee) < 0.01 LIMIT 1', ['t' => $tenantId, 'fee' => $fee])) return true;
         $sourceId = (string) ($input['shipping_policy_source_id'] ?? '');
         $quote = trim((string) ($input['shipping_policy_quote'] ?? ''));

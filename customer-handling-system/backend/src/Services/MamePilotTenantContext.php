@@ -17,7 +17,30 @@ final class MamePilotTenantContext
         $config = \App\Config::load($projectRoot);
         $database = new \App\Database($config);
         \App\TenantRequestBootstrap::connectTenantDatabase($config, $database);
-        Database::useSharedConnection($database->connect());
+
+        $aiSupportConnection = null;
+        if (filter_var($config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)) {
+            $resolved = (new \App\TenantResolver($config, new \App\PlatformDatabase($config)))
+                ->resolveForHostname(\App\TenantResolver::requestHostname());
+            $aiSupportConnection = is_array($resolved)
+                ? ($resolved['infrastructure']['ai_support'] ?? null)
+                : null;
+        }
+        if (is_array($aiSupportConnection)) {
+            Database::useDedicatedConnection(self::dedicatedPdo($aiSupportConnection));
+        } elseif (filter_var($config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)) {
+            // Existing tenants are temporarily kept on the MamePilot database
+            // until their dedicated AI support database is backfilled.
+            Database::useSharedConnection($database->connect());
+        } else {
+            Database::useDedicatedConnection(self::dedicatedPdo([
+                'host' => (string) $config->get('DB_HOST', '127.0.0.1'),
+                'port' => (int) $config->get('DB_PORT', '3306'),
+                'database' => (string) $config->get('DB_NAME', 'ai_support'),
+                'username' => (string) $config->get('DB_USER', 'root'),
+                'password' => (string) $config->get('DB_PASSWORD', ''),
+            ]));
+        }
 
         self::ensureSharedPipelineDefaults();
 
@@ -43,6 +66,31 @@ final class MamePilotTenantContext
                 'timezone' => trim((string) ($tenant['timezone'] ?? 'Asia/Dhaka')) ?: 'Asia/Dhaka',
             ]
         );
+    }
+
+    private static function dedicatedPdo(array $connection): PDO
+    {
+        $dsn = sprintf(
+            'mysql:host=%s;port=%s;dbname=%s;charset=utf8mb4',
+            (string) ($connection['host'] ?? '127.0.0.1'),
+            (int) ($connection['port'] ?? 3306),
+            (string) ($connection['database'] ?? ''),
+        );
+        $pdo = new PDO(
+            $dsn,
+            (string) ($connection['username'] ?? 'root'),
+            (string) ($connection['password'] ?? ''),
+            [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                PDO::ATTR_EMULATE_PREPARES => false,
+                PDO::ATTR_TIMEOUT => 5,
+                PDO::ATTR_PERSISTENT => false,
+            ],
+        );
+        $pdo->exec("SET time_zone = '+00:00'");
+        $pdo->exec('SET NAMES utf8mb4');
+        return $pdo;
     }
 
     /** Keep the shared commerce prompts available in every MamePilot tenant database. */

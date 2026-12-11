@@ -92,6 +92,9 @@ CREATE TABLE IF NOT EXISTS tenant_infrastructure (
   database_name VARCHAR(100) NOT NULL,
   database_username VARCHAR(100) NOT NULL,
   credentials_encrypted LONGTEXT NULL,
+  ai_support_database_name VARCHAR(100) NULL,
+  ai_support_database_username VARCHAR(100) NULL,
+  ai_support_credentials_encrypted LONGTEXT NULL,
   storage_disk VARCHAR(64) NOT NULL DEFAULT 'tenant',
   storage_prefix VARCHAR(255) NULL,
   health_status VARCHAR(32) NOT NULL DEFAULT 'unknown',
@@ -103,8 +106,15 @@ CREATE TABLE IF NOT EXISTS tenant_infrastructure (
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (tenant_id),
   UNIQUE KEY uq_tenant_infrastructure_database (database_name),
+  UNIQUE KEY uq_tenant_infrastructure_ai_support_database (ai_support_database_name),
   CONSTRAINT fk_tenant_infrastructure_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+ALTER TABLE tenant_infrastructure
+  ADD COLUMN IF NOT EXISTS ai_support_database_name VARCHAR(100) NULL,
+  ADD COLUMN IF NOT EXISTS ai_support_database_username VARCHAR(100) NULL,
+  ADD COLUMN IF NOT EXISTS ai_support_credentials_encrypted LONGTEXT NULL,
+  ADD UNIQUE INDEX IF NOT EXISTS uq_tenant_infrastructure_ai_support_database (ai_support_database_name);
 
 CREATE TABLE IF NOT EXISTS subscription_plans (
   id VARCHAR(64) NOT NULL,
