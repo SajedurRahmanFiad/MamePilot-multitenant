@@ -15,7 +15,7 @@ import {
   AlertCircle,
   HelpCircle,
   ArrowLeft,
-  Info,
+  Eye,
   Sparkles,
   Check,
   Clock,
@@ -165,10 +165,10 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
             type="button"
             onClick={onToggleContextPanel}
             className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg"
-            title="Show or hide customer context"
-            aria-label="Show or hide customer context"
+            title="View customer profile"
+            aria-label="View customer profile"
           >
-            <Info className="w-5 h-5" />
+            <Eye className="w-5 h-5" />
           </button>
         </div>
       </div>

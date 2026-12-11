@@ -1457,6 +1457,8 @@ abstract class BaseService
             'slug' => $this->nullableString($row['slug'] ?? null),
             'sku' => $this->nullableString($row['sku'] ?? null),
             'image' => $this->ensurePublicUploadedFileValue((string) ($row['image'] ?? '')),
+            'description' => $this->nullableString($row['description'] ?? null),
+            'gallery' => array_values(array_filter(array_map(fn($url) => $this->ensurePublicUploadedFileValue((string) $url), (array) (json_decode((string) ($row['gallery'] ?? '[]'), true) ?: [])))),
             'category' => (string) ($row['category'] ?? ''),
             'unitId' => $this->nullableString($row['unit_id'] ?? null),
             'salePrice' => (float) ($row['sale_price'] ?? $row['salePrice'] ?? 0),

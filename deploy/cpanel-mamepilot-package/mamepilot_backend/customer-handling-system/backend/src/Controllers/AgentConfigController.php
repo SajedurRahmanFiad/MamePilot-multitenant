@@ -51,15 +51,23 @@ final class AgentConfigController
         $tenantId = $ctx->requireTenantId($req);
         $draft = AgentConfigService::ensureDraft($tenantId);
         $data = Validator::sanitizePayload($req->all());
-        $identity = Database::decodeJson($draft['identity']) ?: AgentConfigService::defaultIdentity();
+        $storedInstructions = Database::decodeJson($draft['instructions']) ?: [];
+        $identity = AgentConfigService::normalizeIdentity(Database::decodeJson($draft['identity']) ?: [], $storedInstructions);
 
         foreach (['agentName', 'primaryLanguage', 'tone', 'emojiUsage', 'messageLength'] as $f) {
             if (isset($data[$f])) $identity[$f] = $data[$f];
         }
+        Validator::validateOrFail($data, [
+            'banglishReplyStyle' => 'in:match_input,bangla_script,english',
+            'languageStyleGuidance' => 'string|maxlen:2000',
+        ]);
+        foreach (['banglishReplyStyle', 'languageStyleGuidance'] as $field) if (isset($data[$field])) $identity[$field] = $data[$field];
         if (isset($data['supportedLanguages']) && is_array($data['supportedLanguages'])) {
             $identity['supportedLanguages'] = array_values(array_intersect($data['supportedLanguages'], ['Bangla', 'English', 'Banglish']));
         }
+        unset($storedInstructions['banglishReplyStyle'], $storedInstructions['languageStyleGuidance']);
         Database::update('agent_config_versions', ['identity' => Database::json($identity)], 'id = :id', ['id' => $draft['id']]);
+        Database::update('agent_config_versions', ['instructions' => Database::json($storedInstructions)], 'id = :id', ['id' => $draft['id']]);
         Response::json(['identity' => $identity]);
     }
 
@@ -73,8 +81,9 @@ final class AgentConfigController
         $ins = Database::decodeJson($draft['instructions']) ?: AgentConfigService::defaultInstructions();
 
         Validator::validateOrFail($data, [
-            'banglishReplyStyle' => 'in:match_input,bangla_script,english',
-            'languageStyleGuidance' => 'string|maxlen:2000',
+            'primaryObjective' => 'string|maxlen:2000',
+            'workflowRules' => 'string|maxlen:16000',
+            'primaryResponseRules' => 'string|maxlen:12000',
             'evidenceGroundingGuidance' => 'string|maxlen:4000',
             'untrustedContentGuidance' => 'string|maxlen:4000',
             'answeringGuidance' => 'string|maxlen:4000',
@@ -91,17 +100,38 @@ final class AgentConfigController
             'plannerHandoverGuidance' => 'string|maxlen:2400',
             'plannerOutputGuidance' => 'string|maxlen:1200',
         ]);
-        $textFields = ['primaryObjective', 'businessDescription', 'communicationGuidelines', 'plannerRoleGuidance', 'plannerTaskSelectionGuidance', 'plannerRequiredInputsGuidance', 'plannerTrustBoundaryGuidance', 'plannerEvidenceGuidance', 'plannerDependencyGuidance', 'plannerWriteAuthorizationGuidance', 'plannerContinuationGuidance', 'plannerMissingInfoGuidance', 'plannerHandoverGuidance', 'plannerOutputGuidance', 'languageStyleGuidance', 'evidenceGroundingGuidance', 'untrustedContentGuidance', 'answeringGuidance', 'privacyGuidance', 'failureResponseEnglish', 'failureResponseBangla', 'mandatoryDisclaimers', 'customSafetyRules', 'missingInfoStrategy', 'ambiguousQuestionsStrategy', 'whenToSearchKnowledge', 'banglishReplyStyle'];
+        $textFields = ['primaryObjective', 'workflowRules', 'primaryResponseRules', 'failureResponseEnglish', 'failureResponseBangla'];
         foreach ($textFields as $f) if (isset($data[$f])) $ins[$f] = $data[$f];
         if (isset($data['supportedTopics']) && is_array($data['supportedTopics'])) $ins['supportedTopics'] = $data['supportedTopics'];
         if (isset($data['prohibitedTopics']) && is_array($data['prohibitedTopics'])) $ins['prohibitedTopics'] = $data['prohibitedTopics'];
-        if (isset($data['askClarifyingQuestions'])) $ins['askClarifyingQuestions'] = Validator::bool($data, 'askClarifyingQuestions');
-        if (isset($data['maxClarificationAttempts'])) $ins['maxClarificationAttempts'] = Validator::int($data['maxClarificationAttempts']);
         if (isset($data['enableLiveTools'])) $ins['enableLiveTools'] = Validator::bool($data, 'enableLiveTools');
         if (isset($data['liveTools']) && is_array($data['liveTools'])) {
             foreach (['orderStatusLookup', 'inventoryCheck', 'promoCodeValidator', 'courierTrackingSync'] as $tool) {
                 if (isset($data['liveTools'][$tool])) $ins['liveTools'][$tool] = Validator::bool($data['liveTools'], $tool);
             }
+        }
+        if (array_key_exists('workflowRules', $data)) {
+            // Older policy fields have been folded into the saved text; retain safe defaults for legacy moderation.
+            $ins['supportedTopics'] = [];
+            $ins['prohibitedTopics'] = [];
+            $ins['missingInfoStrategy'] = 'honest_admission';
+            $ins['ambiguousQuestionsStrategy'] = 'ask_options';
+            $ins['whenToSearchKnowledge'] = 'on_query_intent';
+            $ins['askClarifyingQuestions'] = true;
+            unset(
+                $ins['maxClarificationAttempts'],
+                $ins['plannerRoleGuidance'], $ins['plannerTaskSelectionGuidance'], $ins['plannerRequiredInputsGuidance'],
+                $ins['plannerTrustBoundaryGuidance'], $ins['plannerEvidenceGuidance'], $ins['plannerDependencyGuidance'],
+                $ins['plannerWriteAuthorizationGuidance'], $ins['plannerContinuationGuidance'], $ins['plannerMissingInfoGuidance'],
+                $ins['plannerHandoverGuidance'], $ins['plannerOutputGuidance'], $ins['customSafetyRules'],
+                $ins['mandatoryDisclaimers'], $ins['supportedTopics'], $ins['prohibitedTopics'],
+                $ins['missingInfoStrategy'], $ins['ambiguousQuestionsStrategy'], $ins['whenToSearchKnowledge'],
+                $ins['askClarifyingQuestions'], $ins['businessDescription'], $ins['communicationGuidelines'],
+                $ins['banglishReplyStyle'], $ins['languageStyleGuidance']
+            );
+        }
+        if (array_key_exists('primaryResponseRules', $data)) {
+            unset($ins['evidenceGroundingGuidance'], $ins['untrustedContentGuidance'], $ins['answeringGuidance'], $ins['privacyGuidance']);
         }
         Database::update('agent_config_versions', ['instructions' => Database::json($ins)], 'id = :id', ['id' => $draft['id']]);
         Response::json(['instructions' => $ins]);
@@ -422,7 +452,8 @@ final class AgentConfigController
     // -------------------------------------------------------------- shapes
     public static function shapeVersion(array $v): array
     {
-        $instructions = array_merge(AgentConfigService::defaultInstructions(), Database::decodeJson($v['instructions']) ?: []);
+        $rawInstructions = Database::decodeJson($v['instructions']) ?: [];
+        $instructions = AgentConfigService::normalizeInstructions($rawInstructions);
         unset($instructions['numericEvidenceReviewGuidelines']);
         return [
             'id' => $v['id'],
@@ -430,7 +461,7 @@ final class AgentConfigController
             'status' => $v['status'],
             'mode' => $v['mode'],
             'summary' => $v['summary'],
-            'identity' => array_merge(AgentConfigService::defaultIdentity(), Database::decodeJson($v['identity']) ?: []),
+            'identity' => AgentConfigService::normalizeIdentity(Database::decodeJson($v['identity']) ?: [], $rawInstructions),
             'instructions' => $instructions,
             'behavior' => array_merge(AgentConfigService::defaultBehavior(), Database::decodeJson($v['behavior']) ?: []),
             'responseRules' => array_merge(AgentConfigService::defaultResponseRules(), Database::decodeJson($v['response_rules']) ?: []),

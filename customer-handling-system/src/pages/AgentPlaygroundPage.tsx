@@ -35,12 +35,14 @@ const PLAYGROUND_CONVERSATION_KEY = 'agent_playground_conversation_v1';
 function activityAgentLabel(event: ActivityEvent): string {
   if (event.agentId === 'primary_conversation_agent') return 'Primary Agent';
   if (event.agentId === 'attachment_understanding') return 'Attachment Understanding';
-  if (event.agentId === 'product_discovery') return 'Product discovery';
-  if (event.agentId === 'customer_search') return 'Customer search';
+  if (event.agentId === 'product_discovery') return 'Product search model';
+  if (event.agentId === 'customer_search') return 'Customer search model';
   return 'Primary Agent';
 }
 
 function modelRequestLabel(event: ActivityEvent): string {
+  if (event.agentId === 'product_discovery') return 'Product search tool model request';
+  if (event.agentId === 'customer_search') return 'Customer search tool model request';
   return event.agentId === 'attachment_understanding'
     ? 'Attachment analysis model request'
     : 'Primary Agent model request';
@@ -57,7 +59,8 @@ function currentAgentActivity(events: ActivityEvent[] = []): ActivityEvent[] {
 
 function isLegacyPlaygroundReply(message: ChatMessage): boolean {
   return message.role === 'assistant'
-    && Boolean(message.result?.orchestration || message.result?.specialistOutputs);
+    && Array.isArray(message.result?.specialistOutputs)
+    && message.result.specialistOutputs.length > 0;
 }
 
 function savedConversationId(): string {

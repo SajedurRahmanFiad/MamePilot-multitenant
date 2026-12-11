@@ -56,6 +56,7 @@ const Products: React.FC = () => {
   const shouldHydrateFromUrl = syncedSearchParams !== currentSearchParams;
   const [page, setPage] = useState<number>(urlPage);
   const [previewImage, setPreviewImage] = useState<{ src: string; alt: string } | null>(null);
+  const [viewProduct, setViewProduct] = useState<Product | null>(null);
   const { data: users = [] } = useUsersMini();
   const { data: units = [] } = useUnits();
 
@@ -461,12 +462,13 @@ const Products: React.FC = () => {
               </span>
             ),
           },
-          ...(canEditProducts || canDeleteProducts ? [{
+          {
               key: 'id',
               label: 'Actions',
               align: 'right' as const,
               render: (productId: string) => (
                 <div className="justify-end flex items-center gap-2">
+                  <IconButton icon={ICONS.View} variant="primary" title="View product details" onClick={(e) => { e.stopPropagation(); setViewProduct(products.find(product => product.id === productId) || null); }} />
                   {canEditProducts && (
                     <IconButton
                       icon={ICONS.Edit}
@@ -502,7 +504,7 @@ const Products: React.FC = () => {
                   )}
                 </div>
               ),
-            }] : []),
+          },
         ]}
         data={filteredProducts}
         loading={!canLoadProducts || isFetching}
@@ -544,6 +546,23 @@ const Products: React.FC = () => {
             className="max-h-[90dvh] max-w-full rounded-md object-contain sm:max-h-[92dvh]"
             onClick={(event) => event.stopPropagation()}
           />
+        </div>
+      )}
+      {viewProduct && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/45 p-4" role="dialog" aria-modal="true" aria-labelledby="product-details-title" onClick={() => setViewProduct(null)}>
+          <section className="max-h-[90vh] w-full max-w-3xl overflow-hidden rounded-2xl bg-white shadow-2xl" onClick={event => event.stopPropagation()}>
+            <header className="flex items-start justify-between border-b border-slate-200 px-6 py-5"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500">Product record</p><h2 id="product-details-title" className="mt-1 text-xl font-semibold text-slate-900">{viewProduct.name}</h2></div><button type="button" aria-label="Close product details" onClick={() => setViewProduct(null)} className="rounded-lg px-3 py-1 text-2xl leading-none text-slate-500 hover:bg-slate-100">×</button></header>
+            <div className="max-h-[calc(90vh-86px)] space-y-6 overflow-y-auto px-6 py-5">
+              <div className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-3">{[['SKU', viewProduct.sku || '—'], ['Slug', viewProduct.slug || '—'], ['Category', viewProduct.category || '—'], ['Unit', units.find(unit => unit.id === viewProduct.unitId)?.name || '—'], ['Sale price', formatCurrency(viewProduct.salePrice)], ['Purchase price', formatCurrency(viewProduct.purchasePrice)], ['Stock', String(viewProduct.stock)], ['Manufacturer', viewProduct.manufacturer || '—'], ['Batch / lot', viewProduct.batchLotNumber || '—'], ['Expiry date', viewProduct.expiryDate || '—']].map(([label, value]) => <div key={label}><p className="text-xs font-medium text-slate-500">{label}</p><p className="mt-1 text-sm font-semibold text-slate-800">{value}</p></div>)}</div>
+              {viewProduct.image && <img src={viewProduct.image} alt={viewProduct.name} className="h-48 w-full rounded-xl bg-slate-50 object-contain" />}
+              <section><h3 className="text-sm font-semibold text-slate-900">Description</h3><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">{viewProduct.description?.trim() || 'No description added.'}</p></section>
+              <section><h3 className="text-sm font-semibold text-slate-900">Gallery</h3>{viewProduct.gallery?.length ? <div className="mt-3 flex flex-wrap gap-3">{viewProduct.gallery.map((url, index) => <img key={`${url}-${index}`} src={url} alt={`${viewProduct.name}, image ${index + 1}`} className="h-24 w-24 rounded-xl border border-slate-200 object-cover" />)}</div> : <p className="mt-2 text-sm text-slate-500">No gallery images.</p>}</section>
+              {viewProduct.dynamicPricing && <section><h3 className="text-sm font-semibold text-slate-900">Quantity pricing</h3><pre className="mt-2 overflow-x-auto rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-600">{viewProduct.dynamicPricing}</pre></section>}
+              {viewProduct.sofaCoverPricing && <section><h3 className="text-sm font-semibold text-slate-900">Service pricing</h3><pre className="mt-2 overflow-x-auto rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-600">{viewProduct.sofaCoverPricing}</pre></section>}
+              {viewProduct.recommendedDoseSequence && <section><h3 className="text-sm font-semibold text-slate-900">Recommended dosage schedule</h3><pre className="mt-2 overflow-x-auto rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-600">{viewProduct.recommendedDoseSequence}</pre></section>}
+              {viewProduct.notes && <section><h3 className="text-sm font-semibold text-slate-900">Notes</h3><p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600">{viewProduct.notes}</p></section>}
+            </div>
+          </section>
         </div>
       )}
     </div>

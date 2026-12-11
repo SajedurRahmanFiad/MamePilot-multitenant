@@ -270,6 +270,26 @@ const ProductForm: React.FC = () => {
     }
   };
 
+  const handleGalleryUpload = async (index: number, file?: File) => {
+    if (!file) return;
+    let imageData: string;
+    try {
+      imageData = await compressImage(file, { maxWidth: 1200, maxHeight: 1200, quality: 0.82 });
+    } catch {
+      imageData = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Could not read image'));
+        reader.onerror = () => reject(new Error('Could not read image'));
+        reader.readAsDataURL(file);
+      });
+    }
+    setForm(previous => {
+      const gallery = [...(previous.gallery || [])];
+      gallery[index] = imageData;
+      return { ...previous, gallery };
+    });
+  };
+
   const handleSave = async () => {
     if (hasIncompleteCushionPricing) {
       setError('Enter a size for each cushion price or remove the empty row.');
@@ -296,6 +316,8 @@ const ProductForm: React.FC = () => {
         sku: showSkuField ? (form.sku?.trim() || undefined) : undefined,
         category: form.category || '',
         image: form.image || '/uploads/Empty_product.png',
+        description: form.description || '',
+        gallery: (form.gallery || []).filter(Boolean),
         unitId: form.unitId || undefined,
         salePrice: form.salePrice || 0,
         purchasePrice: form.purchasePrice || 0,
@@ -478,6 +500,23 @@ const ProductForm: React.FC = () => {
             placeholder="auto-generated-from-name"
           />
         </div>
+
+        <section className="space-y-2 border-t border-gray-100 pt-5">
+          <label htmlFor="product-description" className="text-xs font-bold text-gray-400 uppercase tracking-widest">Description</label>
+          <textarea id="product-description" rows={7} value={form.description || ''} onChange={event => setForm(previous => ({ ...previous, description: event.target.value }))} placeholder={`Describe this ${terminology.itemLower}, including useful details for customers.`} className="w-full resize-y rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-sm leading-6 text-gray-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100" />
+        </section>
+
+        <section className="space-y-3 border-t border-gray-100 pt-5">
+          <div><h3 className="text-xs font-bold uppercase tracking-widest text-gray-400">Product gallery</h3><p className="mt-1 text-xs text-gray-500">Add up to six square images. Select a tile to replace its image.</p></div>
+          <div className="flex flex-wrap gap-3">
+            {Array.from({ length: 6 }, (_, index) => (
+              <label key={index} className="group relative flex h-20 w-20 cursor-pointer items-center justify-center overflow-hidden rounded-xl border border-dashed border-gray-300 bg-gray-50 transition hover:border-emerald-500 hover:bg-emerald-50">
+                {form.gallery?.[index] ? <img src={form.gallery[index]} alt={`Product gallery image ${index + 1}`} className="h-full w-full object-cover" /> : <span className="text-2xl font-light text-gray-300">+</span>}
+                <input type="file" accept="image/*" className="sr-only" onChange={event => { void handleGalleryUpload(index, event.target.files?.[0]); event.currentTarget.value = ''; }} />
+              </label>
+            ))}
+          </div>
+        </section>
 
         {!isVaccineCenter && (
           <div className="flex flex-col md:flex-row gap-6">

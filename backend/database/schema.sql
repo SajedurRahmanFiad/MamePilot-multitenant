@@ -125,6 +125,8 @@ CREATE TABLE IF NOT EXISTS products (
   slug VARCHAR(255) NULL,
   sku VARCHAR(191) NULL,
   image LONGTEXT NULL,
+  description LONGTEXT NULL,
+  gallery JSON NULL,
   category VARCHAR(255) NULL,
   unit_id VARCHAR(64) NULL,
   sale_price DECIMAL(12,2) NOT NULL DEFAULT 0.00,

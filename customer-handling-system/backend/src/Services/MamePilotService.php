@@ -22,7 +22,7 @@ final class MamePilotService
                 'inventoryStatus' => $product['inventory_status'],
                 'stockCount' => $product['stock_count'],
                 'imageUrl' => $product['image_url'],
-                'imageUrls' => [],
+                'imageUrls' => $product['gallery'] ?? [],
                 'imageDescription' => null,
                 'shippingRestrictions' => null,
                 'warrantyInfo' => null,
@@ -55,7 +55,7 @@ final class MamePilotService
         }
 
         $rows = self::rootDatabase()->fetchAll(
-            'SELECT id, name, sku, image, category, sale_price, stock, notes, dynamic_pricing, updated_at
+            'SELECT id, name, sku, image, description, gallery, category, sale_price, stock, notes, dynamic_pricing, updated_at
              FROM products WHERE deleted_at IS NULL' . $filter
                 . ($productIds === [] ? ' ORDER BY updated_at DESC, name ASC LIMIT 500' : ' ORDER BY name ASC'),
             $params
@@ -71,7 +71,7 @@ final class MamePilotService
                 'id' => (string) $row['id'],
                 'sku' => (string) ($row['sku'] ?? ''),
                 'name' => (string) $row['name'],
-                'description' => (string) ($row['notes'] ?? ''),
+                'description' => (string) ($row['description'] ?? ''),
                 'image_description' => null,
                 'category' => (string) ($row['category'] ?? ''),
                 'variants' => Database::decodeJson(isset($row['dynamic_pricing']) ? (string) $row['dynamic_pricing'] : null) ?? [],
@@ -81,6 +81,7 @@ final class MamePilotService
                 'inventory_status' => $stock > 0 ? 'In Stock' : 'Out of Stock',
                 'stock_count' => (int) max(0, $stock),
                 'image_url' => (string) ($row['image'] ?? ''),
+                'image_urls' => array_values(array_filter((array) (json_decode((string) ($row['gallery'] ?? '[]'), true) ?: []))),
                 'warranty_info' => null,
                 'shipping_restrictions' => null,
                 'product_url' => null,
@@ -346,6 +347,38 @@ final class MamePilotService
         return $rootId;
     }
 
+    public static function isAppendableOrderStatus(string $status): bool
+    {
+        return in_array(trim($status), ['Draft', 'Processing'], true);
+    }
+
+    public static function selectAppendableOrder(array $orders): ?array
+    {
+        foreach ($orders as $order) {
+            if (!is_array($order) || !self::isAppendableOrderStatus((string) ($order['status'] ?? ''))) continue;
+            return $order;
+        }
+        return null;
+    }
+
+    public static function findAppendableOrder(string $tenantId, string $customerId): ?array
+    {
+        self::assertTenant($tenantId);
+        $rootCustomerId = self::syncCustomer($tenantId, $customerId);
+        if ($rootCustomerId === null) return null;
+        $orders = self::operationsApiForAgentPersona($tenantId)->fetchOrdersByCustomerId(['customerId' => $rootCustomerId]);
+        $selected = self::selectAppendableOrder($orders);
+        if ($selected === null) return null;
+        $rootOrderId = trim((string) ($selected['id'] ?? ''));
+        if ($rootOrderId === '') return null;
+        $localOrderId = self::ensureLocalOrder($tenantId, $customerId, $rootOrderId, $selected);
+        return [
+            'order_id' => $localOrderId,
+            'mamepilot_order_id' => $rootOrderId,
+            'status' => (string) ($selected['status'] ?? ''),
+        ];
+    }
+
     public static function syncOrder(string $tenantId, string $orderId): ?string
     {
         self::assertTenant($tenantId);
@@ -393,9 +426,7 @@ final class MamePilotService
         $payload = [
             'id' => 'chord_' . substr(hash('sha256', $tenantId . ':order:' . $orderId), 0, 56),
             'customerId' => $customerId,
-            // A customer-confirmed order is operational work, not a draft.
-            // OperationsApi applies and validates stock transitions atomically for this status.
-            'status' => 'Processing',
+            'status' => 'Draft',
             'orderDate' => substr((string) $order['ordered_at'], 0, 10),
             'items' => $items,
             'subtotal' => $subtotal,
@@ -414,6 +445,10 @@ final class MamePilotService
         );
         if ($link !== null || $rootOrderExists !== null) {
             $payload['id'] = $rootOrderId;
+            $existingRoot = $api->fetchOrderById(['id' => $rootOrderId]);
+            if (is_array($existingRoot) && trim((string) ($existingRoot['status'] ?? '')) !== '') {
+                $payload['status'] = (string) $existingRoot['status'];
+            }
             $api->updateOrder(['id' => $rootOrderId, 'updates' => $payload]);
             self::saveRecordLink($tenantId, 'order', $orderId, $rootOrderId);
             return $rootOrderId;
@@ -508,6 +543,103 @@ final class MamePilotService
             throw new RuntimeException('MamePilot configuration is not initialized.');
         }
         return $config;
+    }
+
+    private static function ensureLocalOrder(string $tenantId, string $customerId, string $rootOrderId, array $rootOrder): string
+    {
+        $existingLink = Database::fetchOne(
+            'SELECT local_id FROM mamepilot_record_links
+             WHERE tenant_id = :tenant_id AND resource_type = :type AND external_id = :external_id',
+            ['tenant_id' => $tenantId, 'type' => 'order', 'external_id' => $rootOrderId]
+        );
+        if ($existingLink !== null) {
+            $local = Database::fetchOne(
+                'SELECT id, customer_id FROM customer_orders WHERE tenant_id = :tenant_id AND id = :id',
+                ['tenant_id' => $tenantId, 'id' => (string) $existingLink['local_id']]
+            );
+            if ($local !== null && (string) $local['customer_id'] === $customerId) return (string) $local['id'];
+            throw new RuntimeException('The linked MamePilot order belongs to a different customer.');
+        }
+
+        $items = array_values(array_filter((array) ($rootOrder['items'] ?? []), 'is_array'));
+        if ($items === []) throw new RuntimeException('The appendable MamePilot order has no product lines.');
+        $currency = (string) (Database::scalar('SELECT currency_code FROM tenants WHERE id = :id', ['id' => $tenantId]) ?: 'BDT');
+        $profile = Database::fetchOne('SELECT time_zone FROM business_profiles WHERE tenant_id = :tenant_id', ['tenant_id' => $tenantId]);
+        $timezone = trim((string) ($profile['time_zone'] ?? '')) ?: (string) (Database::scalar('SELECT timezone FROM tenants WHERE id = :id', ['id' => $tenantId]) ?: 'UTC');
+        try { $zone = new DateTimeZone($timezone); } catch (Throwable) { $zone = new DateTimeZone('UTC'); $timezone = 'UTC'; }
+        $orderDate = trim((string) ($rootOrder['orderDate'] ?? ''));
+        $parsedDate = DateTimeImmutable::createFromFormat('!Y-m-d', $orderDate, $zone);
+        $orderedAt = $parsedDate ? $parsedDate->format('Y-m-d H:i:s') : (new DateTimeImmutable('now', $zone))->format('Y-m-d H:i:s');
+        $rootNumber = trim((string) ($rootOrder['orderNumber'] ?? ''));
+        $existingNumber = $rootNumber !== '' ? Database::fetchOne('SELECT id FROM customer_orders WHERE tenant_id = :tenant_id AND order_number = :number', ['tenant_id' => $tenantId, 'number' => $rootNumber]) : null;
+        $number = $existingNumber === null && $rootNumber !== '' ? $rootNumber : self::nextLocalOrderNumber($tenantId);
+        $localId = Util::id('ord');
+        $key = 'mamepilot-' . substr(hash('sha256', $tenantId . ':' . $rootOrderId), 0, 48);
+        $subtotal = round((float) ($rootOrder['subtotal'] ?? 0), 2);
+        $shipping = round((float) ($rootOrder['shipping'] ?? 0), 2);
+        $total = round((float) ($rootOrder['total'] ?? $rootOrder['subtotal'] ?? 0), 2);
+        $summary = implode(', ', array_map(static function (array $item): string {
+            $name = trim((string) ($item['productName'] ?? $item['name'] ?? 'Product'));
+            return (int) ($item['quantity'] ?? 0) . ' x ' . $name;
+        }, $items));
+        $first = reset($items);
+        $firstProductId = trim((string) ($first['productId'] ?? ''));
+        $firstQuantity = (int) ($first['quantity'] ?? 0);
+
+        Database::transaction(static function () use ($tenantId, $customerId, $rootOrderId, $rootOrder, $items, $localId, $number, $key, $subtotal, $shipping, $total, $currency, $timezone, $orderedAt, $summary, $firstProductId, $firstQuantity): void {
+            if (Database::driver() === 'mysql') Database::fetchOne('SELECT id FROM tenants WHERE id = :tenant_id FOR UPDATE', ['tenant_id' => $tenantId]);
+            Database::insert('customer_orders', [
+                'id' => $localId,
+                'tenant_id' => $tenantId,
+                'customer_id' => $customerId,
+                'order_number' => $number,
+                'external_order_id' => $rootOrderId,
+                'items' => mb_substr($summary, 0, 255),
+                'amount' => $total,
+                'product_id' => $firstProductId !== '' ? $firstProductId : null,
+                'quantity' => $firstQuantity > 0 ? $firstQuantity : null,
+                'subtotal' => $subtotal,
+                'shipping_cost' => $shipping,
+                'total_amount' => $total,
+                'delivery_address' => trim((string) ($rootOrder['customerAddress'] ?? '')),
+                'timezone' => $timezone,
+                'currency_code' => $currency,
+                'idempotency_key' => $key,
+                'status' => 'confirmed',
+                'ordered_at' => $orderedAt,
+            ]);
+            foreach ($items as $item) {
+                $productId = trim((string) ($item['productId'] ?? ''));
+                if ($productId === '') continue;
+                $quantity = max(1, (int) ($item['quantity'] ?? 1));
+                $unit = round((float) ($item['rate'] ?? 0), 2);
+                $lineTotal = round((float) ($item['amount'] ?? ($unit * $quantity)), 2);
+                Database::insert('customer_order_items', [
+                    'id' => Util::id('oi'),
+                    'tenant_id' => $tenantId,
+                    'order_id' => $localId,
+                    'product_id' => $productId,
+                    'product_name_snapshot' => mb_substr((string) ($item['productName'] ?? $item['name'] ?? 'Product'), 0, 255),
+                    'quantity' => $quantity,
+                    'unit_price' => $unit,
+                    'line_total' => $lineTotal,
+                    'currency_code' => $currency,
+                    'created_at' => Database::now(),
+                ]);
+            }
+            Database::run('UPDATE customers SET total_orders = total_orders + 1, total_spent = total_spent + :amount WHERE tenant_id = :tenant_id AND id = :id', ['amount' => $total, 'tenant_id' => $tenantId, 'id' => $customerId]);
+            self::saveRecordLink($tenantId, 'order', $localId, $rootOrderId);
+        });
+        return $localId;
+    }
+
+    private static function nextLocalOrderNumber(string $tenantId): string
+    {
+        $max = 0;
+        foreach (Database::fetchAll('SELECT order_number FROM customer_orders WHERE tenant_id = :tenant_id', ['tenant_id' => $tenantId]) as $row) {
+            if (preg_match('/^ORD-(\d+)$/', (string) ($row['order_number'] ?? ''), $match)) $max = max($max, (int) $match[1]);
+        }
+        return 'ORD-' . ($max + 1);
     }
 
     private static function recordLink(string $tenantId, string $type, string $localId): ?string

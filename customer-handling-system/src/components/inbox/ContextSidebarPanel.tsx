@@ -44,6 +44,16 @@ export const ContextSidebarPanel: React.FC<ContextSidebarPanelProps> = ({
       </div>
 
       <div className="p-4 sm:p-5 space-y-5 overflow-y-auto overflow-x-hidden flex-1">
+        <section className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+          <div><h4 className="text-sm font-semibold text-slate-900">Conversation profile</h4><p className="mt-0.5 text-xs text-slate-500">Details the assistant can reuse for this conversation.</p></div>
+          <div className="space-y-2 text-xs">
+            <div><span className="font-medium text-slate-500">Name</span><p className="mt-0.5 text-slate-800">{conversation.profileName || 'Not provided'}</p></div>
+            <div><span className="font-medium text-slate-500">Phone</span><p className="mt-0.5 font-mono text-slate-800">{conversation.profilePhone || 'Not provided'}</p></div>
+            <div><span className="font-medium text-slate-500">Delivery address</span><p className="mt-0.5 whitespace-pre-wrap text-slate-800">{conversation.profileAddress || 'Not provided'}</p></div>
+            <div><span className="font-medium text-slate-500">Interested in</span>{conversation.interestedProducts?.length ? <ul className="mt-1 list-inside list-disc text-slate-800">{conversation.interestedProducts.map((product, index) => <li key={`${product}-${index}`}>{product}</li>)}</ul> : <p className="mt-0.5 text-slate-500">Nothing saved</p>}</div>
+            <div><span className="font-medium text-slate-500">Notes</span><p className="mt-0.5 whitespace-pre-wrap text-slate-800">{conversation.profileSummary || 'No preferences saved'}</p></div>
+          </div>
+        </section>
         {/* Customer Profile Card */}
         <div className="space-y-3">
           <div className="flex items-center gap-3">

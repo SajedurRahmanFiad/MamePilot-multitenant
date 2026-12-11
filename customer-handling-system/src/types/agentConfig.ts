@@ -50,47 +50,16 @@ export interface AgentIdentityConfig {
   tone: 'friendly' | 'professional' | 'formal' | 'casual' | 'enthusiastic';
   emojiUsage: 'none' | 'minimal' | 'moderate' | 'expressive';
   messageLength: 'concise' | 'balanced' | 'detailed';
+  banglishReplyStyle: 'match_input' | 'bangla_script' | 'english';
+  languageStyleGuidance: string;
 }
 
 export interface SystemInstructionsConfig {
   primaryObjective: string;
-  businessDescription: string;
-  communicationGuidelines: string;
-  plannerRoleGuidance: string;
-  plannerTaskSelectionGuidance: string;
-  plannerRequiredInputsGuidance: string;
-  plannerTrustBoundaryGuidance: string;
-  plannerEvidenceGuidance: string;
-  plannerDependencyGuidance: string;
-  plannerWriteAuthorizationGuidance: string;
-  plannerContinuationGuidance: string;
-  plannerMissingInfoGuidance: string;
-  plannerHandoverGuidance: string;
-  plannerOutputGuidance: string;
+  workflowRules: string;
+  primaryResponseRules: string;
   failureResponseEnglish: string;
   failureResponseBangla: string;
-  banglishReplyStyle: 'match_input' | 'bangla_script' | 'english';
-  languageStyleGuidance: string;
-  evidenceGroundingGuidance: string;
-  untrustedContentGuidance: string;
-  answeringGuidance: string;
-  privacyGuidance: string;
-  supportedTopics: string[];
-  prohibitedTopics: string[];
-  missingInfoStrategy: 'honest_admission' | 'clarify' | 'escalate_immediately';
-  ambiguousQuestionsStrategy: 'ask_options' | 'best_guess' | 'handover';
-  whenToSearchKnowledge: 'every_message' | 'on_query_intent' | 'never';
-  enableLiveTools: boolean;
-  liveTools: {
-    orderStatusLookup: boolean;
-    inventoryCheck: boolean;
-    promoCodeValidator: boolean;
-    courierTrackingSync: boolean;
-  };
-  askClarifyingQuestions: boolean;
-  maxClarificationAttempts: number;
-  mandatoryDisclaimers: string;
-  customSafetyRules: string;
 }
 
 export interface ConversationBehaviorConfig {

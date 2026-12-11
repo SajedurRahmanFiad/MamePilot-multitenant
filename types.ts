@@ -319,6 +319,8 @@ export interface Product {
   slug?: string;
   sku?: string | null;
   image: string;
+  description?: string | null;
+  gallery?: string[];
   category: string;
   unitId?: string;
   salePrice: number;

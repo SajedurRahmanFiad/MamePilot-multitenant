@@ -539,6 +539,11 @@ final class InboxController
             'lastMessage' => (string) ($c['last_message_preview'] ?? ''),
             'lastMessageTime' => Util::ts($c['last_message_at'] ?? $c['created_at']),
             'createdAt' => Util::ts($c['created_at']),
+            'profileName' => (string) ($c['profile_name'] ?? ''),
+            'profilePhone' => (string) ($c['profile_phone'] ?? ''),
+            'profileAddress' => (string) ($c['profile_address'] ?? ''),
+            'interestedProducts' => Database::decodeJson($c['interested_products'] ?? null) ?: [],
+            'profileSummary' => (string) ($c['profile_summary'] ?? ''),
             'customerId' => $c['customer_id'],
             'customer' => ['id' => $c['customer_id'], 'name' => $c['customer_name'] ?? '', 'phone' => $c['customer_phone'] ?? '', 'externalId' => $c['customer_external_id'] ?? ''],
         ];

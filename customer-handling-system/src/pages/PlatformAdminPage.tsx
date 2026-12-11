@@ -224,7 +224,8 @@ export const PlatformAdminPage: React.FC = () => {
               layers={sharedLayers}
               availableModels={models}
               onSaveLayer={(layer) => api.patch(`/platform/global-pipeline/${layer.id}`, layer)
-                .then(({ layer: saved }: { layer: GlobalPipelineLayer }) => {
+                .then((result) => {
+                  const saved = (result as { layer: GlobalPipelineLayer }).layer;
                   setSharedLayers((current) => current.map((item) => item.id === saved.id ? saved : item));
                   sharedPipelineQ.reload();
                 })

@@ -251,7 +251,7 @@ final class AgentIntelligentToolService
                     [
                         'model' => $candidate['modelId'],
                         'temperature' => 0,
-                        'timeoutSeconds' => 12,
+                        'timeoutSeconds' => 30,
                         'cacheSessionId' => LLMFactory::cacheSessionId($tenantId, $runId . ':' . $toolName),
                     ],
                     $taggedActivity,

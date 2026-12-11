@@ -183,6 +183,16 @@ export const InboxPage: React.FC = () => {
     api.get<{ messages: Message[] }>(`/inbox/conversations/${selectedConvId}/messages`).then(({ messages }) => setMessagesMap((prev) => ({ ...prev, [selectedConvId]: messages })));
     listQ.reload();
   };
+
+  useEffect(() => {
+    if (!selectedConvId) return;
+    const timer = window.setInterval(() => {
+      api.get<{ conversation: Record<string, any> }>(`/inbox/conversations/${selectedConvId}`)
+        .then(({ conversation }) => setConversations((prev) => prev.map((c) => c.id === selectedConvId ? { ...c, ...conversation } as Conversation : c)))
+        .catch(() => undefined);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [selectedConvId]);
   const handleTakeoverFromAi = () => {
     api.post(`/inbox/conversations/${selectedConvId}/ai-control`, { action: 'takeover' }).then(refreshThread).catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not take over'));
   };

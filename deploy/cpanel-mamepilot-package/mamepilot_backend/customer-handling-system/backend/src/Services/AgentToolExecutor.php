@@ -5,18 +5,20 @@ declare(strict_types=1);
 final class AgentToolExecutor
 {
     private const TOOLS = [
-        'search_products' => ['label' => 'Product discovery', 'description' => 'Search the active tenant catalog by product name, SKU, or natural-language description. Use this when the requested item is not resolved to a catalog product ID. Returns verified product IDs and matching evidence; candidate identity is not a substitute for a fresh product-details check.', 'requiresModel' => true],
-        'search_customers' => ['label' => 'Customer search', 'description' => 'Use the assigned discovery model to rank tenant MamePilot customers against a sanitized search request and return tenant customer IDs.', 'requiresModel' => true],
-        'get_product_details' => ['label' => 'Get product details and availability', 'description' => 'Read authoritative current product facts from the active tenant catalog by verified product ID, including live availability, inventory status, stock count, current price, variants, specifications, and product description. Use this to answer stock or availability questions; never infer stock from search results or memory.'],
+        'search_products' => ['label' => 'Search products', 'description' => 'Search the active tenant catalog by product name, SKU, or natural-language description. Use this when the requested item is not resolved to a catalog product ID. The configured product-search model ranks candidates; returned IDs still require authoritative detail checks before order or stock claims.', 'requiresModel' => true],
+        'search_customers' => ['label' => 'Search customers', 'description' => 'Search tenant MamePilot customers and use the configured customer-search model to rank safe candidate-match indicators; returns tenant customer IDs only when the evidence supports a match.', 'requiresModel' => true],
+        'get_product_details' => ['label' => 'Get product details and availability', 'description' => 'Read authoritative current product facts from the active tenant catalog by verified product ID, including its full description and gallery image URLs, live availability, inventory status, stock count, current price, variants, and specifications. Use this to answer product questions; never infer stock from search results or memory.'],
         'search_business_knowledge' => ['label' => 'Search business knowledge', 'description' => 'Retrieve relevant published policies, FAQs, indexed sources, business details, and brand guidance.'],
         'get_customer_context' => ['label' => 'Get customer context', 'description' => 'Read the current customer profile and stored order history.'],
+        'get_conversation_profile' => ['label' => 'Get conversation profile', 'description' => 'Read the name, phone, delivery address, interested products, and customer preferences saved for this conversation. Use this before asking for customer details or placing an order.'],
+        'update_conversation_profile' => ['label' => 'Update conversation profile', 'description' => 'Save customer details explicitly provided in the current conversation: name, phone, delivery address, interested product names, or concise customer preferences. Updates are limited to this tenant and conversation.'],
         'list_customer_orders' => ['label' => 'List customer orders', 'description' => 'Read orders belonging to the current conversation customer.'],
         'lookup_delivery_options' => ['label' => 'Lookup delivery options', 'description' => 'Read configured delivery zones, fees, carriers, and COD availability.'],
         'get_business_settings' => ['label' => 'Get business settings', 'description' => 'Read business identity, public contact, and support hours.'],
         'inspect_attachment' => ['label' => 'Attachment understanding', 'description' => 'Use the assigned intelligent-tool model to analyze selected tenant-scoped image, document, or audio attachments and return evidence-grounded observations.', 'requiresModel' => true],
         'upsert_customer' => ['label' => 'Resolve or save customer', 'description' => 'Find by tenant-scoped phone identity and persist verified customer information.'],
-        'create_customer' => ['label' => 'Create customer', 'description' => 'Create a tenant customer with the MamePilot-required name and phone; address is optional. Never update an existing customer.'],
-        'place_order' => ['label' => 'Place order', 'description' => 'Resolve or create the customer, then create an order from verified products. Delivery coverage and fees are checked separately against tenant delivery policies; a configured zone is not required to persist the order. The server reads current prices and calculates totals.'],
+        'create_customer' => ['label' => 'Create customer', 'description' => 'Create a tenant customer with the required name, Bangladesh mobile number, and delivery address. The server normalizes supported phone formats to local 11-digit form. Never update an existing customer.'],
+        'place_order' => ['label' => 'Place order', 'description' => 'Resolve or create the customer from the required name, Bangladesh mobile number, and delivery address, then create an order from verified products and quantities. The server normalizes supported phone formats and calculates current prices and totals. Delivery coverage and fees are checked separately against tenant delivery policies.'],
         'create_order' => ['label' => 'Create order', 'description' => 'Create an order for an existing tenant customer from verified product IDs and quantities. The server validates current stock and prices and calculates totals. Delivery coverage and fees are checked separately against tenant delivery policies; a configured zone is not required to persist the order.'],
         'update_order' => ['label' => 'Update order', 'description' => 'Apply explicitly requested changes to an active order owned by the current tenant and customer; server verifies and recalculates all item totals.'],
     ];
@@ -30,6 +32,7 @@ final class AgentToolExecutor
                 if (in_array($name, ['search_products', 'search_customers', 'search_business_knowledge', 'get_customer_context', 'create_customer', 'place_order', 'create_order'], true)) {
                     $updates['description'] = $tool['description'];
                 }
+                if (in_array($name, ['search_products', 'search_customers'], true)) $updates['label'] = $tool['label'];
                 if (in_array($name, ['create_customer', 'place_order', 'create_order'], true)) $updates['input_schema'] = Database::json(self::inputSchema($name));
 
                 if ($name === 'search_products') {
@@ -84,7 +87,7 @@ final class AgentToolExecutor
 
     public static function isWriteTool(string $toolName): bool
     {
-        return in_array($toolName, ['upsert_customer', 'create_customer', 'place_order', 'create_order', 'update_order'], true);
+        return in_array($toolName, ['upsert_customer', 'create_customer', 'place_order', 'create_order', 'update_order', 'update_conversation_profile'], true);
     }
 
     public static function defaultCatalog(): array
@@ -124,13 +127,15 @@ final class AgentToolExecutor
             'search_products' => ['type' => 'object', 'properties' => ['query' => ['type' => 'string', 'description' => 'Optional product description or catalog browse request. Leave blank to list products.']]],
             'search_business_knowledge' => ['type' => 'object', 'properties' => ['query' => ['type' => 'string']], 'required' => ['query']],
             'search_customers' => ['type' => 'object', 'properties' => ['query' => ['type' => 'string', 'description' => 'Customer name, city, customer number, or other search description.']], 'required' => ['query']],
-            'get_product_details' => ['type' => 'object', 'properties' => ['productIds' => ['type' => 'array', 'items' => ['type' => 'string'], 'maxItems' => 5, 'description' => 'Verified product IDs from this tenant catalog'], 'requestedFields' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['description', 'image_description', 'specifications', 'variants', 'compatibility', 'price', 'discounted_price', 'currency', 'inventory_status', 'stock_count', 'warranty_info', 'shipping_restrictions', 'product_url', 'sku', 'category']], 'description' => 'Ask for inventory_status and stock_count when the customer asks about availability.']], 'required' => ['productIds']],
+            'get_product_details' => ['type' => 'object', 'properties' => ['productIds' => ['type' => 'array', 'items' => ['type' => 'string'], 'maxItems' => 5, 'description' => 'Verified product IDs from this tenant catalog'], 'requestedFields' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['description', 'image_urls', 'image_description', 'specifications', 'variants', 'compatibility', 'price', 'discounted_price', 'currency', 'inventory_status', 'stock_count', 'warranty_info', 'shipping_restrictions', 'product_url', 'sku', 'category']], 'description' => 'Product description and gallery URLs are available. Ask for inventory_status and stock_count when the customer asks about availability.']], 'required' => ['productIds']],
             'inspect_attachment' => ['type' => 'object', 'properties' => ['attachmentIds' => ['type' => 'array', 'items' => ['type' => 'string']]], 'required' => ['attachmentIds']],
             'get_customer_context', 'list_customer_orders' => ['type' => 'object', 'properties' => ['phone' => ['type' => 'string', 'description' => 'Optional tenant-scoped customer lookup phone explicitly supplied for this request.']], 'required' => []],
+            'get_conversation_profile' => ['type' => 'object', 'properties' => [], 'required' => []],
+            'update_conversation_profile' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'maxLength' => 160], 'phone' => ['type' => 'string', 'maxLength' => 32], 'address' => ['type' => 'string', 'maxLength' => 1000], 'interested_products' => ['type' => 'array', 'items' => ['type' => 'string'], 'maxItems' => 30], 'profile_summary' => ['type' => 'string', 'maxLength' => 2000]], 'required' => []],
             'lookup_delivery_options' => ['type' => 'object', 'properties' => ['location' => ['type' => 'string']], 'required' => []],
             'upsert_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string'], 'phone' => ['type' => 'string'], 'email' => ['type' => 'string'], 'city' => ['type' => 'string'], 'delivery_address' => ['type' => 'string'], 'channel' => ['type' => 'string'], 'language' => ['type' => 'string'], 'memory_notes' => ['type' => 'string'], 'tags' => ['type' => 'array', 'items' => ['type' => 'string']]], 'required' => []],
-            'create_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer name'], 'phone' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer phone number'], 'address' => ['type' => 'string', 'description' => 'Optional customer address']], 'required' => ['name', 'phone']],
-            'place_order' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'description' => 'Customer name required to create or resolve a customer'], 'phone' => ['type' => 'string', 'description' => 'Customer phone required to create or resolve a customer'], 'delivery_address' => ['type' => 'string', 'description' => 'Customer delivery address'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or locality for separate delivery-policy validation'], 'items' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity'], 'maxItems' => 20]]], 'required' => ['name', 'phone', 'delivery_address', 'items']],
+            'create_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer name'], 'phone' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required Bangladesh mobile number; the server normalizes supported formats to local 11-digit form'], 'address' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer delivery address']], 'required' => ['name', 'phone', 'address']],
+            'place_order' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'description' => 'Customer name, omitted when available in the conversation profile'], 'phone' => ['type' => 'string', 'description' => 'Bangladesh mobile number, omitted when available in the conversation profile'], 'delivery_address' => ['type' => 'string', 'description' => 'Delivery address, omitted when available in the conversation profile'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or locality for separate delivery-policy validation'], 'items' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity'], 'maxItems' => 20]]], 'required' => ['items']],
             'create_order' => ['type' => 'object', 'properties' => ['customer_id' => ['type' => 'string', 'description' => 'Existing tenant customer ID'], 'items' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity'], 'maxItems' => 20], 'description' => 'Products and quantities only. Current prices and totals are calculated by the backend.'], 'delivery_address' => ['type' => 'string', 'description' => 'Optional new delivery address; existing customer address is used when omitted'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or delivery zone; profile location/address is used when available']], 'required' => ['customer_id', 'items']],
             'update_order' => ['type' => 'object', 'properties' => ['order_reference' => ['type' => 'string'], 'customer_name' => ['type' => 'string'], 'customer_phone' => ['type' => 'string'], 'customer_email' => ['type' => 'string'], 'delivery_address' => ['type' => 'string'], 'items_to_add' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string'], 'quantity' => ['type' => 'integer']], 'required' => ['product_id', 'quantity']]], 'shipping_cost' => ['type' => 'number'], 'shipping_zone' => ['type' => 'string'], 'shipping_policy_source_id' => ['type' => 'string'], 'shipping_policy_quote' => ['type' => 'string'], 'idempotency_key' => ['type' => 'string']], 'required' => ['order_reference', 'idempotency_key']],
             default => ['type' => 'object', 'properties' => [], 'required' => []],
@@ -156,7 +161,7 @@ final class AgentToolExecutor
             $value = preg_replace('/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i', '[email]', $value) ?? $value;
             $input[$key] = preg_replace('/(?:\+?\d[\d\s().-]{7,}\d)/', '[phone]', $value) ?? $value;
         }
-        foreach (['phone', 'customer_phone', 'email', 'customer_email', 'name', 'customer_name', 'delivery_address', 'memory_notes'] as $key) if (array_key_exists($key, $input)) $input[$key] = str_contains($key, 'phone') ? self::maskPhone((string) $input[$key]) : '[' . $key . ' redacted]';
+        foreach (['phone', 'customer_phone', 'email', 'customer_email', 'name', 'customer_name', 'delivery_address', 'address', 'memory_notes', 'profile_summary', 'interested_products'] as $key) if (array_key_exists($key, $input)) $input[$key] = str_contains($key, 'phone') ? self::maskPhone((string) $input[$key]) : '[' . $key . ' redacted]';
         return $input;
     }
 
@@ -180,7 +185,18 @@ final class AgentToolExecutor
             $to = str_split($ascii);
             foreach ($from as $i => $digit) $translation[$digit] = $to[$i];
         }
-        return preg_replace('/[^0-9]/', '', strtr($phone, $translation)) ?? '';
+        $digits = preg_replace('/[^0-9]/', '', strtr($phone, $translation)) ?? '';
+        if (str_starts_with($digits, '00880')) $digits = substr($digits, 5);
+        elseif (str_starts_with($digits, '880')) $digits = substr($digits, 3);
+        if (strlen($digits) === 10 && $digits[0] === '1') $digits = '0' . $digits;
+        return $digits;
+    }
+
+    /** Canonicalize Bangladesh mobile numbers for customer and order writes. */
+    public static function normalizeBangladeshLocalPhone(string $phone): ?string
+    {
+        $digits = self::normalizePhoneDigits($phone);
+        return preg_match('/^01[3-9][0-9]{8}$/', $digits) === 1 ? $digits : null;
     }
 
     public static function execute(string $tenantId, string $conversationId, string $customerId, string $toolName, array $input, string $correlationId, string $agentRunId, bool $audit = true, bool $allowWrite = false, bool $dryRun = false, ?callable $onModelActivity = null, bool $playgroundVectorMode = false, string $systemInstruction = '', bool $playgroundIntelligentTools = false): array
@@ -196,6 +212,13 @@ final class AgentToolExecutor
         if (!$registered || empty($toolPolicy['enabled'])) throw new RuntimeException('Tool is disabled or not authorized for this workflow');
         if (in_array($toolName, ['place_order', 'create_order', 'update_order'], true) && empty($input['idempotency_key'])) {
             $input['idempotency_key'] = 'agent-' . substr(hash('sha256', $tenantId . ':' . $conversationId . ':' . $correlationId . ':' . $toolName), 0, 48);
+        }
+        if (in_array($toolName, ['place_order', 'create_order'], true)) {
+            $profile = self::conversationProfile($tenantId, $conversationId);
+            foreach (['name' => 'name', 'phone' => 'phone', 'address' => 'delivery_address'] as $field => $inputKey) {
+                if ($toolName === 'create_order' && $inputKey !== 'delivery_address') continue;
+                if (trim((string) ($input[$inputKey] ?? '')) === '' && trim((string) ($profile[$field] ?? '')) !== '') $input[$inputKey] = $profile[$field];
+            }
         }
         $input = self::validateInput($toolName, $input);
         if ($writeTool && !$dryRun && !$allowWrite) throw new RuntimeException('This agent mode does not authorize writes.');
@@ -233,6 +256,8 @@ final class AgentToolExecutor
                     ? self::searchTenantVectorKnowledge($tenantId, (string) ($input['query'] ?? ''), $systemInstruction)
                     : self::searchKnowledge($tenantId, (string) ($input['query'] ?? '')),
                 'get_customer_context' => self::customerContext($tenantId, $customerId, $input),
+                'get_conversation_profile' => self::conversationProfile($tenantId, $conversationId),
+                'update_conversation_profile' => self::updateConversationProfile($tenantId, $conversationId, $input, $allowWrite, $dryRun),
                 'list_customer_orders' => self::customerOrders($tenantId, $customerId, $input),
                 'lookup_delivery_options' => self::deliveryOptions($tenantId, (string) ($input['location'] ?? '')),
                 'get_business_settings' => self::businessSettings($tenantId),
@@ -368,6 +393,8 @@ final class AgentToolExecutor
             'search_customers' => self::validatedStringInput($input, 'query', true, 500),
             'search_business_knowledge' => self::validatedStringInput($input, 'query', true, 500),
             'get_customer_context', 'list_customer_orders' => isset($input['phone']) ? self::validatedStringInput($input, 'phone', false, 32) : [],
+            'get_conversation_profile' => [],
+            'update_conversation_profile' => self::validateConversationProfileInput($input),
             'get_product_details' => self::validatedIds($input),
             'lookup_delivery_options' => self::validatedStringInput($input, 'location', false, 120),
             'inspect_attachment' => ['attachmentIds' => array_slice(array_values(array_unique(array_filter((array) ($input['attachmentIds'] ?? []), static fn($id) => is_string($id) && $id !== ''))), 0, 20)],
@@ -397,7 +424,13 @@ final class AgentToolExecutor
         $out = array_intersect_key($input, array_fill_keys(['name', 'phone', 'address'], true));
         if (array_key_exists('address', $out)) $out['delivery_address'] = $out['address'];
         unset($out['address']);
-        return self::validateCustomerInput($out);
+        $out = self::validateCustomerInput($out);
+        if (isset($out['phone'])) {
+            $normalized = self::normalizeBangladeshLocalPhone($out['phone']);
+            if ($normalized === null) throw new InvalidArgumentException('phone must be a valid Bangladesh mobile number');
+            $out['phone'] = $normalized;
+        }
+        return $out;
     }
 
     private static function validateCreateOrderInput(array $input): array
@@ -429,8 +462,9 @@ final class AgentToolExecutor
         }
         if (isset($out['email']) && $out['email'] !== '' && !filter_var($out['email'], FILTER_VALIDATE_EMAIL)) throw new InvalidArgumentException('email is invalid');
         if (isset($out['phone'])) {
-            $digits = self::normalizePhoneDigits($out['phone']);
-            if (strlen($digits) < 7 || strlen($digits) > 15) throw new InvalidArgumentException('phone is invalid');
+            $digits = self::normalizeBangladeshLocalPhone($out['phone']);
+            if ($digits === null) throw new InvalidArgumentException('phone must be a valid Bangladesh mobile number');
+            $out['phone'] = $digits;
         }
         if (isset($out['channel']) && !in_array($out['channel'], ['whatsapp', 'messenger'], true)) throw new InvalidArgumentException('channel is invalid');
         if (isset($out['items'])) {
@@ -466,16 +500,16 @@ final class AgentToolExecutor
             }
         }
         $missing = [];
-        if (trim((string) ($input['name'] ?? $existing['name'] ?? '')) === '') $missing[] = 'name';
-        if (trim((string) ($input['delivery_address'] ?? $existing['delivery_address'] ?? '')) === '') $missing[] = 'delivery_address';
+        if (!$existing && trim((string) ($input['name'] ?? '')) === '') $missing[] = 'name';
         if (!$existing && $missing) return ['customer_id' => null, 'created' => false, 'customer' => null, 'missing_information' => $missing, 'clarification_needed' => true];
         $channel = in_array(($input['channel'] ?? ''), ['whatsapp', 'messenger'], true) ? $input['channel'] : 'whatsapp';
         $safeFields = [];
         foreach (['name', 'email', 'city', 'delivery_address', 'language', 'memory_notes'] as $field) if (isset($input[$field]) && trim((string) $input[$field]) !== '') $safeFields[$field] = $input[$field];
         if (isset($input['tags'])) $safeFields['tags'] = Database::json(array_values(array_unique($input['tags'])));
         if ($existing) {
-            if ($dryRun) return ['customer_id' => $existing['id'], 'created' => false, 'simulated' => true, 'customer' => ['id' => $existing['id'], 'name' => $existing['name']], 'missing_information' => $missing, 'clarification_needed' => $missing !== []];
-            $updates = $safeFields + ['phone' => $phoneKey, 'channel' => $channel, 'last_active_at' => Database::now()];
+            if ($dryRun) return ['customer_id' => $existing['id'], 'created' => false, 'simulated' => true, 'customer' => ['id' => $existing['id'], 'name' => $existing['name']], 'missing_information' => [], 'clarification_needed' => false];
+            $updates = $safeFields + ['phone' => $phoneKey, 'last_active_at' => Database::now()];
+            if (isset($input['channel']) && trim((string) $input['channel']) !== '') $updates['channel'] = $channel;
             try { Database::update('customers', $updates, 'id = :id AND tenant_id = :t', ['id' => $existing['id'], 't' => $tenantId]); }
             catch (Throwable $e) {
                 $collision = Database::fetchOne('SELECT id FROM customers WHERE tenant_id = :t AND phone = :p LIMIT 1', ['t' => $tenantId, 'p' => $phoneKey]);
@@ -512,10 +546,12 @@ final class AgentToolExecutor
     {
         $name = trim((string) ($input['name'] ?? ''));
         $phone = trim((string) ($input['phone'] ?? ''));
-        $phoneKey = self::normalizePhoneDigits($phone);
+        $phoneKey = self::normalizeBangladeshLocalPhone($phone) ?? '';
+        $address = trim((string) ($input['delivery_address'] ?? ''));
         $missing = [];
         if ($name === '') $missing[] = 'name';
-        if (strlen($phoneKey) < 7 || strlen($phoneKey) > 15) $missing[] = 'phone';
+        if ($phoneKey === '') $missing[] = 'phone';
+        if ($address === '') $missing[] = 'address';
         if ($missing) {
             return ['customer_id' => null, 'created' => false, 'missing_information' => $missing, 'clarification_needed' => true];
         }
@@ -558,9 +594,10 @@ final class AgentToolExecutor
         }
 
         $safeFields = [];
-        foreach (['name', 'email', 'city', 'delivery_address', 'language'] as $field) {
+        foreach (['name', 'email', 'city', 'language'] as $field) {
             if (isset($input[$field]) && trim((string) $input[$field]) !== '') $safeFields[$field] = trim((string) $input[$field]);
         }
+        $safeFields['delivery_address'] = $address;
         if (isset($input['tags'])) $safeFields['tags'] = Database::json(array_values(array_unique($input['tags'])));
         $channel = in_array(($input['channel'] ?? ''), ['whatsapp', 'messenger'], true) ? $input['channel'] : 'whatsapp';
         $id = Util::id('cus');
@@ -734,12 +771,31 @@ final class AgentToolExecutor
         $timezone = trim((string) ($profile['time_zone'] ?? '')) ?: (string) (Database::scalar('SELECT timezone FROM tenants WHERE id = :t', ['t' => $tenantId]) ?: 'UTC');
         try { $dateZone = new DateTimeZone($timezone); } catch (Throwable) { $dateZone = new DateTimeZone('UTC'); $timezone = 'UTC'; }
         $orderedAt = (new DateTimeImmutable('now', $dateZone))->format('Y-m-d H:i:s');
+        $idempotencyKey = (string) ($input['idempotency_key'] ?? '');
+        if (!$dryRun) {
+            $appended = self::appendToExistingOrder($tenantId, (string) $customer['id'], $items, $idempotencyKey, false);
+            if ($appended !== null) {
+                return [
+                    'order_id' => $appended['order_id'] ?? null,
+                    'external_order_id' => $appended['external_order_id'] ?? null,
+                    'customer_id' => (string) $customer['id'],
+                    'mamepilot_order_id' => $appended['mamepilot_order_id'] ?? null,
+                    'created' => false,
+                    'updated' => true,
+                    'replayed' => (bool) ($appended['replayed'] ?? false),
+                    'total_amount' => (float) ($appended['total_amount'] ?? 0),
+                    'currency_code' => $appended['currency_code'] ?? $pricing['currency_code'],
+                    'missing_information' => [],
+                    'clarification_needed' => false,
+                ];
+            }
+        }
         $result = self::createOrder($tenantId, [
             'customer_id' => (string) $customer['id'], 'items' => $items,
             'subtotal' => $pricing['subtotal'], 'shipping_cost' => 0.0,
             'total_amount' => $pricing['subtotal'],
             'delivery_address' => $address, 'ordered_at' => $orderedAt, 'timezone' => $timezone,
-            'shipping_zone' => null, 'idempotency_key' => (string) ($input['idempotency_key'] ?? ''),
+            'shipping_zone' => null, 'idempotency_key' => $idempotencyKey,
         ], $dryRun);
         $result['subtotal'] = $pricing['subtotal'];
         $result['shipping_cost'] = 0.0;
@@ -747,9 +803,21 @@ final class AgentToolExecutor
         return $result;
     }
 
+    private static function appendToExistingOrder(string $tenantId, string $customerId, array $items, string $idempotencyKey, bool $dryRun = false): ?array
+    {
+        if ($dryRun) return null;
+        $appendable = MamePilotService::findAppendableOrder($tenantId, $customerId);
+        if ($appendable === null) return null;
+        return self::updateOrder($tenantId, $customerId, [
+            'order_reference' => (string) $appendable['order_id'],
+            'items_to_add' => $items,
+            'idempotency_key' => $idempotencyKey,
+        ], false);
+    }
+
     private static function placeOrder(string $tenantId, array $input, bool $dryRun = false): array
     {
-        $required = ['name', 'phone', 'delivery_address', 'items'];
+        $required = ['phone', 'items'];
         $missing = [];
         foreach ($required as $field) {
             if (!array_key_exists($field, $input) || $input[$field] === '' || $input[$field] === null || ($field === 'items' && $input[$field] === [])) $missing[] = $field;
@@ -801,23 +869,32 @@ final class AgentToolExecutor
         try { $zone = new DateTimeZone($timezone); } catch (Throwable) { $zone = new DateTimeZone('UTC'); $timezone = 'UTC'; }
         $orderedAt = (new DateTimeImmutable('now', $zone))->format('Y-m-d H:i:s');
         $customerInput = [
-            'name' => (string) $input['name'], 'phone' => (string) $input['phone'],
-            'delivery_address' => (string) $input['delivery_address'], 'email' => (string) ($input['email'] ?? ''),
-            'city' => (string) ($input['city'] ?? $location), 'channel' => (string) ($input['channel'] ?? 'whatsapp'),
-            'language' => (string) ($input['language'] ?? ''),
+            'name' => (string) ($input['name'] ?? ''), 'phone' => (string) $input['phone'],
+            'delivery_address' => (string) ($input['delivery_address'] ?? ''), 'email' => (string) ($input['email'] ?? ''),
+            'channel' => (string) ($input['channel'] ?? ''), 'language' => (string) ($input['language'] ?? ''),
         ];
-        $order = Database::transaction(static function () use ($tenantId, $customerInput, $items, $subtotal, $shipping, $zoneName, $location, $orderedAt, $timezone, $key, $dryRun): array {
+        if (array_key_exists('city', $input)) $customerInput['city'] = (string) $input['city'];
+        $order = Database::transaction(static function () use ($tenantId, $customerInput, $items, $subtotal, $shipping, $zoneName, $orderedAt, $timezone, $key, $dryRun): array {
             $customer = self::upsertCustomer($tenantId, $customerInput, $dryRun, false);
             if (!empty($customer['clarification_needed']) || !is_string($customer['customer_id'] ?? null) || $customer['customer_id'] === '') {
                 return ['customer' => $customer, 'order' => null];
             }
+            $deliveryAddress = trim((string) ($customer['customer']['delivery_address'] ?? ''));
+            if ($deliveryAddress === '') {
+                return [
+                    'customer' => $customer,
+                    'order' => ['order_id' => null, 'created' => false, 'missing_information' => ['delivery_address'], 'clarification_needed' => true],
+                ];
+            }
+            $appended = self::appendToExistingOrder($tenantId, (string) $customer['customer_id'], $items, $key, $dryRun);
+            if ($appended !== null) return ['customer' => $customer, 'order' => $appended, 'updated' => true];
             $created = self::createOrder($tenantId, [
                 'customer_id' => (string) $customer['customer_id'],
                 'items' => $items,
                 'subtotal' => $subtotal,
                 'shipping_cost' => $shipping,
                 'total_amount' => round($subtotal + $shipping, 2),
-                'delivery_address' => (string) $customerInput['delivery_address'],
+                'delivery_address' => $deliveryAddress,
                 'ordered_at' => $orderedAt,
                 'timezone' => $timezone,
                 'shipping_zone' => $zoneName,
@@ -830,6 +907,26 @@ final class AgentToolExecutor
             'missing_information' => (array) ($order['customer']['missing_information'] ?? []),
         ];
         $created = (array) ($order['order'] ?? []);
+        if (!empty($created['clarification_needed'])) return [
+            'order_id' => null, 'created' => false, 'clarification_needed' => true,
+            'missing_information' => (array) ($created['missing_information'] ?? []),
+        ];
+        if (!empty($order['updated'])) {
+            return [
+                'order_id' => $created['order_id'] ?? null,
+                'external_order_id' => $created['external_order_id'] ?? null,
+                'customer_id' => $order['customer']['customer_id'],
+                'mamepilot_order_id' => $created['mamepilot_order_id'] ?? null,
+                'customer_created' => (bool) ($order['customer']['created'] ?? false),
+                'created' => false,
+                'updated' => true,
+                'replayed' => (bool) ($created['replayed'] ?? false),
+                'total_amount' => (float) ($created['total_amount'] ?? 0),
+                'currency_code' => $created['currency_code'] ?? $currency,
+                'missing_information' => [],
+                'clarification_needed' => false,
+            ];
+        }
         if (empty($created['order_id'])) throw new RuntimeException('The backend did not return a valid order result');
         $mamePilotOrderId = null;
         if (!$dryRun && empty($created['simulated'])) $mamePilotOrderId = MamePilotService::syncOrder($tenantId, (string) $created['order_id']);
@@ -1020,7 +1117,7 @@ final class AgentToolExecutor
         foreach ($ids as $id) if (!is_string($id) || $id === '') throw new InvalidArgumentException('Each product ID must be a non-empty string');
         $fields = $input['requestedFields'] ?? null;
         if ($fields !== null) {
-            $allowed = ['description', 'image_description', 'specifications', 'variants', 'compatibility', 'price', 'discounted_price', 'currency', 'inventory_status', 'stock_count', 'warranty_info', 'shipping_restrictions', 'product_url', 'sku', 'category'];
+            $allowed = ['description', 'image_urls', 'image_description', 'specifications', 'variants', 'compatibility', 'price', 'discounted_price', 'currency', 'inventory_status', 'stock_count', 'warranty_info', 'shipping_restrictions', 'product_url', 'sku', 'category'];
             if (!is_array($fields) || count($fields) > count($allowed)) throw new InvalidArgumentException('requestedFields must be a bounded list');
             foreach ($fields as $field) if (!is_string($field) || !in_array($field, $allowed, true)) throw new InvalidArgumentException('requestedFields contains an unsupported catalog field');
             if ($fields === []) throw new InvalidArgumentException('requestedFields must identify at least one field');
@@ -1035,8 +1132,8 @@ final class AgentToolExecutor
         $maxProducts = max(1, min(5, (int) (AgentRegistry::get('product_facts')['settings']['maxProducts'] ?? 5)));
         $ids = array_slice(array_values(array_filter(array_map('strval', $ids))), 0, $maxProducts);
         if (!$ids) return ['products' => []];
-        $columnMap = ['description' => ['description'], 'image_description' => ['image_description'], 'specifications' => ['description', 'variants'], 'variants' => ['variants'], 'compatibility' => ['description', 'variants'], 'price' => ['price'], 'discounted_price' => ['discounted_price'], 'currency' => ['currency'], 'inventory_status' => ['inventory_status'], 'stock_count' => ['stock_count'], 'warranty_info' => ['warranty_info'], 'shipping_restrictions' => ['shipping_restrictions'], 'product_url' => ['product_url'], 'sku' => ['sku'], 'category' => ['category']];
-        $allColumns = ['sku', 'description', 'image_description', 'category', 'variants', 'price', 'currency', 'discounted_price', 'inventory_status', 'stock_count', 'warranty_info', 'shipping_restrictions', 'product_url'];
+        $columnMap = ['description' => ['description'], 'image_urls' => ['image_urls'], 'image_description' => ['image_description'], 'specifications' => ['description', 'variants'], 'variants' => ['variants'], 'compatibility' => ['description', 'variants'], 'price' => ['price'], 'discounted_price' => ['discounted_price'], 'currency' => ['currency'], 'inventory_status' => ['inventory_status'], 'stock_count' => ['stock_count'], 'warranty_info' => ['warranty_info'], 'shipping_restrictions' => ['shipping_restrictions'], 'product_url' => ['product_url'], 'sku' => ['sku'], 'category' => ['category']];
+        $allColumns = ['sku', 'description', 'image_urls', 'image_description', 'category', 'variants', 'price', 'currency', 'discounted_price', 'inventory_status', 'stock_count', 'warranty_info', 'shipping_restrictions', 'product_url'];
         $selected = $requestedFields ? array_values(array_unique(array_merge(...array_map(static fn($field) => $columnMap[$field] ?? [], $requestedFields)))) : $allColumns;
         $rows = MamePilotService::catalogueProducts($tenantId, $ids);
         $products = [];
@@ -1080,6 +1177,55 @@ final class AgentToolExecutor
                 'score' => (float) ($source['score'] ?? 0),
             ], $sources),
         ];
+    }
+
+    private static function conversationProfile(string $tenantId, string $conversationId): array
+    {
+        $row = Database::fetchOne('SELECT c.profile_name, c.profile_phone, c.profile_address, c.interested_products, c.profile_summary, cu.name AS customer_name, cu.phone AS customer_phone, cu.delivery_address AS customer_address, cu.memory_notes FROM conversations c JOIN customers cu ON cu.id = c.customer_id AND cu.tenant_id = c.tenant_id WHERE c.tenant_id = :t AND c.id = :c LIMIT 1', ['t' => $tenantId, 'c' => $conversationId]);
+        if (!$row) throw new RuntimeException('Conversation profile is unavailable for this tenant conversation.');
+        $storedPhone = (string) (($row['profile_phone'] ?? '') ?: ($row['customer_phone'] ?? ''));
+        $normalizedPhone = $storedPhone !== '' ? self::normalizeBangladeshLocalPhone($storedPhone) : null;
+        return [
+            'name' => (string) (($row['profile_name'] ?? '') ?: ($row['customer_name'] ?? '')), 'phone' => $normalizedPhone ?? '',
+            'address' => (string) (($row['profile_address'] ?? '') ?: ($row['customer_address'] ?? '')),
+            'interested_products' => Database::decodeJson($row['interested_products'] ?? null) ?: [],
+            'profile_summary' => (string) (($row['profile_summary'] ?? '') ?: ($row['memory_notes'] ?? '')),
+        ];
+    }
+
+    private static function validateConversationProfileInput(array $input): array
+    {
+        $out = array_intersect_key($input, array_fill_keys(['name', 'phone', 'address', 'interested_products', 'profile_summary'], true));
+        foreach (['name' => 160, 'phone' => 32, 'address' => 1000, 'profile_summary' => 2000] as $field => $limit) {
+            if (isset($out[$field]) && (!is_string($out[$field]) || mb_strlen(trim($out[$field])) > $limit)) throw new InvalidArgumentException("{$field} is invalid or too long");
+            if (isset($out[$field])) $out[$field] = trim($out[$field]);
+        }
+        if (isset($out['phone']) && $out['phone'] !== '') {
+            $phone = self::normalizeBangladeshLocalPhone($out['phone']);
+            if ($phone === null) throw new InvalidArgumentException('phone must be a valid Bangladesh mobile number');
+            $out['phone'] = $phone;
+        }
+        if (isset($out['interested_products'])) {
+            if (!is_array($out['interested_products']) || count($out['interested_products']) > 30) throw new InvalidArgumentException('interested_products must be a list of up to 30 product names');
+            $out['interested_products'] = array_values(array_unique(array_filter(array_map(static function ($value) {
+                if (!is_string($value)) return '';
+                return mb_substr(trim($value), 0, 180);
+            }, $out['interested_products']))));
+        }
+        return $out;
+    }
+
+    private static function updateConversationProfile(string $tenantId, string $conversationId, array $input, bool $allowWrite, bool $dryRun): array
+    {
+        if (!$allowWrite && !$dryRun) throw new RuntimeException('Conversation profile updates are not authorized in this agent mode.');
+        $updates = [];
+        foreach (['name' => 'profile_name', 'phone' => 'profile_phone', 'address' => 'profile_address', 'profile_summary' => 'profile_summary'] as $key => $column) {
+            if (array_key_exists($key, $input)) $updates[$column] = $input[$key] !== '' ? $input[$key] : null;
+        }
+        if (array_key_exists('interested_products', $input)) $updates['interested_products'] = Database::json($input['interested_products']);
+        if ($updates === []) throw new InvalidArgumentException('Provide at least one profile field to update.');
+        if (!$dryRun) Database::update('conversations', $updates, 'tenant_id = :t AND id = :c', ['t' => $tenantId, 'c' => $conversationId]);
+        return ['profile' => self::conversationProfile($tenantId, $conversationId), 'updated' => array_keys($updates)];
     }
 
     private static function customerContext(string $tenantId, string $customerId, array $input = []): array

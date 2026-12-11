@@ -33,6 +33,14 @@ namespace {
         }
     }
 
+    final class AgentConfigService
+    {
+        public static function promptPipelineLayers(string $tenantId, string $layerType): array
+        {
+            return [['systemPrompt' => 'Use only the supplied sanitized candidate indicators.']];
+        }
+    }
+
     final class AgentToolExecutor
     {
         public static function discoveryProductCandidates(string $tenantId, string $query): array

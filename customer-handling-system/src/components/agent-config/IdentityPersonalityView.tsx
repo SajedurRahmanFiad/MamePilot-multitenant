@@ -4,10 +4,6 @@ import {
   User,
   Languages,
   Smile,
-  Sparkles,
-  ShieldCheck,
-  FileText,
-  HelpCircle,
 } from 'lucide-react';
 
 interface IdentityPersonalityViewProps {
@@ -45,9 +41,9 @@ const TONES: { id: AgentIdentityConfig['tone']; label: string; desc: string }[] 
 
 const EMOJI_OPTIONS: { id: AgentIdentityConfig['emojiUsage']; label: string; desc: string; preview: string }[] = [
   { id: 'none', label: 'No Emojis', desc: 'Strict text only without any icons', preview: 'Text only' },
-  { id: 'minimal', label: 'Minimal (Recommended)', desc: '1-2 emojis per conversation for warmth', preview: '✨ 👍' },
-  { id: 'moderate', label: 'Moderate', desc: 'Friendly touch with bullet accents', preview: '📦 🚀 ✅' },
-  { id: 'expressive', label: 'Expressive', desc: 'Vibrant and expressive engagement', preview: '🎉 🛍️ 🔥 ✨' },
+  { id: 'minimal', label: 'Minimal (Recommended)', desc: '1-2 emojis per conversation for warmth', preview: 'Rare' },
+  { id: 'moderate', label: 'Moderate', desc: 'Friendly touch with occasional accents', preview: 'Sometimes' },
+  { id: 'expressive', label: 'Expressive', desc: 'Vibrant and expressive engagement', preview: 'Often' },
 ];
 
 export const IdentityPersonalityView: React.FC<IdentityPersonalityViewProps> = ({
@@ -161,22 +157,22 @@ export const IdentityPersonalityView: React.FC<IdentityPersonalityViewProps> = (
             </div>
           </div>
 
-          <div className="w-full sm:w-1/2">
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">
-              Default Primary Language Fallback
-            </label>
-            <select
-              value={config.primaryLanguage}
-              onChange={(e) => handleTextChange('primaryLanguage', e.target.value)}
-              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900 text-slate-900"
-            >
-              {config.supportedLanguages.map((l) => (
-                <option key={l} value={l}>
-                  {l} (Default fallback)
-                </option>
+          <fieldset className="w-full sm:w-1/2">
+            <legend className="mb-1.5 text-xs font-medium text-slate-700">Primary language fallback</legend>
+            <div className="flex flex-wrap gap-2">
+              {config.supportedLanguages.map((language) => (
+                <button
+                  key={language}
+                  type="button"
+                  aria-pressed={config.primaryLanguage === language}
+                  onClick={() => handleTextChange('primaryLanguage', language)}
+                  className={`rounded-xl border px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 ${config.primaryLanguage === language ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'}`}
+                >
+                  {language}
+                </button>
               ))}
-            </select>
-          </div>
+            </div>
+          </fieldset>
 
         </div>
       </div>
@@ -300,6 +296,45 @@ export const IdentityPersonalityView: React.FC<IdentityPersonalityViewProps> = (
           </div>
         </div>
       </div>
+
+      <section className="rounded-3xl border border-slate-200/90 bg-white p-5 shadow-xs sm:p-6">
+        <div className="mb-4">
+          <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+            <Languages className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>Language & code-switching</span>
+          </h3>
+          <p className="mt-1 text-xs text-slate-500">Set the reply language policy and any dialect guidance. The customer’s current message takes priority when it is clear.</p>
+        </div>
+        <fieldset className="space-y-2">
+          <legend className="mb-2 text-xs font-medium text-slate-700">Banglish reply policy</legend>
+          {([
+            ['match_input', 'Match the customer’s Banglish'],
+            ['bangla_script', 'Reply in Bangla script'],
+            ['english', 'Reply in English'],
+          ] as const).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={config.banglishReplyStyle === value}
+              onClick={() => handleTextChange('banglishReplyStyle', value)}
+              className={`w-full rounded-xl border px-3 py-2 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 ${config.banglishReplyStyle === value ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </fieldset>
+        <label className="mt-4 block text-xs font-medium text-slate-700" htmlFor="language-style-guidance">Language style guidance</label>
+        <textarea
+          id="language-style-guidance"
+          rows={3}
+          maxLength={2000}
+          value={config.languageStyleGuidance ?? ''}
+          onChange={(event) => handleTextChange('languageStyleGuidance', event.target.value)}
+          placeholder="Optional guidance for dialect, spelling, and natural code-switching."
+          className="mt-1.5 w-full resize-y rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900"
+        />
+        <p className="mt-1 text-[11px] text-slate-500">{(config.languageStyleGuidance ?? '').length}/2000</p>
+      </section>
 
     </div>
   );

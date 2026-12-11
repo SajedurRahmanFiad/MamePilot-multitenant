@@ -1433,7 +1433,7 @@ final class MasterDataApi extends BaseService
 
         $countRow = $this->database->fetchOne("SELECT COUNT(*) AS count FROM products {$where}", $bindings);
         $rows = $this->database->fetchAll(
-            "SELECT id, name, slug, sku, category, unit_id, sale_price, purchase_price, stock, sofa_cover_pricing, manufacturer, batch_lot_number, expiry_date, recommended_dose_sequence, notes, created_by, created_at, deleted_at, deleted_by
+            "SELECT id, name, slug, sku, description, gallery, category, unit_id, sale_price, purchase_price, stock, sofa_cover_pricing, manufacturer, batch_lot_number, expiry_date, recommended_dose_sequence, notes, created_by, created_at, deleted_at, deleted_by
              FROM products
              {$where}
              ORDER BY created_at DESC, id DESC
@@ -1686,14 +1686,16 @@ final class MasterDataApi extends BaseService
         $slug = $this->generateProductSlug($params['slug'] ?? null, $name);
         $sku = $this->normalizeProductSku($params['sku'] ?? null);
         $this->database->execute(
-            'INSERT INTO products (id, name, slug, sku, image, category, unit_id, sale_price, purchase_price, stock, dynamic_pricing, sofa_cover_pricing, manufacturer, batch_lot_number, expiry_date, recommended_dose_sequence, notes, created_by, created_at, updated_at)
-             VALUES (:id, :name, :slug, :sku, :image, :category, :unit_id, :sale_price, :purchase_price, :stock, :dynamic_pricing, :sofa_cover_pricing, :manufacturer, :batch_lot_number, :expiry_date, :recommended_dose_sequence, :notes, :created_by, :created_at, :updated_at)',
+            'INSERT INTO products (id, name, slug, sku, image, description, gallery, category, unit_id, sale_price, purchase_price, stock, dynamic_pricing, sofa_cover_pricing, manufacturer, batch_lot_number, expiry_date, recommended_dose_sequence, notes, created_by, created_at, updated_at)
+             VALUES (:id, :name, :slug, :sku, :image, :description, :gallery, :category, :unit_id, :sale_price, :purchase_price, :stock, :dynamic_pricing, :sofa_cover_pricing, :manufacturer, :batch_lot_number, :expiry_date, :recommended_dose_sequence, :notes, :created_by, :created_at, :updated_at)',
             [
                 ':id' => $id,
                 ':name' => $name,
                 ':slug' => $slug,
                 ':sku' => $sku,
                 ':image' => $this->normalizeUploadedFileValue($params['image'] ?? null, 'product-images', isset($params['imageName']) ? trim((string) $params['imageName']) : null),
+                ':description' => $this->nullableString($params['description'] ?? null),
+                ':gallery' => json_encode(array_values(array_filter(array_map(fn($image) => $this->normalizeUploadedFileValue(is_string($image) ? $image : null, 'product-images'), (array) ($params['gallery'] ?? [])))), JSON_UNESCAPED_SLASHES),
                 ':category' => $this->nullableString($params['category'] ?? null),
                 ':unit_id' => $this->nullableString($params['unitId'] ?? null),
                 ':sale_price' => $this->formatMoney($params['salePrice'] ?? 0),
@@ -1748,6 +1750,8 @@ final class MasterDataApi extends BaseService
             'sku' => $sku,
             'category' => $source['category'] ?? null,
             'image' => $source['image'] ?? null,
+            'description' => $source['description'] ?? null,
+            'gallery' => $source['gallery'] ?? [],
             'unitId' => $source['unitId'] ?? null,
             'salePrice' => $source['salePrice'] ?? 0,
             'purchasePrice' => $source['purchasePrice'] ?? 0,
@@ -1797,6 +1801,8 @@ final class MasterDataApi extends BaseService
         if (array_key_exists('image', $updates)) {
             $payload['image'] = $this->normalizeUploadedFileValue($updates['image'] ?? null, 'product-images', isset($updates['imageName']) ? trim((string) $updates['imageName']) : null);
         }
+        if (array_key_exists('description', $updates)) $payload['description'] = $this->nullableString($updates['description']);
+        if (array_key_exists('gallery', $updates)) $payload['gallery'] = json_encode(array_values(array_filter(array_map(fn($image) => $this->normalizeUploadedFileValue(is_string($image) ? $image : null, 'product-images'), (array) $updates['gallery']))), JSON_UNESCAPED_SLASHES);
         if (array_key_exists('category', $updates)) {
             $payload['category'] = $this->nullableString($updates['category']);
         }

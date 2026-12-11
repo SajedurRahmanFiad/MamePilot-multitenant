@@ -102,4 +102,9 @@ export interface Conversation {
   handoverReason: string | null;
   retrievedSources: RetrievedSource[];
   isAiProcessing?: boolean;
+  profileName?: string;
+  profilePhone?: string;
+  profileAddress?: string;
+  interestedProducts?: string[];
+  profileSummary?: string;
 }

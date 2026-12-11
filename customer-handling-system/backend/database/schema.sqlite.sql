@@ -474,6 +474,11 @@ CREATE TABLE conversations (
   first_response_at TEXT,
   resolved_at TEXT,
   summary TEXT,
+  profile_name TEXT,
+  profile_phone TEXT,
+  profile_address TEXT,
+  interested_products TEXT,
+  profile_summary TEXT,
   ai_processing_token TEXT,
   ai_processing_started_at TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))

@@ -5,6 +5,7 @@ require_once __DIR__ . '/../src/Services/LLM/LLMProvider.php';
 require_once __DIR__ . '/../src/Services/LLM/ConfiguredModelProvider.php';
 require_once __DIR__ . '/../src/Services/LLM/LLMFactory.php';
 require_once __DIR__ . '/../src/Services/AgentToolExecutor.php';
+require_once __DIR__ . '/../src/Services/AgentConfigService.php';
 require_once __DIR__ . '/../src/Services/AgentRegistry.php';
 require_once __DIR__ . '/../src/Services/AgentPlaygroundToolAgent.php';
 require_once __DIR__ . '/../src/Services/Orchestrator.php';
@@ -48,6 +49,13 @@ $primaryTenantInstructions = AgentPlaygroundToolAgent::primaryTenantInstructions
 ]);
 check(!isset($primaryTenantInstructions['plannerRoleGuidance'], $primaryTenantInstructions['plannerTaskSelectionGuidance'], $primaryTenantInstructions['enableLiveTools'], $primaryTenantInstructions['liveTools']), 'Legacy planner and live-tools switches must not conflict with the Primary Agent tool runtime.');
 check(($primaryTenantInstructions['primaryObjective'] ?? '') === 'Answer accurately.' && ($primaryTenantInstructions['answeringGuidance'] ?? '') === 'Answer directly.', 'Tenant-owned customer-facing instructions must remain available to the Primary Agent.');
+$modernInstructions = AgentConfigService::normalizeInstructions([
+    'workflowRules' => "Select specialists and build a task graph.\n\nTenant policy: use verified business records.",
+    'primaryResponseRules' => "Use specialist results as evidence.\n\nKeep private data confidential.",
+]);
+check(!preg_match('/specialist|planner|task graph/i', $modernInstructions['workflowRules']), 'Legacy specialist and planner language must be removed from migrated workflow rules.');
+check(str_contains($modernInstructions['workflowRules'], 'Bangladesh phone number') && str_contains($modernInstructions['workflowRules'], 'Tenant policy: use verified business records.'), 'Modern order and phone guidance must be present while compatible tenant rules are retained.');
+check(!preg_match('/specialist|planner/i', $modernInstructions['primaryResponseRules']) && str_contains($modernInstructions['primaryResponseRules'], 'Keep private data confidential.'), 'Legacy response instructions must be removed while compatible response rules are retained.');
 check(!Orchestrator::writesSuppressed(['plannerError' => 'invalid_task_graph']), 'A failed read-only product lookup plan must not be labeled as a suppressed write.');
 check(!Orchestrator::writesSuppressed(['plannerError' => 'invalid_task_graph', 'taskGraph' => ['response_requirements' => ['order_authorized' => false]]]), 'Planner failure for a non-write request must not inject an order-write warning.');
 check(Orchestrator::writesSuppressed(['plannerError' => 'invalid_task_graph', 'taskGraph' => ['response_requirements' => ['order_authorized' => true]]]), 'An authorized write in a failed plan must remain identified as suppressed.');
@@ -56,8 +64,11 @@ $placeOrder = array_values(array_filter($catalog, static fn(array $tool): bool =
 check(is_array($placeOrder) && in_array('delivery_location', $placeOrder['inputSchema']['required'] ?? [], true), 'place_order must require a delivery location.');
 check(!in_array('total_amount', array_keys($placeOrder['inputSchema']['properties'] ?? []), true), 'The model must not submit order totals to place_order.');
 $createCustomer = array_values(array_filter($catalog, static fn(array $tool): bool => $tool['name'] === 'create_customer'))[0] ?? null;
-check(($createCustomer['inputSchema']['required'] ?? []) === ['name', 'phone'], 'MamePilot customer creation requires only the customer name and phone.');
+check(($createCustomer['inputSchema']['required'] ?? []) === ['name', 'phone', 'address'], 'Customer creation requires only name, Bangladesh phone, and delivery address.');
 check(array_keys($createCustomer['inputSchema']['properties'] ?? []) === ['name', 'phone', 'address'], 'Create-customer schema must not ask for email, city, channel, language, or tags.');
+check(AgentToolExecutor::normalizeBangladeshLocalPhone('+880 1712-345678') === '01712345678', 'Bangladesh country-code phone input must normalize to the local 11-digit form.');
+check(AgentToolExecutor::normalizeBangladeshLocalPhone('1712 345 678') === '01712345678', 'A 10-digit Bangladesh mobile number must normalize to the local 11-digit form.');
+check(AgentToolExecutor::normalizeBangladeshLocalPhone('12345678') === null, 'Invalid Bangladesh phone input must not be accepted as a customer phone.');
 $createOrder = array_values(array_filter($catalog, static fn(array $tool): bool => $tool['name'] === 'create_order'))[0] ?? null;
 check(($createOrder['inputSchema']['required'] ?? []) === ['customer_id', 'items'], 'MamePilot order creation requires an existing customer and order items.');
 check(!array_intersect(['subtotal', 'shipping_cost', 'total_amount', 'ordered_at', 'timezone'], array_keys($createOrder['inputSchema']['properties'] ?? [])), 'The model must not supply server-derived order totals or timestamps.');
