@@ -124,22 +124,9 @@ final class Orchestrator
         if ($resumeInbound) $conversation['summary'] = (string) ($conversation['summary'] ?? '');
         else $conversation['summary'] = self::refreshConversationSummary($tenantId, $conversation, $inboundId);
 
-        // Human-controlled? AI must not reply (preventedBecauseHumanControl)
-        if ($conversation['ai_status'] !== 'active') {
-            Database::update('conversations', [
-                'unread_count' => (int) $conversation['unread_count'] + 1,
-                'last_message_preview' => mb_substr($text, 0, 250),
-                'last_message_at' => Database::now(),
-            ], 'id = :id', ['id' => $conversation['id']]);
-            if ((int) $conversation['unread_count'] + 1 > 0 && $conversation['status'] === 'resolved') {
-                Database::update('conversations', ['status' => 'waiting'], 'id = :id', ['id' => $conversation['id']]);
-            }
-            return [
-                'conversationId' => $conversation['id'],
-                'inboundMessageId' => $inboundId,
-                'reply' => null,
-                'preventedBecauseHumanControl' => true,
-            ];
+        // Human-controlled or explicitly handed off: persist the inbound message but never answer.
+        if (!empty($conversation['handoff']) || $conversation['ai_status'] !== 'active') {
+            return self::suppressInboundReply($tenantId, $conversation, $inboundId, $text);
         }
 
         // Wallet guard: if balance is below price, fall back to safe non-AI message.
@@ -165,11 +152,47 @@ final class Orchestrator
             Database::update('orchestration_runs', ['status' => 'failed', 'error_message' => mb_substr($e->getMessage(), 0, 500)], 'tenant_id = :t AND conversation_id = :c AND inbound_message_id = :m AND status IN (:running,:resuming)', ['t' => $tenantId, 'c' => $conversation['id'], 'm' => $inboundId, 'running' => 'running', 'resuming' => 'resuming']);
             throw $e;
         }
+        $liveState = Database::fetchOne(
+            'SELECT handoff, ai_status, handover_reason FROM conversations WHERE id = :id AND tenant_id = :t',
+            ['id' => $conversation['id'], 't' => $tenantId],
+        );
+        if (!$liveState) throw new RuntimeException('Conversation state could not be reloaded before generating a reply.');
+        if (!empty($liveState['handoff']) || $liveState['ai_status'] !== 'active') {
+            return self::suppressInboundReply(
+                $tenantId,
+                $conversation,
+                $inboundId,
+                $text,
+                (string) $agentWork['runId'],
+                !empty($liveState['handoff']),
+                !empty($agentWork['handoffActivated']),
+                (string) ($agentWork['handover'] ?? $liveState['handover_reason'] ?? 'Staff review requested.'),
+                (string) $customer['name'],
+            );
+        }
         try {
             $result = self::generate($tenantId, $tenant, $customer, $conversation, $text, $inboundId, $agentCfg, $agentWork);
         } catch (Throwable $e) {
             Database::update('orchestration_runs', ['status' => 'failed', 'error_message' => mb_substr($e->getMessage(), 0, 500)], 'id = :id', ['id' => $agentWork['runId']]);
             throw $e;
+        }
+        if (!empty($result['suppressed'])) {
+            $liveState = Database::fetchOne(
+                'SELECT handoff, ai_status, handover_reason FROM conversations WHERE id = :id AND tenant_id = :t',
+                ['id' => $conversation['id'], 't' => $tenantId],
+            );
+            if (!$liveState) throw new RuntimeException('Conversation state could not be reloaded after reply suppression.');
+            return self::suppressInboundReply(
+                $tenantId,
+                $conversation,
+                $inboundId,
+                $text,
+                (string) $agentWork['runId'],
+                !empty($liveState['handoff']),
+                !empty($agentWork['handoffActivated']),
+                (string) ($liveState['handover_reason'] ?? 'Staff review requested.'),
+                (string) $customer['name'],
+            );
         }
         ConversationAgentOrchestrator::finish($agentWork['runId'], !empty($result['suggestionMode']) ? 'suggestion' : ($result['handoff'] ? 'handoff' : ($result['clarify'] ? 'clarify' : 'send')), (float) $result['confidence'], $result['replyMessageId']);
         $latencyMs = (int) round((microtime(true) - $startedAt) * 1000);
@@ -181,14 +204,19 @@ final class Orchestrator
 
         // Update conversation rollups
         $firstResponse = $conversation['first_response_at'] ?: Database::now();
-        Database::update('conversations', [
+        $rollups = [
             'last_message_preview' => mb_substr($result['replyText'], 0, 250),
             'last_message_at' => Database::now(),
             'first_response_at' => $firstResponse,
-            'status' => $result['handoff'] ? 'needs_human' : $conversation['status'],
-            'handover_reason' => $result['handoff'] ? ($result['handoffReason'] ?? 'Low confidence') : $conversation['handover_reason'],
-            'ai_status' => $result['handoff'] ? 'paused' : $conversation['ai_status'],
-        ], 'id = :id', ['id' => $conversation['id']]);
+        ];
+        if ($result['handoff']) {
+            $rollups['status'] = 'needs_human';
+            $rollups['handover_reason'] = $result['handoffReason'] ?? 'Low confidence';
+            $rollups['handoff'] = 1;
+            Database::update('conversations', $rollups + ['ai_status' => 'paused'], 'id = :id AND tenant_id = :t', ['id' => $conversation['id'], 't' => $tenantId]);
+        } else {
+            Database::update('conversations', $rollups, 'id = :id AND tenant_id = :t', ['id' => $conversation['id'], 't' => $tenantId]);
+        }
 
         if ($result['handoff']) {
             UsageService::bumpHandoff($tenantId);
@@ -252,6 +280,45 @@ final class Orchestrator
             'size' => $attachment['size'] ?? null,
             'duration' => $attachment['duration'] ?? null,
             'insights' => Database::json($insights),
+        ];
+    }
+
+    private static function suppressInboundReply(
+        string $tenantId,
+        array $conversation,
+        string $inboundId,
+        string $text,
+        ?string $runId = null,
+        bool $handoff = false,
+        bool $handoffActivated = false,
+        string $reason = 'Staff review requested.',
+        string $customerName = '',
+    ): array {
+        $updated = Database::run(
+            "UPDATE conversations
+             SET unread_count = unread_count + 1,
+                 last_message_preview = :preview,
+                 last_message_at = :now,
+                 status = CASE WHEN status = 'resolved' THEN 'waiting' ELSE status END
+             WHERE id = :id AND tenant_id = :t",
+            ['preview' => mb_substr($text, 0, 250), 'now' => Database::now(), 'id' => $conversation['id'], 't' => $tenantId],
+        );
+        if ($updated->rowCount() !== 1) throw new RuntimeException('Conversation could not be updated after suppressing an AI reply.');
+
+        if ($runId !== null && $runId !== '') {
+            ConversationAgentOrchestrator::finish($runId, $handoff ? 'handoff' : 'suppressed', 0.0, null);
+        }
+        if ($handoff && $handoffActivated) {
+            UsageService::bumpHandoff($tenantId);
+            NotificationsService::notifyHandoff($tenantId, (string) $conversation['id'], $customerName, $reason);
+        }
+
+        return [
+            'conversationId' => $conversation['id'],
+            'inboundMessageId' => $inboundId,
+            'reply' => null,
+            'handoff' => $handoff,
+            'preventedBecauseHumanControl' => true,
         ];
     }
 
@@ -448,17 +515,26 @@ final class Orchestrator
 
         // Step 12: save AI reply
         $replyId = Util::id('msg');
-        Database::insert('messages', [
-            'id' => $replyId,
-            'tenant_id' => $tenantId,
-            'conversation_id' => $conversation['id'],
-            'sender' => 'ai',
-            'sender_name' => (string) ($identity['agentName'] ?? 'AI Assistant'),
-            'text' => $replyText,
-            'delivery_state' => ($agentCfg['mode'] ?? 'automatic') === 'suggestion' ? null : 'sent',
-            'ai_confidence' => $confidence,
-            'ai_status_decision' => ($agentCfg['mode'] ?? 'automatic') === 'suggestion' ? 'suggestion' : ($decision === 'handoff' ? 'handoff' : ($decision === 'clarify' ? 'clarify' : 'send')),
-        ]);
+        $replySaved = Database::transaction(static function () use ($tenantId, $conversation, $replyId, $identity, $replyText, $agentCfg, $confidence, $decision): bool {
+            $stateQuery = 'SELECT handoff, ai_status FROM conversations WHERE id = :id AND tenant_id = :t';
+            if (Database::driver() === 'mysql') $stateQuery .= ' FOR UPDATE';
+            $state = Database::fetchOne($stateQuery, ['id' => $conversation['id'], 't' => $tenantId]);
+            if (!$state || !empty($state['handoff']) || $state['ai_status'] !== 'active') return false;
+
+            Database::insert('messages', [
+                'id' => $replyId,
+                'tenant_id' => $tenantId,
+                'conversation_id' => $conversation['id'],
+                'sender' => 'ai',
+                'sender_name' => (string) ($identity['agentName'] ?? 'AI Assistant'),
+                'text' => $replyText,
+                'delivery_state' => ($agentCfg['mode'] ?? 'automatic') === 'suggestion' ? null : 'sent',
+                'ai_confidence' => $confidence,
+                'ai_status_decision' => ($agentCfg['mode'] ?? 'automatic') === 'suggestion' ? 'suggestion' : ($decision === 'handoff' ? 'handoff' : ($decision === 'clarify' ? 'clarify' : 'send')),
+            ]);
+            return true;
+        });
+        if (!$replySaved) return ['suppressed' => true];
 
         // Persist retrieved sources for the UI
         foreach ($sources as $s) {

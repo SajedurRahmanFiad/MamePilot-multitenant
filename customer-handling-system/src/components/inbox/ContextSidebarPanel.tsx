@@ -9,6 +9,7 @@ import {
   Phone,
   MapPin,
 } from 'lucide-react';
+import { AgentDebugLogPanel } from './AgentDebugLogPanel';
 
 interface ContextSidebarPanelProps {
   conversation: Conversation;
@@ -36,7 +37,8 @@ export const ContextSidebarPanel: React.FC<ContextSidebarPanelProps> = ({
           <button
             type="button"
             onClick={onCloseMobileDrawer}
-            className="p-1 text-slate-400 hover:text-slate-700 rounded-lg"
+            className="p-1 text-slate-400 hover:text-slate-700 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
+            aria-label="Close customer information panel"
           >
             <X className="w-4 h-4" />
           </button>
@@ -160,6 +162,8 @@ export const ContextSidebarPanel: React.FC<ContextSidebarPanelProps> = ({
             )}
           </div>
         </div>
+
+        <AgentDebugLogPanel conversationId={conversation.id} />
 
         {/* Orders & Business Details */}
         <div className="space-y-2.5 pt-3 border-t border-slate-100">

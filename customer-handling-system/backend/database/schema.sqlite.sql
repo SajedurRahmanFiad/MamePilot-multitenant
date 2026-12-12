@@ -467,6 +467,7 @@ CREATE TABLE conversations (
   assigned_team_id TEXT,
   priority TEXT NOT NULL DEFAULT 'medium',
   ai_status TEXT NOT NULL DEFAULT 'active',
+  handoff INTEGER NOT NULL DEFAULT 0,
   handover_reason TEXT,
   unread_count INTEGER NOT NULL DEFAULT 0,
   tags TEXT,

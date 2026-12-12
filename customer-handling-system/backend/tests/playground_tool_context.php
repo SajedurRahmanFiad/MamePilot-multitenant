@@ -37,5 +37,6 @@ if (($productSearch['parameters']['required'] ?? []) !== ['query'] || (int) ($pr
 }
 if (in_array('get_conversation_profile', $playgroundNames, true) || in_array('update_conversation_profile', $playgroundNames, true)) throw new RuntimeException('Playground advertised inbox-only profile tools.');
 if (!in_array('get_conversation_profile', $inboxNames, true) || !in_array('update_conversation_profile', $inboxNames, true)) throw new RuntimeException('Live inbox conversations lost customer profile tools.');
+if (!in_array('handover_to_human', $inboxNames, true)) throw new RuntimeException('The Primary Agent must retain its live human-handoff tool.');
 
 echo "Playground tool-context checks passed.\n";

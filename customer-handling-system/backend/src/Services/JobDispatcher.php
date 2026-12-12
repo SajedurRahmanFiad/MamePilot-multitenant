@@ -143,6 +143,9 @@ final class JobDispatcher
             case 'follow_up_message':
                 $conv = Database::fetchOne('SELECT * FROM conversations WHERE id = :id', ['id' => $payload['conversationId'] ?? '']);
                 if (!$conv) throw new RuntimeException('Conversation not found');
+                if (!empty($conv['handoff']) || ($conv['ai_status'] ?? '') !== 'active') {
+                    return ['skipped' => 'human_controlled'];
+                }
                 $msgId = Util::id('msg');
                 Database::insert('messages', [
                     'id' => $msgId,

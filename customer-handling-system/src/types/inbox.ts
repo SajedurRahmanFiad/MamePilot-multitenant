@@ -8,6 +8,8 @@ export type ConversationStatus =
 
 export type ConversationFilter =
   | 'all'
+  | 'unread'
+  | 'handoff'
   | 'unassigned'
   | 'needs_human'
   | 'ai_handling'
@@ -99,6 +101,7 @@ export interface Conversation {
   priority: PriorityType;
   tags: string[];
   aiStatus: AiControlStatus;
+  handoff: boolean;
   handoverReason: string | null;
   retrievedSources: RetrievedSource[];
   isAiProcessing?: boolean;
@@ -107,4 +110,29 @@ export interface Conversation {
   profileAddress?: string;
   interestedProducts?: string[];
   profileSummary?: string;
+}
+
+export interface AgentDebugEntry {
+  id: string;
+  at: string;
+  runId?: string;
+  stage: string;
+  status: string;
+  agentId?: string;
+  toolName?: string;
+  message?: string;
+  error?: string;
+  latencyMs?: number;
+  decision?: string;
+  confidence?: number | null;
+  iteration?: number | string | null;
+  provider?: string | null;
+  modelId?: string | null;
+  tokenUsage?: Record<string, unknown>;
+  resultSummary?: string | null;
+  availableTools?: string[];
+  input?: unknown;
+  request?: unknown;
+  output?: unknown;
+  plan?: unknown;
 }

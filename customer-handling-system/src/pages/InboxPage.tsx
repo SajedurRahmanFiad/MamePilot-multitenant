@@ -16,13 +16,23 @@ import { TransferTeamModal } from '../components/inbox/TransferTeamModal';
 import { CheckCircle2 } from 'lucide-react';
 import { useUrlQueryState } from '../hooks/useUrlQueryState';
 
+function mapConversationRows(rows: Array<Record<string, any>>): Conversation[] {
+  return rows.map((row) => ({
+    ...row,
+    handoff: Boolean(row.handoff),
+    customer: { id: row.customer?.id ?? row.customerId, name: row.customer?.name ?? '', phone: row.customer?.phone ?? '', email: '', city: '', externalId: row.customer?.externalId ?? '', language: '', memoryNotes: '', totalOrders: 0, totalSpent: '0', previousConversationsCount: 0 },
+    retrievedSources: row.retrievedSources ?? [],
+    tags: row.tags ?? [],
+  })) as Conversation[];
+}
+
 export const InboxPage: React.FC = () => {
   const inboxContainerRef = useRef<HTMLDivElement>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selectedConvId, setSelectedConvId] = useState<string>('');
   const [messagesMap, setMessagesMap] = useState<Record<string, Message[]>>({});
   const [activeFilter, setActiveFilter] = useUrlQueryState<ConversationFilter>(
-    'status', 'all', ['all', 'unassigned', 'needs_human', 'ai_handling', 'waiting', 'resolved']
+    'status', 'all', ['all', 'unread', 'handoff', 'unassigned', 'needs_human', 'ai_handling', 'waiting', 'resolved']
   );
   const [channelQuery, setChannelQuery] = useUrlQueryState<'all' | 'messenger' | 'whatsapp'>(
     'channel', 'all', ['all', 'messenger', 'whatsapp']
@@ -40,15 +50,19 @@ export const InboxPage: React.FC = () => {
   const [correctingMessage, setCorrectingMessage] = useState<Message | null>(null);
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const listQ = useApiData<{ conversations: Array<Record<string, any>> }>('/inbox/conversations');
+  const listQ = useApiData<{ conversations: Array<Record<string, any>> }>('/inbox/conversations?limit=200');
+  const handoffQ = useApiData<{ conversations: Array<Record<string, any>> }>(
+    activeFilter === 'handoff' ? '/inbox/conversations?status=handoff&limit=500' : null,
+    [activeFilter],
+  );
+  const unreadQ = useApiData<{ conversations: Array<Record<string, any>> }>(
+    activeFilter === 'unread' ? '/inbox/conversations?status=unread&limit=200' : null,
+    [activeFilter],
+  );
 
   useEffect(() => {
     if (!listQ.data) return;
-    const rows = listQ.data.conversations.map((row) => ({
-      ...row,
-      customer: { id: row.customer?.id ?? row.customerId, name: row.customer?.name ?? '', phone: row.customer?.phone ?? '', email: '', city: '', externalId: row.customer?.externalId ?? '', language: '', memoryNotes: '', totalOrders: 0, totalSpent: '0', previousConversationsCount: 0 },
-      retrievedSources: row.retrievedSources ?? [], tags: row.tags ?? [],
-    })) as Conversation[];
+    const rows = mapConversationRows(listQ.data.conversations);
     setConversations((previous) => rows.map((row) => {
       const existing = previous.find((item) => item.id === row.id);
       if (!existing) return row;
@@ -59,8 +73,19 @@ export const InboxPage: React.FC = () => {
         customer: { ...row.customer, ...existing.customer },
       } as Conversation;
     }));
-    setSelectedConvId((current) => rows.some((item) => item.id === current) ? current : (rows[0]?.id ?? ''));
   }, [listQ.data]);
+
+  const filterRows = activeFilter === 'handoff'
+    ? (handoffQ.data ? mapConversationRows(handoffQ.data.conversations) : [])
+    : activeFilter === 'unread'
+      ? (unreadQ.data ? mapConversationRows(unreadQ.data.conversations) : [])
+      : conversations;
+
+  useEffect(() => {
+    if (activeFilter === 'handoff' && !handoffQ.data) return;
+    if (activeFilter === 'unread' && !unreadQ.data) return;
+    setSelectedConvId((current) => filterRows.some((item) => item.id === current) ? current : (filterRows[0]?.id ?? ''));
+  }, [activeFilter, filterRows, handoffQ.data, unreadQ.data]);
 
   useEffect(() => {
     if (!selectedConvId) return;
@@ -72,7 +97,10 @@ export const InboxPage: React.FC = () => {
       if (cancelled) return;
       setConversations((prev) => prev.map((item) => item.id === selectedConvId ? { ...item, ...detail.conversation } as Conversation : item));
       setMessagesMap((prev) => ({ ...prev, [selectedConvId]: thread.messages }));
-      api.post(`/inbox/conversations/${selectedConvId}/read`).then(() => listQ.reload()).catch(() => undefined);
+      api.post(`/inbox/conversations/${selectedConvId}/read`).then(() => {
+        listQ.reload();
+        unreadQ.reload();
+      }).catch(() => undefined);
     }).catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not load conversation'));
     return () => { cancelled = true; };
   }, [selectedConvId]);
@@ -105,14 +133,6 @@ export const InboxPage: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3000);
   };
 
-  const currentConversation =
-    conversations.find((c) => c.id === selectedConvId) || conversations[0];
-  const currentMessages = messagesMap[selectedConvId] || [];
-
-  if (!currentConversation) {
-    return <div className="h-full min-h-[320px] rounded-3xl border border-slate-200 bg-white p-8 flex items-center justify-center text-sm text-slate-500">{listQ.loading ? 'Loading conversations…' : listQ.error || 'No conversations yet.'}</div>;
-  }
-
   const conversationPreviews = Object.fromEntries(
     conversations.map((conversation) => {
       const threadMessages = messagesMap[conversation.id] || [];
@@ -130,13 +150,19 @@ export const InboxPage: React.FC = () => {
   ) as Record<string, { text: string; isFromCurrentUser: boolean }>;
 
   // Filter conversations based on tab and search query
-  const filteredConversations = conversations.filter((c) => {
+  const filteredConversations = filterRows.filter((c) => {
     if (activeChannelFilter && c.channel !== activeChannelFilter) {
       return false;
     }
 
     // Filter Tab
     if (activeFilter === 'unassigned' && (c.assignedStaff !== null || c.status === 'resolved')) {
+      return false;
+    }
+    if (activeFilter === 'unread' && c.unreadCount <= 0) {
+      return false;
+    }
+    if (activeFilter === 'handoff' && !c.handoff) {
       return false;
     }
     if (activeFilter === 'needs_human' && c.status !== 'needs_human') {
@@ -167,12 +193,28 @@ export const InboxPage: React.FC = () => {
     return true;
   });
 
+  const currentConversation = filteredConversations.find((c) => c.id === selectedConvId) || filteredConversations[0];
+  const currentMessages = messagesMap[currentConversation?.id ?? selectedConvId] || [];
+
+  useEffect(() => {
+    if (filteredConversations.some((item) => item.id === selectedConvId)) return;
+    setSelectedConvId(filteredConversations[0]?.id ?? '');
+  }, [filteredConversations, selectedConvId]);
+
+  if (!currentConversation) {
+    const activeQuery = activeFilter === 'handoff' ? handoffQ : activeFilter === 'unread' ? unreadQ : listQ;
+    return <div className="h-full min-h-[320px] rounded-3xl border border-slate-200 bg-white p-8 flex items-center justify-center text-sm text-slate-500">{activeQuery.loading ? 'Loading conversations…' : activeQuery.error || 'No conversations yet.'}</div>;
+  }
+
   const handleSelectConversation = (id: string) => {
     setSelectedConvId(id);
     setMobileScreen('thread');
 
     // Mark as read
-    api.post(`/inbox/conversations/${id}/read`).then(() => listQ.reload()).catch(() => undefined);
+    api.post(`/inbox/conversations/${id}/read`).then(() => {
+      listQ.reload();
+      unreadQ.reload();
+    }).catch(() => undefined);
   };
 
   // 1. Send Message / Internal Note
@@ -191,6 +233,8 @@ export const InboxPage: React.FC = () => {
     api.get<{ conversation: Record<string, any> }>(`/inbox/conversations/${selectedConvId}`).then(({ conversation }) => setConversations((prev) => prev.map((c) => c.id === selectedConvId ? { ...c, ...conversation } as Conversation : c)));
     api.get<{ messages: Message[] }>(`/inbox/conversations/${selectedConvId}/messages`).then(({ messages }) => setMessagesMap((prev) => ({ ...prev, [selectedConvId]: messages })));
     listQ.reload();
+    handoffQ.reload();
+    unreadQ.reload();
   };
 
   useEffect(() => {
@@ -283,6 +327,7 @@ export const InboxPage: React.FC = () => {
       >
         <ConversationListPanel
           conversations={filteredConversations}
+          countConversations={conversations}
           selectedId={selectedConvId}
           onSelectConversation={handleSelectConversation}
           activeFilter={activeFilter}

@@ -95,12 +95,26 @@ final class AgentExecutionEngine
                         $failedTools['update_conversation_profile'] = true;
                     }
                 }
+                $stopAfterTool = !empty($result['stopAfterTool']);
+                unset($result['stopAfterTool']);
                 $encoded = json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                 $history[] = ['role' => 'tool', 'toolCallId' => $id, 'toolName' => $name, 'isError' => empty($result['ok']), 'content' => $encoded === false ? '{"ok":false,"data":{"error":"Tool result could not be encoded."}}' : $encoded];
                 if (empty($result['ok'])) $history[] = ['role' => 'user', 'content' => $recoverableInputError
                     ? 'The tool rejected its input. Correct the arguments using the tool schema and available conversation or attachment context, then continue. Do not repeat the same invalid arguments.'
                     : 'A tool call failed. Do not call that tool again during this run, even with different arguments. Continue with other available evidence, ask only for information still needed, or explain the limitation briefly.'];
                 $callsMade++;
+                if ($stopAfterTool) {
+                    return [
+                        'text' => '',
+                        'completion' => $response,
+                        'messages' => $history,
+                        'iterations' => $iteration,
+                        'toolCalls' => $callsMade,
+                        'totalTokens' => $tokensUsed + $toolTokensUsed,
+                        'estimatedCostUsd' => $costKnown && $toolCostKnown ? $estimatedCostUsd + $toolEstimatedCostUsd : null,
+                        'terminated' => true,
+                    ];
+                }
             }
         }
         throw new RuntimeException('Agent execution reached its model-iteration limit without a final response.');

@@ -90,6 +90,7 @@ return function (Router $r): void {
 
     // Inbox debugging
     $r->get('/inbox/debug', [InboxController::class, 'debug']);
+    $r->get('/inbox/conversations/{id}/debug', [InboxController::class, 'conversationDebug']);
     $r->get('/inbox/profile', [InboxController::class, 'profile']);
     $r->patch('/inbox/profile', [InboxController::class, 'updateProfile']);
 

@@ -17,7 +17,7 @@ final class InboxController
         $channel = (string) $req->q('channel', '');
         $q = trim((string) $req->q('q', ''));
         $priority = (string) $req->q('priority', '');
-        $limit = min(200, Validator::int($req->q('limit'), 100));
+        $limit = min($status === 'handoff' ? 500 : 200, Validator::int($req->q('limit'), 100));
 
         $where = ['c.tenant_id = :t'];
         $params = ['t' => $tenantId];
@@ -27,6 +27,8 @@ final class InboxController
             $params['st'] = $status;
             $params['rs'] = 'resolved';
         }
+        if ($status === 'handoff') $where[] = 'c.handoff = 1';
+        if ($status === 'unread') $where[] = 'c.unread_count > 0';
         if (in_array($channel, ['whatsapp', 'messenger'], true)) {
             $where[] = 'c.channel = :ch';
             $params['ch'] = $channel;
@@ -162,6 +164,104 @@ final class InboxController
                     'message' => (string) ($input['message'] ?? $output['message'] ?? ''),
                     'error' => (string) ($output['error'] ?? ''),
                     'latencyMs' => (int) ($event['latency_ms'] ?? 0),
+                ];
+            }
+        }
+
+        usort($entries, static fn(array $a, array $b): int => strcmp((string) ($a['_sortAt'] ?? ''), (string) ($b['_sortAt'] ?? '')));
+        foreach ($entries as &$entry) unset($entry['_sortAt']);
+        unset($entry);
+        Response::json(['entries' => array_values($entries)]);
+    }
+
+    public static function conversationDebug(Request $req): void
+    {
+        $ctx = $req->auth;
+        $tenantId = $ctx->requireTenantId($req);
+        $conversation = self::findConversation($tenantId, $req->params['id']);
+        $runs = Database::fetchAll(
+            'SELECT id, status, decision, confidence, latency_ms, error_message, plan, created_at
+             FROM orchestration_runs
+             WHERE tenant_id = :t AND conversation_id = :c
+             ORDER BY created_at DESC LIMIT 25',
+            ['t' => $tenantId, 'c' => $conversation['id']],
+        );
+
+        $entries = [];
+        $runIds = array_column($runs, 'id');
+        foreach ($runs as $run) {
+            $plan = AgentTrace::redact(Database::decodeJson($run['plan'] ?? null) ?: []);
+            $entries[] = [
+                '_sortAt' => (string) $run['created_at'],
+                'id' => 'run-' . $run['id'],
+                'at' => Util::ts($run['created_at']),
+                'runId' => (string) $run['id'],
+                'stage' => 'orchestration',
+                'status' => (string) ($run['status'] ?? 'running'),
+                'decision' => (string) ($run['decision'] ?? ''),
+                'confidence' => isset($run['confidence']) ? (float) $run['confidence'] : null,
+                'message' => trim((string) ($run['error_message'] ?? '')) !== '' ? 'Orchestration failed.' : 'Orchestration run.',
+                'error' => (string) ($run['error_message'] ?? ''),
+                'latencyMs' => (int) ($run['latency_ms'] ?? 0),
+                'plan' => $plan,
+            ];
+            foreach ((array) ($plan['toolCalls'] ?? []) as $index => $call) {
+                if (!is_array($call)) continue;
+                $entries[] = [
+                    '_sortAt' => (string) $run['created_at'],
+                    'id' => 'run-call-' . $run['id'] . '-' . $index,
+                    'at' => Util::ts($run['created_at']),
+                    'runId' => (string) $run['id'],
+                    'stage' => 'tool_call',
+                    'status' => !empty($call['ok']) ? 'completed' : 'failed',
+                    'agentId' => 'primary_conversation_agent',
+                    'toolName' => (string) ($call['name'] ?? ''),
+                    'message' => (string) ($call['result']['message'] ?? ''),
+                    'error' => (string) ($call['result']['error'] ?? ''),
+                    'input' => $call['arguments'] ?? null,
+                    'output' => $call['result'] ?? null,
+                ];
+            }
+        }
+
+        if ($runIds) {
+            $marks = [];
+            $params = ['t' => $tenantId];
+            foreach ($runIds as $index => $runId) {
+                $marks[] = ':run' . $index;
+                $params['run' . $index] = $runId;
+            }
+            $events = Database::fetchAll(
+                'SELECT id, orchestration_run_id, agent_id, tool_name, status, input, output, latency_ms, created_at
+                 FROM agent_runs
+                 WHERE tenant_id = :t AND orchestration_run_id IN (' . implode(',', $marks) . ')
+                 ORDER BY created_at DESC LIMIT 500',
+                $params,
+            );
+            foreach ($events as $event) {
+                $input = AgentTrace::redact(Database::decodeJson($event['input'] ?? null) ?: []);
+                $output = AgentTrace::redact(Database::decodeJson($event['output'] ?? null) ?: []);
+                $entries[] = [
+                    '_sortAt' => (string) $event['created_at'],
+                    'id' => 'event-' . $event['id'],
+                    'at' => Util::ts($event['created_at']),
+                    'runId' => (string) $event['orchestration_run_id'],
+                    'stage' => (string) ($input['stage'] ?? 'agent'),
+                    'status' => (string) ($event['status'] ?? 'completed'),
+                    'agentId' => (string) ($event['agent_id'] ?? ''),
+                    'toolName' => (string) ($event['tool_name'] ?? ''),
+                    'message' => (string) ($input['message'] ?? $output['message'] ?? ''),
+                    'error' => (string) ($output['error'] ?? ''),
+                    'latencyMs' => (int) ($event['latency_ms'] ?? 0),
+                    'iteration' => $input['iteration'] ?? null,
+                    'availableTools' => $input['availableTools'] ?? [],
+                    'input' => $input['input'] ?? null,
+                    'request' => $input['request'] ?? null,
+                    'provider' => $output['provider'] ?? null,
+                    'modelId' => $output['modelId'] ?? null,
+                    'tokenUsage' => $output['tokenUsage'] ?? [],
+                    'resultSummary' => $output['resultSummary'] ?? null,
+                    'output' => $output['output'] ?? null,
                 ];
             }
         }
@@ -381,6 +481,9 @@ final class InboxController
             // Sending a manual reply implies the agent is under human control now.
             Database::update('conversations', [
                 'ai_status' => 'human_controlled',
+                'handoff' => 1,
+                'status' => 'needs_human',
+                'handover_reason' => $conv['handover_reason'] ?: 'Staff takeover',
                 'last_message_preview' => mb_substr($text, 0, 250),
                 'last_message_at' => Database::now(),
                 'unread_count' => 0,
@@ -527,7 +630,8 @@ final class InboxController
             'ai_status' => $valid[$action],
             'status' => $action === 'takeover' ? 'needs_human' : ($action === 'release' ? 'ai_handling' : $conv['status']),
             'assigned_staff_id' => $action === 'takeover' ? $ctx->userId() : ($action === 'release' ? null : $conv['assigned_staff_id']),
-            'handover_reason' => $action === 'takeover' ? 'Staff takeover' : $conv['handover_reason'],
+            'handoff' => $action === 'takeover' ? 1 : ($action === 'release' ? 0 : (int) ($conv['handoff'] ?? 0)),
+            'handover_reason' => $action === 'takeover' ? 'Staff takeover' : ($action === 'release' ? null : $conv['handover_reason']),
             'last_message_at' => Database::now(),
         ], 'id = :id', ['id' => $conv['id']]);
 
@@ -724,6 +828,7 @@ final class InboxController
             'status' => $c['status'],
             'priority' => $c['priority'],
             'aiStatus' => $c['ai_status'],
+            'handoff' => !empty($c['handoff']),
             'isAiProcessing' => !empty($c['ai_processing_token']),
             'handoverReason' => $c['handover_reason'],
             'unreadCount' => (int) $c['unread_count'],

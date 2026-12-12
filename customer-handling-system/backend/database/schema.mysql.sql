@@ -535,6 +535,7 @@ CREATE TABLE conversations (
   assigned_team_id     VARCHAR(36) NULL,
   priority             ENUM('urgent','high','medium','low') NOT NULL DEFAULT 'medium',
   ai_status            ENUM('active','paused','human_controlled') NOT NULL DEFAULT 'active',
+  handoff              TINYINT(1) NOT NULL DEFAULT 0,
   handover_reason      VARCHAR(255) NULL,
   unread_count         INT UNSIGNED NOT NULL DEFAULT 0,
   tags                 JSON NULL,

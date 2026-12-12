@@ -101,7 +101,7 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
     setIsCannedDropdownOpen(false);
   };
 
-  const isHumanControlled = conversation.aiStatus === 'human_controlled';
+  const isHumanControlled = conversation.aiStatus === 'human_controlled' && !conversation.handoff;
   const isWhatsApp = conversation.channel === 'whatsapp';
 
   return (
@@ -139,12 +139,24 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
         {/* Right: Keep action buttons (search button removed) */}
         <div className="flex items-center gap-1.5 shrink-0">
           {/* Take Over / Return to AI Toggle */}
-          {isHumanControlled ? (
+          {conversation.handoff ? (
             <button
               type="button"
               onClick={onReturnControlToAi}
-              className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100 flex items-center gap-1.5 transition-colors"
+              className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-ui-card text-ui-primary border border-ui-border-strong hover:bg-ui-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 flex items-center gap-1.5 transition-colors"
+              title="Release conversation to AI"
+              aria-label="Release conversation to AI"
+            >
+              <Bot className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Release to AI</span>
+            </button>
+          ) : isHumanControlled ? (
+            <button
+              type="button"
+              onClick={onReturnControlToAi}
+              className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-ui-card text-ui-primary border border-ui-border-strong hover:bg-ui-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 flex items-center gap-1.5 transition-colors"
               title="Return control to AI agent"
+              aria-label="Return control to AI agent"
             >
               <Bot className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Return to AI</span>
@@ -153,8 +165,9 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
             <button
               type="button"
               onClick={onTakeoverFromAi}
-              className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 text-white hover:bg-slate-800 flex items-center gap-1.5 transition-colors"
+              className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 text-white hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 flex items-center gap-1.5 transition-colors"
               title="Take over conversation from AI"
+              aria-label="Take over conversation from AI"
             >
               <UserCheck className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Take Over</span>

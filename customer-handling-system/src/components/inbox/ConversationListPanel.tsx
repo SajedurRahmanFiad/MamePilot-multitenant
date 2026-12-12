@@ -8,10 +8,12 @@ import {
   Search,
   User,
   Filter,
+  Radio,
 } from 'lucide-react';
 
 interface ConversationListPanelProps {
   conversations: Conversation[];
+  countConversations?: Conversation[];
   selectedId: string;
   onSelectConversation: (id: string) => void;
   activeFilter: ConversationFilter;
@@ -25,12 +27,15 @@ interface ConversationListPanelProps {
 
 const FILTER_TABS: Array<{ id: ConversationFilter; label: string }> = [
   { id: 'all', label: 'All' },
+  { id: 'unread', label: 'All unread' },
+  { id: 'handoff', label: 'Need Attention' },
   { id: 'needs_human', label: 'Needs human' },
   { id: 'ai_handling', label: 'AI handling' },
 ];
 
 export const ConversationListPanel: React.FC<ConversationListPanelProps> = ({
   conversations,
+  countConversations,
   selectedId,
   onSelectConversation,
   activeFilter,
@@ -43,17 +48,22 @@ export const ConversationListPanel: React.FC<ConversationListPanelProps> = ({
 }) => {
   // Count items by filter
   const getCount = (filter: ConversationFilter) => {
+    const countRows = countConversations ?? conversations;
     switch (filter) {
       case 'all':
-        return conversations.length;
+        return countRows.length;
+      case 'unread':
+        return countRows.filter((c) => c.unreadCount > 0).length;
+      case 'handoff':
+        return countRows.filter((c) => c.handoff).length;
       case 'unassigned':
-        return conversations.filter((c) => !c.assignedStaff && c.status !== 'resolved').length;
+        return countRows.filter((c) => !c.assignedStaff && c.status !== 'resolved').length;
       case 'needs_human':
-        return conversations.filter((c) => c.status === 'needs_human').length;
+        return countRows.filter((c) => c.status === 'needs_human').length;
       case 'ai_handling':
-        return conversations.filter((c) => c.status === 'ai_handling').length;
+        return countRows.filter((c) => c.status === 'ai_handling').length;
       case 'resolved':
-        return conversations.filter((c) => c.status === 'resolved').length;
+        return countRows.filter((c) => c.status === 'resolved').length;
       default:
         return 0;
     }
@@ -79,13 +89,14 @@ export const ConversationListPanel: React.FC<ConversationListPanelProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
+            aria-label="Search conversations"
             placeholder="Search conversations..."
             className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-900 focus:bg-white text-slate-900 placeholder:text-slate-400 transition-all"
           />
         </div>
 
         {/* Filter Tabs Horizontal Scroll */}
-        <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-none">
+        <div className="flex flex-wrap items-center gap-1">
           {FILTER_TABS.map((tab) => {
             const count = getCount(tab.id);
             const isActive = activeFilter === tab.id;
@@ -95,7 +106,8 @@ export const ConversationListPanel: React.FC<ConversationListPanelProps> = ({
                 key={tab.id}
                 type="button"
                 onClick={() => onChangeFilter(tab.id)}
-                className={`px-2 py-1 text-xs font-semibold rounded-lg shrink-0 flex items-center gap-1 transition-colors ${
+                aria-pressed={isActive}
+                className={`px-2 py-1 text-xs font-semibold rounded-lg shrink-0 flex items-center gap-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 ${
                   isActive
                     ? 'bg-slate-900 text-white shadow-xs'
                     : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
@@ -130,7 +142,7 @@ export const ConversationListPanel: React.FC<ConversationListPanelProps> = ({
                 type="button"
                 onClick={() => onChangeChannelFilter(isActive ? null : channel.id)}
                 aria-pressed={isActive}
-                className={`flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-semibold rounded-lg border transition-colors ${
+                className={`flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs font-semibold rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 ${
                   isActive
                     ? 'bg-slate-900 text-white border-slate-900'
                     : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -226,7 +238,16 @@ export const ConversationListPanel: React.FC<ConversationListPanelProps> = ({
                 <div className="flex-1 min-w-0 flex flex-col gap-1">
                   {/* Top line: Name, when last message was sent/received, unread count */}
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-slate-900 truncate">
+                    <span className="text-xs font-bold text-slate-900 truncate flex items-center gap-1.5">
+                      {conv.handoff && (
+                        <span className="inline-flex items-center gap-1">
+                          <Radio
+                            className="w-3.5 h-3.5 text-[var(--color-feedback-error-icon)] shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span className="sr-only">Human handoff active</span>
+                        </span>
+                      )}
                       {conv.customer.name}
                     </span>
 

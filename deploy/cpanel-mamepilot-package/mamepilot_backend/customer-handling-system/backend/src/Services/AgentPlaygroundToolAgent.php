@@ -27,6 +27,21 @@ final class AgentPlaygroundToolAgent
         return 'agent-' . substr(hash('sha256', $tenantId . ':' . $conversationId . ':' . $requestScope . ':' . $toolName), 0, 48);
     }
 
+    private static function activateConversationHandoff(string $tenantId, string $conversationId, string $reason): bool
+    {
+        $updated = Database::run(
+            "UPDATE conversations
+             SET handoff = 1, ai_status = 'human_controlled', status = 'needs_human', handover_reason = :reason
+             WHERE id = :id AND tenant_id = :t AND handoff = 0",
+            ['reason' => mb_substr(trim($reason) ?: 'The agent requested staff review.', 0, 255), 'id' => $conversationId, 't' => $tenantId],
+        );
+        if ($updated->rowCount() > 0) return true;
+        if (!Database::fetchOne('SELECT id FROM conversations WHERE id = :id AND tenant_id = :t', ['id' => $conversationId, 't' => $tenantId])) {
+            throw new RuntimeException('Live conversation was not found while activating handoff.');
+        }
+        return false;
+    }
+
     /** Live channel entry point: persists a bounded run and routes every turn through the shared loop. */
     public static function runLive(string $tenantId, array $conversation, array $customer, string $text, string $inboundId, array $context, string $mode): array
     {
@@ -115,6 +130,9 @@ final class AgentPlaygroundToolAgent
                 if (($call['name'] ?? '') !== 'search_business_knowledge' || empty($call['ok'])) continue;
                 foreach ((array) ($call['result']['sources'] ?? []) as $source) if (is_array($source)) $sources[] = $source + ['sourceType' => 'knowledge'];
             }
+            $handoffActivated = $handover !== null
+                ? self::activateConversationHandoff($tenantId, (string) $conversation['id'], $handover)
+                : false;
             Database::update('orchestration_runs', [
                 'plan' => Database::json(['engine' => 'shared-tool-loop-v1', 'iterations' => $modelCalls, 'toolCalls' => $calls, 'usage' => ['inputTokens' => $tokenTotals['inputTokens'], 'outputTokens' => $tokenTotals['outputTokens'], 'totalTokens' => (int) ($result['totalTokens'] ?? 0), 'estimatedCostUsd' => $result['estimatedCostUsd'] ?? null]]),
                 'latency_ms' => (int) round((microtime(true) - $started) * 1000),
@@ -126,6 +144,7 @@ final class AgentPlaygroundToolAgent
                 'recentMessages' => $history,
                 'specialistInstructions' => [], 'specialistOutputs' => [], 'gaps' => [],
                 'handover' => $handover,
+                'handoffActivated' => $handoffActivated,
                 'plan' => ['engine' => 'shared-tool-loop-v1', 'plannerError' => null, 'taskGraph' => ['response_requirements' => ['needs_human_handover' => $handover !== null]]],
                 'agentExecution' => true,
             ];
@@ -324,6 +343,10 @@ final class AgentPlaygroundToolAgent
                             ? "The {$toolName} tool rejected its input before execution."
                             : "The {$toolName} tool could not complete."),
                 ]);
+                $handoffRequired = ($toolName === 'handover_to_human' && !empty($result['ok']))
+                    || in_array((string) ($result['data']['code'] ?? ''), ['write_authorization_required', 'approval_required'], true)
+                    || !empty($result['data']['handoff_text']);
+                if (!$isPlaygroundConversation && $handoffRequired) $result['stopAfterTool'] = true;
                 return $result;
             },
                 $limits,
@@ -362,6 +385,7 @@ final class AgentPlaygroundToolAgent
             'toolCalls' => $executedCalls,
             'sources' => AgentTrace::redact($sources),
             'handover' => $handover,
+            'terminated' => !empty($engine['terminated']),
             'systemPrompt' => (string) ($messages[0]['content'] ?? ''),
             'iterations' => (int) ($engine['iterations'] ?? 0),
             'totalTokens' => (int) ($engine['totalTokens'] ?? 0),
@@ -539,7 +563,7 @@ final class AgentPlaygroundToolAgent
         }
         $tools[] = [
             'name' => 'handover_to_human',
-            'description' => 'Request human staff review when the customer explicitly asks for a person, a configured handover rule applies, or the request cannot be safely resolved.',
+            'description' => 'Escalate this conversation to staff when the customer asks for a person or the request needs human review. In live inbox conversations, this activates persistent handoff and blocks further AI replies until staff releases the conversation to AI.',
             'parameters' => ['type' => 'object', 'properties' => ['reason' => ['type' => 'string', 'maxLength' => 500]], 'required' => ['reason']],
         ];
         return $tools;

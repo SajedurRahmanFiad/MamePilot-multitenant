@@ -5198,6 +5198,10 @@ CALL sp_add_col('ch_customer_orders', 'notes', 'TEXT NULL');
 -- @keep-data-backfill
 CALL sp_add_col('customer_orders', 'notes', 'TEXT NULL');
 
+-- Migration: 2026-12-12_inbox_conversation_handoff.sql
+-- Persist inbox handoff state without changing existing conversations.
+CALL sp_add_col('ch_conversations', 'handoff', 'TINYINT(1) NOT NULL DEFAULT 0');
+
 DROP VIEW IF EXISTS orders_with_customer_creator;
 
 CREATE VIEW orders_with_customer_creator AS

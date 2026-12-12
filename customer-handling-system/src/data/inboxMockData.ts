@@ -33,6 +33,7 @@ export const INITIAL_CONVERSATIONS: Conversation[] = [
     priority: 'urgent',
     tags: ['Return Dispute', 'Chattogram', 'Damaged Item'],
     aiStatus: 'human_controlled',
+    handoff: true,
     handoverReason: 'Policy Rule #4: Defective item return escalation required staff review',
     retrievedSources: [
       {
@@ -82,6 +83,7 @@ export const INITIAL_CONVERSATIONS: Conversation[] = [
     priority: 'high',
     tags: ['Payment Dispute', 'bKash', 'VIP'],
     aiStatus: 'human_controlled',
+    handoff: true,
     handoverReason: 'Transaction ID mismatch: bKash verification needs manual portal lookup',
     retrievedSources: [
       {
@@ -124,6 +126,7 @@ export const INITIAL_CONVERSATIONS: Conversation[] = [
     priority: 'low',
     tags: ['Product Availability', 'Inquiry'],
     aiStatus: 'active',
+    handoff: false,
     handoverReason: null,
     retrievedSources: [
       {
@@ -160,6 +163,7 @@ export const INITIAL_CONVERSATIONS: Conversation[] = [
     priority: 'high',
     tags: ['B2B Bulk', 'Wholesale', 'Sylhet'],
     aiStatus: 'human_controlled',
+    handoff: true,
     handoverReason: 'B2B bulk pricing rule: Volume > 20 units escalated to Sales',
     retrievedSources: [
       {
@@ -195,6 +199,7 @@ export const INITIAL_CONVERSATIONS: Conversation[] = [
     priority: 'medium',
     tags: ['Voice Note', 'Clarification'],
     aiStatus: 'active',
+    handoff: false,
     handoverReason: 'Unclear audio: AI asked for 1 short text clarification',
     retrievedSources: [
       {
@@ -230,6 +235,7 @@ export const INITIAL_CONVERSATIONS: Conversation[] = [
     priority: 'low',
     tags: ['Resolved', 'COD Inquiry'],
     aiStatus: 'active',
+    handoff: false,
     handoverReason: null,
     retrievedSources: [
       {
@@ -265,6 +271,7 @@ export const INITIAL_CONVERSATIONS: Conversation[] = [
     priority: 'low',
     tags: ['Gift Pack', 'VIP'],
     aiStatus: 'active',
+    handoff: false,
     handoverReason: null,
     retrievedSources: [
       {
