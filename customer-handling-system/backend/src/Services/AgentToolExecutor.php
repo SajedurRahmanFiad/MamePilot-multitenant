@@ -20,7 +20,7 @@ final class AgentToolExecutor
         'get_business_settings' => ['label' => 'Get business settings', 'description' => 'Read business identity, public contact, and support hours.'],
         'upsert_customer' => ['label' => 'Resolve or save customer', 'description' => 'Resolve by tenant-scoped phone identity, then create or update the matching customer with explicitly verified fields. Prefer this for order flows and when a create-only operation reports a duplicate. The server normalizes supported Bangladesh phone formats to local 11-digit form.'],
         'create_customer' => ['label' => 'Create customer', 'description' => 'Create-only compatibility tool. If the phone already exists, returns the existing customer ID without changing it; continue with upsert_customer to save explicitly provided fields. Prefer upsert_customer for customer resolution and order flows. Requires name, Bangladesh mobile number, and delivery address.'],
-        'place_order' => ['label' => 'Place order', 'description' => 'Resolve or create the customer from the required name, Bangladesh mobile number, and delivery address, then create or edit an order from verified products and quantities. items is the complete desired order list: existing quantities are replaced and omitted products are removed. Use order_reference to target a specific order, or omit it to edit the current appendable order. Set status to cancelled with order_reference and phone to cancel an order; courier-assigned or later stages return a human-handoff result instead. Accept a verified shipping_cost with an optional shipping_zone or published policy quote; use lookup_delivery_options first when a delivery charge applies. The server normalizes supported phone formats, calculates current prices and totals, and returns action created, updated, cancelled, replayed, or handoff.'],
+        'place_order' => ['label' => 'Place order', 'description' => 'Resolve or create the customer from the required name, Bangladesh mobile number, and delivery address, then create or edit an order from verified products and quantities. items is the complete desired order list: existing quantities are replaced and omitted products are removed. Use order_reference to target a specific order, or omit it to edit the current appendable order. Set status to cancelled with order_reference and phone to cancel an order; courier-assigned or later stages return a human-handoff result instead. Add optional notes to save customer instructions or order details. Accept a verified shipping_cost with an optional shipping_zone or published policy quote; use lookup_delivery_options first when a delivery charge applies. The server normalizes supported phone formats, calculates current prices and totals, and returns action created, updated, cancelled, replayed, or handoff.'],
         'create_order' => ['label' => 'Create order', 'description' => 'Create an order for an existing tenant customer from verified product IDs and quantities. The server validates current stock and prices and calculates totals. Delivery coverage and fees are checked separately against tenant delivery policies; a configured zone is not required to persist the order.'],
         'update_order' => ['label' => 'Update order', 'description' => 'Apply explicitly requested changes to an active order owned by the current tenant and customer; server verifies and recalculates all item totals.'],
     ];
@@ -143,7 +143,7 @@ final class AgentToolExecutor
             'lookup_delivery_options' => ['type' => 'object', 'properties' => ['location' => ['type' => 'string']], 'required' => []],
             'upsert_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string'], 'phone' => ['type' => 'string'], 'email' => ['type' => 'string'], 'city' => ['type' => 'string'], 'delivery_address' => ['type' => 'string'], 'channel' => ['type' => 'string'], 'language' => ['type' => 'string'], 'memory_notes' => ['type' => 'string'], 'tags' => ['type' => 'array', 'items' => ['type' => 'string']]], 'required' => []],
             'create_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer name'], 'phone' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required Bangladesh mobile number; the server normalizes supported formats to local 11-digit form'], 'address' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer delivery address']], 'required' => ['name', 'phone', 'address']],
-            'place_order' => ['type' => 'object', 'properties' => ['order_reference' => ['type' => 'string', 'maxLength' => 100, 'description' => 'Existing order ID or order number. Required for cancellation; optional for item edits'], 'status' => ['type' => 'string', 'enum' => ['cancelled'], 'description' => 'Set to cancelled to cancel an existing order. Courier-assigned or later stages require human handoff.'], 'name' => ['type' => 'string', 'description' => 'Customer name, omitted when available in the conversation profile'], 'phone' => ['type' => 'string', 'description' => 'Bangladesh mobile number, omitted when available in the conversation profile'], 'delivery_address' => ['type' => 'string', 'description' => 'Delivery address, omitted when available in the conversation profile'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or locality for separate delivery-policy validation'], 'shipping_cost' => ['type' => 'number', 'minimum' => 0, 'description' => 'Verified delivery fee from lookup_delivery_options or published delivery policy; omit or use 0 when no fee applies'], 'shipping_zone' => ['type' => 'string', 'maxLength' => 120, 'description' => 'Configured delivery zone matching the shipping fee, when available'], 'shipping_policy_source_id' => ['type' => 'string', 'maxLength' => 100, 'description' => 'Published policy or FAQ ID supporting a non-standard shipping fee'], 'shipping_policy_quote' => ['type' => 'string', 'maxLength' => 500, 'description' => 'Exact published quote containing the shipping fee'], 'items' => ['type' => 'array', 'description' => 'Complete desired order item list for create/edit calls. Existing quantities are replaced and products omitted from this list are removed. Omit for cancellation.', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity']], 'maxItems' => 20]], 'required' => ['phone']],
+            'place_order' => ['type' => 'object', 'properties' => ['order_reference' => ['type' => 'string', 'maxLength' => 100, 'description' => 'Existing order ID or order number. Required for cancellation; optional for item edits'], 'status' => ['type' => 'string', 'enum' => ['cancelled'], 'description' => 'Set to cancelled to cancel an existing order. Courier-assigned or later stages require human handoff.'], 'name' => ['type' => 'string', 'description' => 'Customer name, omitted when available in the conversation profile'], 'phone' => ['type' => 'string', 'description' => 'Bangladesh mobile number, omitted when available in the conversation profile'], 'delivery_address' => ['type' => 'string', 'description' => 'Delivery address, omitted when available in the conversation profile'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or locality for separate delivery-policy validation'], 'notes' => ['type' => 'string', 'maxLength' => 2000, 'description' => 'Optional order note for customer instructions or important delivery details'], 'shipping_cost' => ['type' => 'number', 'minimum' => 0, 'description' => 'Verified delivery fee from lookup_delivery_options or published delivery policy; omit or use 0 when no fee applies'], 'shipping_zone' => ['type' => 'string', 'maxLength' => 120, 'description' => 'Configured delivery zone matching the shipping fee, when available'], 'shipping_policy_source_id' => ['type' => 'string', 'maxLength' => 100, 'description' => 'Published policy or FAQ ID supporting a non-standard shipping fee'], 'shipping_policy_quote' => ['type' => 'string', 'maxLength' => 500, 'description' => 'Exact published quote containing the shipping fee'], 'items' => ['type' => 'array', 'description' => 'Complete desired order item list for create/edit calls. Existing quantities are replaced and products omitted from this list are removed. Omit for cancellation.', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity']], 'maxItems' => 20]], 'required' => ['phone']],
             'create_order' => ['type' => 'object', 'properties' => ['customer_id' => ['type' => 'string', 'description' => 'Existing tenant customer ID'], 'items' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity'], 'maxItems' => 20], 'description' => 'Products and quantities only. Current prices and totals are calculated by the backend.'], 'delivery_address' => ['type' => 'string', 'description' => 'Optional new delivery address; existing customer address is used when omitted'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or delivery zone; profile location/address is used when available']], 'required' => ['customer_id', 'items']],
             'update_order' => ['type' => 'object', 'properties' => ['order_reference' => ['type' => 'string'], 'customer_name' => ['type' => 'string'], 'customer_phone' => ['type' => 'string'], 'customer_email' => ['type' => 'string'], 'delivery_address' => ['type' => 'string'], 'items' => ['type' => 'array', 'description' => 'Complete desired order item list; omitted products are removed.', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string'], 'quantity' => ['type' => 'integer']], 'required' => ['product_id', 'quantity']]], 'items_to_add' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string'], 'quantity' => ['type' => 'integer']], 'required' => ['product_id', 'quantity']]], 'shipping_cost' => ['type' => 'number'], 'shipping_zone' => ['type' => 'string'], 'shipping_policy_source_id' => ['type' => 'string'], 'shipping_policy_quote' => ['type' => 'string'], 'idempotency_key' => ['type' => 'string']], 'required' => ['order_reference', 'idempotency_key']],
             default => ['type' => 'object', 'properties' => [], 'required' => []],
@@ -170,7 +170,7 @@ final class AgentToolExecutor
             $value = preg_replace('/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i', '[email]', $value) ?? $value;
             $input[$key] = preg_replace('/(?:\+?\d[\d\s().-]{7,}\d)/', '[phone]', $value) ?? $value;
         }
-        foreach (['phone', 'customer_phone', 'email', 'customer_email', 'name', 'customer_name', 'delivery_address', 'address', 'memory_notes', 'profile_summary', 'interested_products'] as $key) if (array_key_exists($key, $input)) $input[$key] = str_contains($key, 'phone') ? self::maskPhone((string) $input[$key]) : '[' . $key . ' redacted]';
+        foreach (['phone', 'customer_phone', 'email', 'customer_email', 'name', 'customer_name', 'delivery_address', 'address', 'memory_notes', 'notes', 'profile_summary', 'interested_products'] as $key) if (array_key_exists($key, $input)) $input[$key] = str_contains($key, 'phone') ? self::maskPhone((string) $input[$key]) : '[' . $key . ' redacted]';
         return $input;
     }
 
@@ -490,9 +490,9 @@ final class AgentToolExecutor
 
     private static function validatePlaceOrderInput(array $input): array
     {
-        $allowed = ['order_reference', 'status', 'name', 'phone', 'email', 'city', 'delivery_address', 'delivery_location', 'channel', 'language', 'items', 'idempotency_key', 'shipping_cost', 'shipping_zone', 'shipping_policy_source_id', 'shipping_policy_quote'];
+        $allowed = ['order_reference', 'status', 'name', 'phone', 'email', 'city', 'delivery_address', 'delivery_location', 'notes', 'channel', 'language', 'items', 'idempotency_key', 'shipping_cost', 'shipping_zone', 'shipping_policy_source_id', 'shipping_policy_quote'];
         $out = array_intersect_key($input, array_fill_keys($allowed, true));
-        foreach (['order_reference' => 100, 'name' => 160, 'phone' => 32, 'email' => 160, 'city' => 120, 'delivery_address' => 1000, 'delivery_location' => 120, 'channel' => 24, 'language' => 24, 'idempotency_key' => 96, 'shipping_zone' => 120, 'shipping_policy_source_id' => 100, 'shipping_policy_quote' => 500] as $key => $max) {
+        foreach (['order_reference' => 100, 'name' => 160, 'phone' => 32, 'email' => 160, 'city' => 120, 'delivery_address' => 1000, 'delivery_location' => 120, 'notes' => 2000, 'channel' => 24, 'language' => 24, 'idempotency_key' => 96, 'shipping_zone' => 120, 'shipping_policy_source_id' => 100, 'shipping_policy_quote' => 500] as $key => $max) {
             if (isset($out[$key]) && (!is_string($out[$key]) || mb_strlen(trim($out[$key])) > $max)) throw new InvalidArgumentException("{$key} is invalid or too long");
             if (isset($out[$key])) $out[$key] = trim($out[$key]);
         }
@@ -756,7 +756,7 @@ final class AgentToolExecutor
                 $summary = implode(', ', array_map(static fn($productId, $quantity) => $quantity . ' x ' . $products[$productId]['name'], array_keys($quantities), array_values($quantities)));
                 $firstId = (string) $firstProduct['id'];
                 $firstQuantity = (int) $quantities[$firstId];
-                Database::insert('customer_orders', ['id' => $orderId, 'tenant_id' => $tenantId, 'customer_id' => $customer['id'], 'order_number' => $number, 'external_order_id' => $number, 'items' => mb_substr($summary, 0, 255), 'amount' => $total, 'product_id' => $firstId, 'quantity' => $firstQuantity, 'subtotal' => $subtotal, 'shipping_cost' => $shipping, 'total_amount' => $total, 'delivery_address' => trim((string) ($input['delivery_address'] ?? '')), 'timezone' => $timezone, 'currency_code' => (string) $firstProduct['currency'], 'idempotency_key' => $key, 'status' => 'confirmed', 'ordered_at' => $orderedAt]);
+                Database::insert('customer_orders', ['id' => $orderId, 'tenant_id' => $tenantId, 'customer_id' => $customer['id'], 'order_number' => $number, 'external_order_id' => $number, 'items' => mb_substr($summary, 0, 255), 'amount' => $total, 'product_id' => $firstId, 'quantity' => $firstQuantity, 'subtotal' => $subtotal, 'shipping_cost' => $shipping, 'total_amount' => $total, 'delivery_address' => trim((string) ($input['delivery_address'] ?? '')), 'notes' => trim((string) ($input['notes'] ?? '')) !== '' ? trim((string) $input['notes']) : null, 'timezone' => $timezone, 'currency_code' => (string) $firstProduct['currency'], 'idempotency_key' => $key, 'status' => 'confirmed', 'ordered_at' => $orderedAt]);
                 foreach ($quantities as $productId => $quantity) {
                     $product = $products[$productId];
                     $unit = !empty($product['mamepilot_product_id']) ? (float) $product['price'] : ((float) ($product['discounted_price'] ?? 0) > 0 ? (float) $product['discounted_price'] : (float) $product['price']);
@@ -842,7 +842,7 @@ final class AgentToolExecutor
         return $result;
     }
 
-    private static function editExistingOrder(string $tenantId, string $customerId, array $items, string $idempotencyKey, bool $dryRun = false, array $shippingInput = [], ?string $orderReference = null): ?array
+    private static function editExistingOrder(string $tenantId, string $customerId, array $items, string $idempotencyKey, bool $dryRun = false, array $shippingInput = [], ?string $orderReference = null, array $orderInput = []): ?array
     {
         $orderId = $orderReference;
         if ($orderId === null || trim($orderId) === '') {
@@ -859,6 +859,7 @@ final class AgentToolExecutor
         foreach (['shipping_cost', 'shipping_zone', 'shipping_policy_source_id', 'shipping_policy_quote'] as $field) {
             if (array_key_exists($field, $shippingInput) && $shippingInput[$field] !== null && $shippingInput[$field] !== '') $update[$field] = $shippingInput[$field];
         }
+        if (array_key_exists('notes', $orderInput)) $update['notes'] = $orderInput['notes'];
         return self::updateOrder($tenantId, $customerId, $update, $dryRun);
     }
 
@@ -991,7 +992,8 @@ final class AgentToolExecutor
                 $key,
                 $dryRun,
                 $shippingInput,
-                trim((string) ($input['order_reference'] ?? '')) ?: null
+                trim((string) ($input['order_reference'] ?? '')) ?: null,
+                array_intersect_key($input, ['notes' => true])
             );
             if ($edited !== null) return ['customer' => $customer, 'order' => $edited, 'updated' => true];
             $created = self::createOrder($tenantId, [
@@ -1006,6 +1008,7 @@ final class AgentToolExecutor
                 'shipping_zone' => $zoneName,
                 'shipping_policy_source_id' => $input['shipping_policy_source_id'] ?? null,
                 'shipping_policy_quote' => $input['shipping_policy_quote'] ?? null,
+                'notes' => $input['notes'] ?? null,
                 'idempotency_key' => $key,
             ], $dryRun, false);
             return ['customer' => $customer, 'order' => $created];
@@ -1111,10 +1114,10 @@ final class AgentToolExecutor
 
     private static function validateOrderUpdateInput(array $input): array
     {
-        $allowed = ['order_reference', 'customer_name', 'customer_phone', 'customer_email', 'delivery_address', 'items', 'items_to_add', 'shipping_cost', 'shipping_zone', 'shipping_policy_source_id', 'shipping_policy_quote', 'idempotency_key'];
+        $allowed = ['order_reference', 'customer_name', 'customer_phone', 'customer_email', 'delivery_address', 'notes', 'items', 'items_to_add', 'shipping_cost', 'shipping_zone', 'shipping_policy_source_id', 'shipping_policy_quote', 'idempotency_key'];
         $out = array_intersect_key($input, array_fill_keys($allowed, true));
-        foreach (['order_reference' => 100, 'customer_name' => 160, 'customer_phone' => 32, 'customer_email' => 160, 'delivery_address' => 1000, 'idempotency_key' => 96, 'shipping_zone' => 120, 'shipping_policy_source_id' => 100, 'shipping_policy_quote' => 500] as $field => $max) {
-            if (isset($out[$field]) && (!is_string($out[$field]) || trim($out[$field]) === '' || mb_strlen(trim($out[$field])) > $max)) throw new InvalidArgumentException("{$field} is invalid");
+        foreach (['order_reference' => 100, 'customer_name' => 160, 'customer_phone' => 32, 'customer_email' => 160, 'delivery_address' => 1000, 'notes' => 2000, 'idempotency_key' => 96, 'shipping_zone' => 120, 'shipping_policy_source_id' => 100, 'shipping_policy_quote' => 500] as $field => $max) {
+            if (isset($out[$field]) && (!is_string($out[$field]) || ($field !== 'notes' && trim($out[$field]) === '') || mb_strlen(trim($out[$field])) > $max)) throw new InvalidArgumentException("{$field} is invalid");
             if (isset($out[$field])) $out[$field] = trim($out[$field]);
         }
         if (!isset($out['order_reference'], $out['idempotency_key'])) throw new InvalidArgumentException('order_reference and idempotency_key are required');
@@ -1132,7 +1135,7 @@ final class AgentToolExecutor
             unset($line);
         }
         if (isset($out['shipping_cost']) && (!is_numeric($out['shipping_cost']) || (float) $out['shipping_cost'] < 0)) throw new InvalidArgumentException('shipping_cost must be non-negative');
-        if (!array_intersect(array_keys($out), ['customer_name', 'customer_phone', 'customer_email', 'delivery_address', 'items', 'items_to_add', 'shipping_cost'])) throw new InvalidArgumentException('At least one explicit change is required');
+        if (!array_intersect(array_keys($out), ['customer_name', 'customer_phone', 'customer_email', 'delivery_address', 'notes', 'items', 'items_to_add', 'shipping_cost'])) throw new InvalidArgumentException('At least one explicit change is required');
         return $out;
     }
 
@@ -1210,6 +1213,7 @@ final class AgentToolExecutor
         if (isset($input['customer_phone'])) $auditChanges['customer_phone'] = self::maskPhone($input['customer_phone']);
         if (isset($input['customer_email'])) $auditChanges['customer_email'] = '[email redacted]';
         if (isset($input['delivery_address'])) $auditChanges['delivery_address'] = '[address updated]';
+        if (array_key_exists('notes', $input)) $auditChanges['notes'] = '[order notes updated]';
         if ($replaceItems) $auditChanges['items_replaced'] = array_map(static fn($line) => ['product_id' => $line['product_id'], 'quantity' => $line['quantity']], $items);
         if ($added) $auditChanges['items_added'] = array_map(static fn($line) => ['product_id' => $line['product_id'], 'quantity' => $line['quantity']], $added);
         if (isset($input['shipping_cost'])) $auditChanges['shipping_cost'] = $shipping;
@@ -1231,6 +1235,7 @@ final class AgentToolExecutor
             $address = $input['delivery_address'] ?? $order['delivery_address'];
             $description = implode(', ', array_map(static fn($line) => (int) $line['quantity'] . ' x ' . $line['name'], $items));
             $orderPatch = ['items' => mb_substr($description, 0, 255), 'quantity' => array_sum(array_map(static fn($line) => (int) $line['quantity'], $items)), 'subtotal' => $subtotal, 'shipping_cost' => $shipping, 'total_amount' => $total, 'amount' => $total, 'delivery_address' => $address];
+            if (array_key_exists('notes', $input)) $orderPatch['notes'] = trim((string) $input['notes']) !== '' ? trim((string) $input['notes']) : null;
             if ($replaceItems) $orderPatch['product_id'] = $items[0]['product_id'];
             Database::update('customer_orders', $orderPatch, 'id = :o AND tenant_id = :t AND customer_id = :c', ['o' => $order['id'], 't' => $tenantId, 'c' => $customerId]);
             Database::insert('customer_order_updates', ['id' => Util::id('ou'), 'tenant_id' => $tenantId, 'order_id' => $order['id'], 'idempotency_key' => $key, 'changes' => Database::json($auditChanges), 'created_at' => Database::now()]);

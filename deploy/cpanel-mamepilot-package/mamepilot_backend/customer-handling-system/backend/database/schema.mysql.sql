@@ -458,6 +458,7 @@ CREATE TABLE customer_orders (
     shipping_cost     DECIMAL(18,2) NULL,
     total_amount      DECIMAL(18,2) NULL,
     delivery_address  TEXT NULL,
+    notes             TEXT NULL,
     timezone          VARCHAR(64) NULL,
     currency_code     VARCHAR(8) NULL,
     idempotency_key   VARCHAR(96) NULL,

@@ -27,4 +27,9 @@ $check(MamePilotService::statusForExistingOrder(['status' => 'Processing']) === 
 $check(MamePilotService::statusForExistingOrder(['status' => 'Draft']) === 'Draft', 'Updating an existing Draft order must preserve Draft.');
 $check(MamePilotService::statusForExistingOrder(null) === 'Draft', 'A new MamePilot order must start in Draft.');
 
+$syncOrderNotes = new ReflectionMethod(MamePilotService::class, 'syncOrderNotes');
+$syncOrderNotes->setAccessible(true);
+$check($syncOrderNotes->invoke(null, ['notes' => '  Leave at the gate  ']) === 'Leave at the gate', 'MamePilot order synchronization must preserve trimmed notes.');
+$check($syncOrderNotes->invoke(null, ['notes' => '   ']) === null, 'Blank order notes must not be sent to MamePilot.');
+
 echo "MamePilot order status contract passed.\n";

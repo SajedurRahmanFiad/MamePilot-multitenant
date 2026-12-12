@@ -83,6 +83,7 @@ check(is_array($placeOrder) && in_array('phone', $placeOrder['inputSchema']['req
 check(!in_array('items', $placeOrder['inputSchema']['required'] ?? [], true), 'place_order items must remain optional for status-only cancellation.');
 check(isset($placeOrder['inputSchema']['properties']['order_reference']), 'place_order must accept an explicit existing order reference.');
 check(($placeOrder['inputSchema']['properties']['status']['enum'] ?? []) === ['cancelled'], 'place_order must expose cancellation as a status action.');
+check(($placeOrder['inputSchema']['properties']['notes']['maxLength'] ?? 0) === 2000, 'place_order must expose bounded order notes.');
 check(str_contains((string) ($placeOrder['inputSchema']['properties']['items']['description'] ?? ''), 'Complete desired order item list'), 'place_order items must describe complete desired order replacement.');
 check(!in_array('total_amount', array_keys($placeOrder['inputSchema']['properties'] ?? []), true), 'The model must not submit order totals to place_order.');
 check(!in_array('shipping_cost', $placeOrder['inputSchema']['required'] ?? [], true), 'Shipping cost must remain optional for place_order.');
@@ -95,6 +96,14 @@ check($placeOrderInputValidator->invoke(null, ['shipping_cost' => 0]) === ['ship
 check($placeOrderInputValidator->invoke(null, ['shipping_cost' => 50]) === ['shipping_cost' => 50], 'Verified positive shipping must remain a valid place_order amount.');
 check($placeOrderInputValidator->invoke(null, ['order_reference' => 'ORD-4', 'items' => [['product_id' => 'p-1', 'quantity' => 3]]]) === ['order_reference' => 'ORD-4', 'items' => [['product_id' => 'p-1', 'quantity' => 3]]], 'place_order must accept an order reference and complete desired quantities.');
 check($placeOrderInputValidator->invoke(null, ['status' => 'cancelled', 'order_reference' => 'ORD-4', 'phone' => '01712345678']) === ['status' => 'cancelled', 'order_reference' => 'ORD-4', 'phone' => '01712345678'], 'place_order must accept status-only cancellation.');
+check($placeOrderInputValidator->invoke(null, ['notes' => '  Leave at the gate  ']) === ['notes' => 'Leave at the gate'], 'place_order must validate and trim order notes.');
+$notesTooLongRejected = false;
+try { $placeOrderInputValidator->invoke(null, ['notes' => str_repeat('x', 2001)]); }
+catch (InvalidArgumentException) { $notesTooLongRejected = true; }
+check($notesTooLongRejected, 'place_order must reject notes longer than 2,000 characters.');
+$orderUpdateInputValidator = new ReflectionMethod(AgentToolExecutor::class, 'validateOrderUpdateInput');
+$orderUpdateInputValidator->setAccessible(true);
+check($orderUpdateInputValidator->invoke(null, ['order_reference' => 'ORD-4', 'idempotency_key' => 'update-1', 'notes' => '  Leave at the gate  ']) === ['order_reference' => 'ORD-4', 'idempotency_key' => 'update-1', 'notes' => 'Leave at the gate'], 'Order editing must accept notes as an explicit change.');
 $cancellationStatusGuard = new ReflectionMethod(MamePilotService::class, 'isCancellableOrderStatus');
 $cancellationStatusGuard->setAccessible(true);
 check($cancellationStatusGuard->invoke(null, 'Processing') === true, 'Processing orders must remain cancellable.');

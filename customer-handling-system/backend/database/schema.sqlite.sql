@@ -403,6 +403,7 @@ CREATE TABLE customer_orders (
     shipping_cost REAL,
     total_amount REAL,
     delivery_address TEXT,
+    notes TEXT,
     timezone TEXT,
     currency_code TEXT,
     idempotency_key TEXT,

@@ -439,6 +439,7 @@ final class MamePilotService
             'discount' => 0,
             'shipping' => $shipping,
             'total' => round((float) ($order['total_amount'] ?? $order['amount']), 2),
+            'notes' => self::syncOrderNotes($order),
         ];
 
         $link = self::recordLink($tenantId, 'order', $orderId);
@@ -559,6 +560,12 @@ final class MamePilotService
     private static function isCancellableOrderStatus(string $status): bool
     {
         return in_array(trim($status), ['Created', 'Draft', 'On Hold', 'Processing'], true);
+    }
+
+    private static function syncOrderNotes(array $order): ?string
+    {
+        $notes = trim((string) ($order['notes'] ?? ''));
+        return $notes !== '' ? $notes : null;
     }
 
     private static function assertTenant(string $tenantId): void
