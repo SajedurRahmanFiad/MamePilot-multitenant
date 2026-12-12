@@ -65,6 +65,11 @@ nginx -t
 systemctl status mariadb --no-pager
 ```
 
+PHP-FPM must allow the application's 20 MB attachment uploads. The release helper keeps
+`upload_max_filesize=20M`, `post_max_size=64M`, and `memory_limit=128M` in the active
+PHP-FPM configuration. The Nginx site also needs `client_max_body_size 32m` for the
+multipart request overhead.
+
 Keep the public directory limited to built frontend files, uploads, and the public PHP entry point/routing files expected by this checkout. The private application source and `.env` must remain outside the document root.
 
 ## 5. Database layout and database accounts

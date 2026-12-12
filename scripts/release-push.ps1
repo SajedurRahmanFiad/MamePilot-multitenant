@@ -197,6 +197,7 @@ if ($serverCommit.Trim() -ne $releaseCommit) {
 
 $null = Invoke-VpsRootCommand "cd $vpsSource && bash scripts/provision-vps-docker.sh fiad"
 $null = Invoke-VpsCommand "cd $vpsSource && bash scripts/ensure-vps-vector-services.sh"
+$null = Invoke-VpsRootCommand "cd $vpsSource && bash scripts/ensure-vps-php-upload-limits.sh"
 
 Write-Host 'Building the production frontend on the VPS...'
 $null = Invoke-VpsCommand "cd $vpsSource && VITE_PLATFORM_ROOT_DOMAIN=app.fiad.me NODE_OPTIONS=--max-old-space-size=768 npm run build"
