@@ -89,6 +89,9 @@ final class AgentPlaygroundToolAgent
                 if (($call['result']['code'] ?? '') === 'approval_required') {
                     $handover = 'The requested write needs staff approval and was not executed.';
                 }
+                if (!empty($call['result']['handoff_text'])) {
+                    $handover = (string) $call['result']['handoff_text'];
+                }
                 if (($call['name'] ?? '') !== 'search_business_knowledge' || empty($call['ok'])) continue;
                 foreach ((array) ($call['result']['sources'] ?? []) as $source) if (is_array($source)) $sources[] = $source + ['sourceType' => 'knowledge'];
             }
@@ -328,6 +331,7 @@ final class AgentPlaygroundToolAgent
             $callResult = (array) ($call['result'] ?? []);
             if (($call['name'] ?? '') === 'handover_to_human' && !empty($call['ok'])) $handover = (string) ($callResult['reason'] ?? 'The agent requested staff review.');
             if (in_array(($callResult['code'] ?? ''), ['write_authorization_required', 'approval_required'], true)) $handover = (string) ($callResult['error'] ?? 'The requested action needs staff review.');
+            if (!empty($callResult['handoff_text'])) $handover = (string) $callResult['handoff_text'];
             if (($call['name'] ?? '') === 'search_business_knowledge' && !empty($call['ok'])) {
                 foreach ((array) ($callResult['sources'] ?? []) as $source) if (is_array($source)) $sources[] = $source + ['sourceType' => 'knowledge'];
             }

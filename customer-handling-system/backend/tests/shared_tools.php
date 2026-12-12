@@ -5,6 +5,7 @@ require_once __DIR__ . '/../src/Services/LLM/LLMProvider.php';
 require_once __DIR__ . '/../src/Services/LLM/ConfiguredModelProvider.php';
 require_once __DIR__ . '/../src/Services/LLM/LLMFactory.php';
 require_once __DIR__ . '/../src/Services/AgentToolExecutor.php';
+require_once __DIR__ . '/../src/Services/MamePilotService.php';
 require_once __DIR__ . '/../src/Services/AgentConfigService.php';
 require_once __DIR__ . '/../src/Services/AgentRegistry.php';
 require_once __DIR__ . '/../src/Services/AgentPlaygroundToolAgent.php';
@@ -78,8 +79,10 @@ check(!Orchestrator::writesSuppressed(['plannerError' => 'invalid_task_graph', '
 check(Orchestrator::writesSuppressed(['plannerError' => 'invalid_task_graph', 'taskGraph' => ['response_requirements' => ['order_authorized' => true]]]), 'An authorized write in a failed plan must remain identified as suppressed.');
 check(Orchestrator::writesSuppressed(['writeTasksDropped' => true]), 'Explicitly dropped write tasks must remain identified as suppressed.');
 $placeOrder = array_values(array_filter($catalog, static fn(array $tool): bool => $tool['name'] === 'place_order'))[0] ?? null;
-check(is_array($placeOrder) && in_array('items', $placeOrder['inputSchema']['required'] ?? [], true), 'place_order must require verified order items.');
+check(is_array($placeOrder) && in_array('phone', $placeOrder['inputSchema']['required'] ?? [], true), 'place_order must require a tenant customer phone.');
+check(!in_array('items', $placeOrder['inputSchema']['required'] ?? [], true), 'place_order items must remain optional for status-only cancellation.');
 check(isset($placeOrder['inputSchema']['properties']['order_reference']), 'place_order must accept an explicit existing order reference.');
+check(($placeOrder['inputSchema']['properties']['status']['enum'] ?? []) === ['cancelled'], 'place_order must expose cancellation as a status action.');
 check(str_contains((string) ($placeOrder['inputSchema']['properties']['items']['description'] ?? ''), 'Complete desired order item list'), 'place_order items must describe complete desired order replacement.');
 check(!in_array('total_amount', array_keys($placeOrder['inputSchema']['properties'] ?? []), true), 'The model must not submit order totals to place_order.');
 check(!in_array('shipping_cost', $placeOrder['inputSchema']['required'] ?? [], true), 'Shipping cost must remain optional for place_order.');
@@ -91,6 +94,13 @@ $placeOrderInputValidator->setAccessible(true);
 check($placeOrderInputValidator->invoke(null, ['shipping_cost' => 0]) === ['shipping_cost' => 0], 'Zero shipping must remain a valid verified place_order amount.');
 check($placeOrderInputValidator->invoke(null, ['shipping_cost' => 50]) === ['shipping_cost' => 50], 'Verified positive shipping must remain a valid place_order amount.');
 check($placeOrderInputValidator->invoke(null, ['order_reference' => 'ORD-4', 'items' => [['product_id' => 'p-1', 'quantity' => 3]]]) === ['order_reference' => 'ORD-4', 'items' => [['product_id' => 'p-1', 'quantity' => 3]]], 'place_order must accept an order reference and complete desired quantities.');
+check($placeOrderInputValidator->invoke(null, ['status' => 'cancelled', 'order_reference' => 'ORD-4', 'phone' => '01712345678']) === ['status' => 'cancelled', 'order_reference' => 'ORD-4', 'phone' => '01712345678'], 'place_order must accept status-only cancellation.');
+$cancellationStatusGuard = new ReflectionMethod(MamePilotService::class, 'isCancellableOrderStatus');
+$cancellationStatusGuard->setAccessible(true);
+check($cancellationStatusGuard->invoke(null, 'Processing') === true, 'Processing orders must remain cancellable.');
+check($cancellationStatusGuard->invoke(null, 'Courier assigned') === false, 'Courier-assigned orders must require human handoff.');
+check($cancellationStatusGuard->invoke(null, 'Picked') === false, 'Picked orders must require human handoff.');
+check($cancellationStatusGuard->invoke(null, 'Completed') === false, 'Completed orders must require human handoff.');
 $negativeShippingRejected = false;
 try { $placeOrderInputValidator->invoke(null, ['shipping_cost' => -1]); }
 catch (InvalidArgumentException) { $negativeShippingRejected = true; }

@@ -466,6 +466,101 @@ final class MamePilotService
         return $rootId;
     }
 
+    public static function cancelOrder(string $tenantId, string $orderId, string $idempotencyKey, bool $dryRun = false): array
+    {
+        self::assertTenant($tenantId);
+        $order = Database::fetchOne(
+            'SELECT id, external_order_id FROM customer_orders WHERE tenant_id = :t AND id = :id',
+            ['t' => $tenantId, 'id' => $orderId]
+        );
+        if (!$order) throw new RuntimeException('Order was not found in this tenant');
+
+        $prior = Database::fetchOne(
+            'SELECT changes FROM customer_order_updates WHERE tenant_id = :t AND idempotency_key = :k',
+            ['t' => $tenantId, 'k' => $idempotencyKey]
+        );
+        if ($prior) {
+            return [
+                'cancelled' => true,
+                'replayed' => true,
+                'action' => 'replayed',
+                'message' => 'This order cancellation was already recorded.',
+                'handoff' => false,
+                'handoff_text' => '',
+                'changes' => Database::decodeJson($prior['changes']) ?? [],
+            ];
+        }
+
+        $rootOrderId = self::recordLink($tenantId, 'order', $orderId)
+            ?: trim((string) ($order['external_order_id'] ?? ''));
+        if ($rootOrderId === '') throw new RuntimeException('The order does not have a linked MamePilot order');
+
+        $api = self::operationsApiForAgentPersona($tenantId);
+        $rootOrder = $api->fetchOrderById(['id' => $rootOrderId]);
+        if (!is_array($rootOrder)) throw new RuntimeException('The linked MamePilot order was not found');
+        $status = trim((string) ($rootOrder['status'] ?? ''));
+        if ($status === 'Cancelled') {
+            Database::update('customer_orders', ['status' => 'cancelled'], 'id = :id AND tenant_id = :t', ['id' => $orderId, 't' => $tenantId]);
+            return [
+                'cancelled' => true,
+                'replayed' => true,
+                'action' => 'replayed',
+                'message' => 'This order is already cancelled.',
+                'handoff' => false,
+                'handoff_text' => '',
+            ];
+        }
+
+        if (!self::isCancellableOrderStatus($status)) {
+            $handoffText = "This order has already reached {$status}. Cancellation now requires staff review; a team member will review it and contact you.";
+            return [
+                'cancelled' => false,
+                'replayed' => false,
+                'action' => 'handoff',
+                'message' => $handoffText,
+                'handoff' => true,
+                'handoff_text' => $handoffText,
+            ];
+        }
+
+        if ($dryRun) {
+            return [
+                'cancelled' => false,
+                'replayed' => false,
+                'action' => 'simulated',
+                'message' => 'Order cancellation preview completed without writing data.',
+                'handoff' => false,
+                'handoff_text' => '',
+            ];
+        }
+
+        $api->updateOrder(['id' => $rootOrderId, 'updates' => ['status' => 'Cancelled']]);
+        Database::transaction(static function () use ($tenantId, $orderId, $idempotencyKey): void {
+            Database::update('customer_orders', ['status' => 'cancelled'], 'id = :id AND tenant_id = :t', ['id' => $orderId, 't' => $tenantId]);
+            Database::insert('customer_order_updates', [
+                'id' => Util::id('ou'),
+                'tenant_id' => $tenantId,
+                'order_id' => $orderId,
+                'idempotency_key' => $idempotencyKey,
+                'changes' => Database::json(['status' => 'cancelled']),
+                'created_at' => Database::now(),
+            ]);
+        });
+        return [
+            'cancelled' => true,
+            'replayed' => false,
+            'action' => 'cancelled',
+            'message' => 'The order was cancelled successfully.',
+            'handoff' => false,
+            'handoff_text' => '',
+        ];
+    }
+
+    private static function isCancellableOrderStatus(string $status): bool
+    {
+        return in_array(trim($status), ['Created', 'Draft', 'On Hold', 'Processing'], true);
+    }
+
     private static function assertTenant(string $tenantId): void
     {
         if ($tenantId === '' || !hash_equals(MamePilotTenantContext::tenantId(), $tenantId)) {
