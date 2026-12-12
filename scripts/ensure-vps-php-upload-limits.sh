@@ -14,7 +14,8 @@ fi
 
 php_version="$(basename "$(dirname "$(dirname "$php_ini")")")"
 service_name="php${php_version}-fpm"
-if systemctl list-unit-files --type=service --no-pager | grep -q "^${service_name}.service"; then
+unit_files="$(systemctl list-unit-files --type=service --no-pager)"
+if [[ "$unit_files" == *"${service_name}.service"* ]]; then
   :
 else
   echo "PHP-FPM service was not found: $service_name" >&2
