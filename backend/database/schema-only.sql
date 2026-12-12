@@ -5190,6 +5190,10 @@ CALL sp_add_col('ch_conversations', 'profile_summary', 'TEXT NULL');
 -- @keep-data-backfill
 CALL sp_add_col('ch_orchestration_runs', 'error_message', 'TEXT NULL');
 
+-- Migration: 2026-12-12_customer_handling_order_notes.sql
+-- Add notes to the namespaced inbox order table used by shared tenant databases.
+CALL sp_add_col('ch_customer_orders', 'notes', 'TEXT NULL');
+
 -- Migration: 2026-12-12_customer_order_notes.sql
 -- @keep-data-backfill
 CALL sp_add_col('customer_orders', 'notes', 'TEXT NULL');
