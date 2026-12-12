@@ -9,6 +9,7 @@ import { useCreateWhatsAppConversation, useMarkMessengerConversationRead, useMar
 import { useCapabilities } from '../src/hooks/useCapabilities';
 import { fetchMessengerMessages, fetchMessengerMessagesByIds, fetchWhatsAppMessages, fetchWhatsAppMessagesByIds } from '../src/services/supabaseQueries';
 import { useAuth } from '../src/contexts/AuthProvider';
+import { getAuthToken } from '../src/services/apiClient';
 
 type Channel = 'messenger' | 'whatsapp';
 type InboxContact = { channel: Channel; contact: MessengerContact | WhatsAppContact };
@@ -18,8 +19,30 @@ type InboxReaction = { emoji: string; actor: 'page' | 'contact' };
 type InboxMessagePage = { contact: MessengerContact | WhatsAppContact; data: InboxMessage[]; cursor?: { updatedAt: string; id: string }; hasOlder?: boolean; olderCursor?: { messageAt: string; id: string } | null };
 type InboxTemplate = { id: string; name: string; language: string; status: string; category: string; components?: any[] };
 type QueuedAttachment = { id: string; file: File; previewUrl: string; voice: boolean; asDocument: boolean; waveform?: number[] };
+type AgentDebugEntry = {
+  at?: string;
+  stage?: string;
+  status?: string;
+  agentId?: string;
+  toolName?: string;
+  message?: string;
+  error?: string;
+  latencyMs?: number;
+};
 
-const CustomerInfoPanel: React.FC<{ selected: InboxContact; onClose?: () => void; isMobile?: boolean }> = ({ selected, onClose, isMobile }) => {
+async function fetchAgentDebug(channel: Channel, externalContactId: string): Promise<AgentDebugEntry[]> {
+  const token = getAuthToken();
+  if (!token || !externalContactId) return [];
+  const params = new URLSearchParams({ channel, externalContactId });
+  const response = await fetch(`/customer-handling/api/inbox/debug?${params.toString()}`, {
+    headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error(`Debug log request failed (${response.status})`);
+  const payload = await response.json() as { entries?: AgentDebugEntry[] };
+  return Array.isArray(payload.entries) ? payload.entries : [];
+}
+
+const CustomerInfoPanel: React.FC<{ selected: InboxContact; debugEntries: AgentDebugEntry[]; debugLoading: boolean; debugError: string; onClose?: () => void; isMobile?: boolean }> = ({ selected, debugEntries, debugLoading, debugError, onClose, isMobile }) => {
   const contact = selected.contact;
   const whatsapp = selected.channel === 'whatsapp';
   const whatsappContact = whatsapp ? contact as WhatsAppContact : null;
@@ -43,6 +66,25 @@ const CustomerInfoPanel: React.FC<{ selected: InboxContact; onClose?: () => void
         {messengerContact?.replyWindow && <div><dt className="mb-1 font-semibold text-slate-500">Reply window</dt><dd className="capitalize text-slate-800">{messengerContact.replyWindow.replace(/_/g, ' ')}</dd></div>}
         <div><dt className="mb-1 flex items-center gap-1.5 font-semibold text-slate-500"><Clock size={13} />Last activity</dt><dd className="text-slate-800">{timeLabel(contact.lastMessageAt)}</dd></div>
       </dl>
+      <section className="mt-5 border-t border-slate-200 pt-4">
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">Agent debug log</h4>
+          {debugLoading && <Loader2 size={14} className="animate-spin text-slate-400" />}
+        </div>
+        <div className="mt-3 max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2">
+          {debugError ? <p className="p-2 text-xs text-rose-700">{debugError}</p> : debugEntries.length === 0 ? <p className="p-2 text-xs text-slate-500">{debugLoading ? 'Loading agent activity…' : 'No agent activity recorded yet.'}</p> : <ol className="space-y-2">{debugEntries.map((entry, index) => <li key={`${entry.at ?? 'entry'}-${index}`} className="rounded-lg border border-slate-200 bg-white p-2.5">
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+              <span className="font-semibold text-slate-700">{entry.stage || 'activity'}</span>
+              {entry.toolName && <span className="rounded bg-violet-100 px-1.5 py-0.5 text-violet-700">{entry.toolName}</span>}
+              <span className={`rounded px-1.5 py-0.5 ${entry.status === 'failed' ? 'bg-rose-100 text-rose-700' : entry.status === 'completed' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>{entry.status || 'running'}</span>
+              {entry.latencyMs != null && <span className="ml-auto font-mono text-slate-400">{entry.latencyMs}ms</span>}
+            </div>
+            {entry.message && <p className="mt-1.5 text-xs leading-5 text-slate-700">{entry.message}</p>}
+            {entry.error && <p className="mt-1.5 text-xs leading-5 text-rose-700">{entry.error}</p>}
+            {entry.at && <p className="mt-1 text-[10px] text-slate-400">{entry.at}</p>}
+          </li>)}</ol>}
+        </div>
+      </section>
     </div>
   </aside>;
 };
@@ -242,6 +284,9 @@ const Inbox: React.FC = () => {
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<InboxContact | null>(null);
   const [infoPanelOpen, setInfoPanelOpen] = useState(false);
+  const [debugEntries, setDebugEntries] = useState<AgentDebugEntry[]>([]);
+  const [debugLoading, setDebugLoading] = useState(false);
+  const [debugError, setDebugError] = useState('');
   const [draft, setDraft] = useState('');
   const [optimisticMessages, setOptimisticMessages] = useState<PendingInboxMessage[]>([]);
   const [reactionOverrides, setReactionOverrides] = useState<Record<string, string>>({});
@@ -268,6 +313,40 @@ const Inbox: React.FC = () => {
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [templateSelection, setTemplateSelection] = useState('');
   const [templateValues, setTemplateValues] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!selected) {
+      setDebugEntries([]);
+      setDebugError('');
+      return;
+    }
+    setDebugEntries([]);
+    setDebugError('');
+    let active = true;
+    const externalContactId = selected.channel === 'messenger'
+      ? (selected.contact as MessengerContact).psid
+      : (selected.contact as WhatsAppContact).waId;
+    const load = async () => {
+      setDebugLoading(true);
+      try {
+        const entries = await fetchAgentDebug(selected.channel, externalContactId);
+        if (active) {
+          setDebugEntries(entries);
+          setDebugError('');
+        }
+      } catch (error) {
+        if (active) setDebugError(error instanceof Error ? error.message : 'Could not load agent debug log.');
+      } finally {
+        if (active) setDebugLoading(false);
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 5000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [selected]);
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newChatPhone, setNewChatPhone] = useState('');
   const [newChatName, setNewChatName] = useState('');
@@ -1041,11 +1120,11 @@ const Inbox: React.FC = () => {
     {selected && infoPanelOpen && (
       <>
         <aside className="hidden h-full w-[320px] shrink-0 border-l border-slate-200 lg:flex xl:w-[360px]">
-          <CustomerInfoPanel selected={selected} />
+          <CustomerInfoPanel selected={selected} debugEntries={debugEntries} debugLoading={debugLoading} debugError={debugError} />
         </aside>
         <div className="fixed inset-0 z-[100] flex justify-end bg-slate-950/40 lg:hidden" onMouseDown={(event) => { if (event.target === event.currentTarget) setInfoPanelOpen(false); }}>
           <div className="h-full w-[85vw] max-w-sm bg-white shadow-2xl">
-            <CustomerInfoPanel selected={selected} onClose={() => setInfoPanelOpen(false)} isMobile />
+            <CustomerInfoPanel selected={selected} debugEntries={debugEntries} debugLoading={debugLoading} debugError={debugError} onClose={() => setInfoPanelOpen(false)} isMobile />
           </div>
         </div>
       </>

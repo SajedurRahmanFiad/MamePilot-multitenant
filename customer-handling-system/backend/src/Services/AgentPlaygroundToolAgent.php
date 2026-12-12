@@ -54,15 +54,35 @@ final class AgentPlaygroundToolAgent
         $modelCalls = 0;
         $tokenTotals = ['inputTokens' => 0, 'outputTokens' => 0];
         $onActivity = static function (array $event) use ($tenantId, $runId, &$modelCalls, &$tokenTotals): void {
-            if (($event['stage'] ?? '') !== 'model_call') return;
-            $modelCalls++;
-            $tokenTotals['inputTokens'] += (int) ($event['tokenUsage']['inputTokens'] ?? 0);
-            $tokenTotals['outputTokens'] += (int) ($event['tokenUsage']['outputTokens'] ?? 0);
+            $stage = (string) ($event['stage'] ?? 'activity');
+            if ($stage === 'model_call') {
+                $modelCalls++;
+                $tokenTotals['inputTokens'] += (int) ($event['tokenUsage']['inputTokens'] ?? 0);
+                $tokenTotals['outputTokens'] += (int) ($event['tokenUsage']['outputTokens'] ?? 0);
+            }
+            $input = [
+                'stage' => $stage,
+                'iteration' => $event['iteration'] ?? null,
+                'input' => $event['input'] ?? null,
+                'request' => $event['request'] ?? null,
+                'availableTools' => $event['availableTools'] ?? [],
+                'message' => $event['message'] ?? null,
+            ];
+            $output = [
+                'provider' => $event['provider'] ?? null,
+                'modelId' => $event['modelId'] ?? null,
+                'tokenUsage' => $event['tokenUsage'] ?? [],
+                'resultSummary' => $event['resultSummary'] ?? null,
+                'output' => $event['output'] ?? null,
+                'error' => $event['error'] ?? null,
+            ];
             Database::insert('agent_runs', [
                 'id' => Util::id('arun'), 'tenant_id' => $tenantId, 'orchestration_run_id' => $runId,
-                'agent_id' => (string) ($event['agentId'] ?? 'primary_conversation_agent'), 'tool_name' => null, 'status' => 'completed',
-                'input' => Database::json(['iteration' => $event['iteration'] ?? null]),
-                'output' => Database::json(['provider' => $event['provider'] ?? null, 'modelId' => $event['modelId'] ?? null, 'tokenUsage' => $event['tokenUsage'] ?? []]),
+                'agent_id' => (string) ($event['agentId'] ?? 'primary_conversation_agent'),
+                'tool_name' => isset($event['toolName']) ? (string) $event['toolName'] : (isset($event['tool']) ? (string) $event['tool'] : null),
+                'status' => (string) ($event['status'] ?? 'completed'),
+                'input' => Database::json($input),
+                'output' => Database::json($output),
                 'latency_ms' => (int) ($event['latencyMs'] ?? 0),
             ]);
         };
@@ -110,7 +130,7 @@ final class AgentPlaygroundToolAgent
                 'agentExecution' => true,
             ];
         } catch (Throwable $error) {
-            Database::update('orchestration_runs', ['status' => 'failed', 'latency_ms' => (int) round((microtime(true) - $started) * 1000)], 'id = :id AND tenant_id = :t', ['id' => $runId, 't' => $tenantId]);
+            Database::update('orchestration_runs', ['status' => 'failed', 'error_message' => mb_substr($error->getMessage(), 0, 500), 'latency_ms' => (int) round((microtime(true) - $started) * 1000)], 'id = :id AND tenant_id = :t', ['id' => $runId, 't' => $tenantId]);
             throw $error;
         }
     }

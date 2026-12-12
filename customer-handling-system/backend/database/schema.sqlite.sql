@@ -805,6 +805,7 @@ CREATE TABLE orchestration_runs (
   decision TEXT,
   confidence REAL,
   latency_ms INTEGER NOT NULL DEFAULT 0,
+  error_message TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX idx_orchestration_tenant_created ON orchestration_runs(tenant_id, created_at);

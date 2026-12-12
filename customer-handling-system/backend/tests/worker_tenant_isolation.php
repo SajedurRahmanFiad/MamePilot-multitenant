@@ -20,6 +20,7 @@ final class Database
 }
 
 require_once __DIR__ . '/../src/Services/JobDispatcher.php';
+require_once __DIR__ . '/../src/Services/MamePilotChannelSyncService.php';
 
 $check = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
@@ -38,5 +39,11 @@ $check(!str_contains($webhook, 'Orchestrator::processInbound($tenantId, $payload
 
 $orchestrator = (string) file_get_contents(__DIR__ . '/../src/Services/Orchestrator.php');
 $check(str_contains($orchestrator, "AND channel = :channel"), 'Conversation lookup must remain channel-isolated.');
+
+$externalMessageId = new ReflectionMethod(MamePilotChannelSyncService::class, 'externalMessageId');
+$externalMessageId->setAccessible(true);
+$messageId = $externalMessageId->invoke(null, 'messenger', str_repeat('m', 150));
+$check(strlen($messageId) <= 64, 'Channel external message IDs must fit the database column.');
+$check($messageId === $externalMessageId->invoke(null, 'messenger', str_repeat('m', 150)), 'Channel external message IDs must be deterministic.');
 
 echo "Worker tenant isolation and inbox routing checks passed.\n";

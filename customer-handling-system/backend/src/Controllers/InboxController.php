@@ -74,6 +74,104 @@ final class InboxController
         Response::json(['conversation' => $out]);
     }
 
+    public static function debug(Request $req): void
+    {
+        $ctx = $req->auth;
+        $tenantId = $ctx->requireTenantId($req);
+        $channel = (string) $req->q('channel', '');
+        $externalContactId = trim((string) $req->q('externalContactId', ''));
+        if (!in_array($channel, ['messenger', 'whatsapp'], true) || $externalContactId === '') {
+            Response::error('channel and externalContactId are required', 422);
+        }
+        $externalId = ($channel === 'messenger' ? 'fb_' : 'wa_') . $externalContactId;
+        $customer = Database::fetchOne(
+            'SELECT id FROM customers WHERE tenant_id = :t AND external_id = :e LIMIT 1',
+            ['t' => $tenantId, 'e' => $externalId]
+        );
+        if (!$customer) {
+            Response::json(['entries' => []]);
+        }
+        $conversation = Database::fetchOne(
+            'SELECT id FROM conversations WHERE tenant_id = :t AND customer_id = :c AND channel = :ch ORDER BY last_message_at DESC LIMIT 1',
+            ['t' => $tenantId, 'c' => $customer['id'], 'ch' => $channel]
+        );
+        if (!$conversation) {
+            Response::json(['entries' => []]);
+        }
+
+        $runs = Database::fetchAll(
+            'SELECT id, status, decision, confidence, latency_ms, error_message, plan, created_at
+             FROM orchestration_runs
+             WHERE tenant_id = :t AND conversation_id = :c
+             ORDER BY created_at DESC LIMIT 25',
+            ['t' => $tenantId, 'c' => $conversation['id']]
+        );
+        $entries = [];
+        foreach ($runs as $run) {
+            $entries[] = [
+                '_sortAt' => (string) $run['created_at'],
+                'at' => Util::ts($run['created_at']),
+                'stage' => 'orchestration',
+                'status' => (string) ($run['status'] ?? 'running'),
+                'message' => trim((string) ($run['error_message'] ?? '')) !== ''
+                    ? 'Orchestration failed.'
+                    : 'Orchestration run.',
+                'error' => (string) ($run['error_message'] ?? ''),
+                'latencyMs' => (int) ($run['latency_ms'] ?? 0),
+            ];
+            $plan = Database::decodeJson($run['plan'] ?? null) ?: [];
+            foreach ((array) ($plan['toolCalls'] ?? []) as $call) {
+                if (!is_array($call)) continue;
+                $entries[] = [
+                    '_sortAt' => (string) $run['created_at'],
+                    'at' => Util::ts($run['created_at']),
+                    'stage' => 'tool_call',
+                    'status' => !empty($call['ok']) ? 'completed' : 'failed',
+                    'agentId' => 'primary_conversation_agent',
+                    'toolName' => (string) ($call['name'] ?? ''),
+                    'message' => (string) ($call['result']['message'] ?? ''),
+                    'error' => (string) ($call['result']['error'] ?? ''),
+                ];
+            }
+        }
+
+        $runIds = array_column($runs, 'id');
+        if ($runIds) {
+            $marks = [];
+            $params = ['t' => $tenantId];
+            foreach ($runIds as $index => $runId) {
+                $marks[] = ':run' . $index;
+                $params['run' . $index] = $runId;
+            }
+            foreach (Database::fetchAll(
+                'SELECT agent_id, tool_name, status, input, output, latency_ms, created_at
+                 FROM agent_runs
+                 WHERE tenant_id = :t AND orchestration_run_id IN (' . implode(',', $marks) . ')
+                 ORDER BY created_at ASC',
+                $params
+            ) as $event) {
+                $input = Database::decodeJson($event['input'] ?? null) ?: [];
+                $output = Database::decodeJson($event['output'] ?? null) ?: [];
+                $entries[] = [
+                    '_sortAt' => (string) $event['created_at'],
+                    'at' => Util::ts($event['created_at']),
+                    'stage' => (string) ($input['stage'] ?? 'agent'),
+                    'status' => (string) ($event['status'] ?? 'completed'),
+                    'agentId' => (string) ($event['agent_id'] ?? ''),
+                    'toolName' => (string) ($event['tool_name'] ?? ''),
+                    'message' => (string) ($input['message'] ?? $output['message'] ?? ''),
+                    'error' => (string) ($output['error'] ?? ''),
+                    'latencyMs' => (int) ($event['latency_ms'] ?? 0),
+                ];
+            }
+        }
+
+        usort($entries, static fn(array $a, array $b): int => strcmp((string) ($a['_sortAt'] ?? ''), (string) ($b['_sortAt'] ?? '')));
+        foreach ($entries as &$entry) unset($entry['_sortAt']);
+        unset($entry);
+        Response::json(['entries' => array_values($entries)]);
+    }
+
     public static function messages(Request $req): void
     {
         $ctx = $req->auth;

@@ -226,12 +226,18 @@ final class MamePilotChannelSyncService
         return [
             'channel' => $channel,
             'text' => $text,
-            'externalMessageId' => $channel . ':' . (string) $message['source_message_id'],
+            'externalMessageId' => self::externalMessageId($channel, (string) $message['source_message_id']),
             'customerExternalId' => ($channel === 'messenger' ? 'fb_' : 'wa_') . (string) $message['external_contact_id'],
             'customerPhone' => (string) ($message['customer_phone'] ?? ''),
             'senderName' => trim((string) ($message['sender_name'] ?? '')) ?: 'Customer',
             'attachments' => $attachments,
         ];
+    }
+
+    private static function externalMessageId(string $channel, string $sourceId): string
+    {
+        $prefix = $channel === 'messenger' ? 'm:' : 'w:';
+        return $prefix . substr(hash('sha256', $sourceId), 0, 62);
     }
 
     private static function attachments(array $message): array

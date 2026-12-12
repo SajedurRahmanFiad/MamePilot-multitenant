@@ -168,13 +168,13 @@ final class Orchestrator
                 'resumeRunId' => $resumeRunId,
             ], $mode);
         } catch (Throwable $e) {
-            Database::update('orchestration_runs', ['status' => 'failed'], 'tenant_id = :t AND conversation_id = :c AND inbound_message_id = :m AND status IN (:running,:resuming)', ['t' => $tenantId, 'c' => $conversation['id'], 'm' => $inboundId, 'running' => 'running', 'resuming' => 'resuming']);
+            Database::update('orchestration_runs', ['status' => 'failed', 'error_message' => mb_substr($e->getMessage(), 0, 500)], 'tenant_id = :t AND conversation_id = :c AND inbound_message_id = :m AND status IN (:running,:resuming)', ['t' => $tenantId, 'c' => $conversation['id'], 'm' => $inboundId, 'running' => 'running', 'resuming' => 'resuming']);
             throw $e;
         }
         try {
             $result = self::generate($tenantId, $tenant, $customer, $conversation, $text, $inboundId, $agentCfg, $agentWork);
         } catch (Throwable $e) {
-            Database::update('orchestration_runs', ['status' => 'failed'], 'id = :id', ['id' => $agentWork['runId']]);
+            Database::update('orchestration_runs', ['status' => 'failed', 'error_message' => mb_substr($e->getMessage(), 0, 500)], 'id = :id', ['id' => $agentWork['runId']]);
             throw $e;
         }
         ConversationAgentOrchestrator::finish($agentWork['runId'], !empty($result['suggestionMode']) ? 'suggestion' : ($result['handoff'] ? 'handoff' : ($result['clarify'] ? 'clarify' : 'send')), (float) $result['confidence'], $result['replyMessageId']);

@@ -167,7 +167,7 @@ final class Database
         }
 
         return preg_replace_callback(
-            '/\b(FROM|JOIN|UPDATE|INTO|REFERENCES)\s+(`?)([a-z][a-z0-9_]*)\2/i',
+            '/(?<!KEY )\b(FROM|JOIN|UPDATE|INTO|REFERENCES)\s+(`?)([a-z][a-z0-9_]*)\2/i',
             static function (array $match) use ($tableMap): string {
                 $table = strtolower($match[3]);
                 return $match[1] . ' ' . $match[2] . ($tableMap[$table] ?? $match[3]) . $match[2];

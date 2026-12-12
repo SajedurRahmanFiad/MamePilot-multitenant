@@ -88,6 +88,9 @@ return function (Router $r): void {
     $r->patch('/agent/specialists/{id}', [AgentConfigController::class, 'updateSpecialist']);
     $r->get('/agent/runs', [AgentConfigController::class, 'orchestrationRuns']);
 
+    // Inbox debugging
+    $r->get('/inbox/debug', [InboxController::class, 'debug']);
+
     // Tools
     $r->get('/tools', [ToolsController::class, 'list']);
     $r->patch('/tools/{id}', [ToolsController::class, 'update']);

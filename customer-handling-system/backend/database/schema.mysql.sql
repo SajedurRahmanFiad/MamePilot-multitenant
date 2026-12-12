@@ -944,6 +944,7 @@ CREATE TABLE orchestration_runs (
   decision VARCHAR(24) NULL,
   confidence DECIMAL(5,4) NULL,
   latency_ms INT UNSIGNED NOT NULL DEFAULT 0,
+  error_message TEXT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_orchestration_tenant_created (tenant_id, created_at),
   INDEX idx_orchestration_conversation (conversation_id, created_at),
