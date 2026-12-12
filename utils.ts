@@ -6,6 +6,13 @@
 import type { Bill, Order, Transaction } from './types';
 import { OrderStatus, BillStatus } from './types';
 
+export const getOrderInvoiceFooter = (configuredFooter?: string | null, orderNote?: string | null): string => (
+  [configuredFooter, orderNote]
+    .map((value) => value?.trim() ?? '')
+    .filter(Boolean)
+    .join('\n\n')
+);
+
 export const safeDecodeURIComponent = (value?: string | null): string => {
   if (!value) return '';
   try {

@@ -334,7 +334,7 @@ export const InvoiceLayout: React.FC<InvoiceLayoutProps> = ({
 
             {footerBlock ?? (footer ? (
               <div className="rounded-[10px] border border-gray-100 bg-gray-50 p-3 sm:p-4">
-                <p className="invoice-footer-text text-[9px] font-medium leading-relaxed text-gray-500 sm:text-[10px] lg:text-sm">{footer}</p>
+                <p className="invoice-footer-text whitespace-pre-line text-[9px] font-medium leading-relaxed text-gray-500 sm:text-[10px] lg:text-sm">{footer}</p>
               </div>
             ) : null)}
           </>

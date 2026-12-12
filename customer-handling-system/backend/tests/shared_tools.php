@@ -84,6 +84,7 @@ check(!in_array('items', $placeOrder['inputSchema']['required'] ?? [], true), 'p
 check(isset($placeOrder['inputSchema']['properties']['order_reference']), 'place_order must accept an explicit existing order reference.');
 check(($placeOrder['inputSchema']['properties']['status']['enum'] ?? []) === ['cancelled'], 'place_order must expose cancellation as a status action.');
 check(($placeOrder['inputSchema']['properties']['notes']['maxLength'] ?? 0) === 2000, 'place_order must expose bounded order notes.');
+check(str_contains((string) ($placeOrder['inputSchema']['properties']['notes']['description'] ?? ''), 'printed invoice footer'), 'place_order notes must be described as invoice-footer text.');
 check(str_contains((string) ($placeOrder['inputSchema']['properties']['items']['description'] ?? ''), 'Complete desired order item list'), 'place_order items must describe complete desired order replacement.');
 check(!in_array('total_amount', array_keys($placeOrder['inputSchema']['properties'] ?? []), true), 'The model must not submit order totals to place_order.');
 check(!in_array('shipping_cost', $placeOrder['inputSchema']['required'] ?? [], true), 'Shipping cost must remain optional for place_order.');

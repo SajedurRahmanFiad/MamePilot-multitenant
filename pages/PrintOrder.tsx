@@ -8,7 +8,7 @@ import { mixThemeColorWithWhite, resolveThemeColorPalette } from '../theme';
 import { getOrderCompanyPage } from '../src/utils/companyPages';
 import { useRolePermissions } from '../src/hooks/useRolePermissions';
 import { useCapabilities } from '../src/hooks/useCapabilities';
-import { formatDate } from '../utils';
+import { formatDate, getOrderInvoiceFooter } from '../utils';
 import { CalendarDays, ReceiptText, UserRound, VenusAndMars, Weight, Droplets, MapPin } from 'lucide-react';
 import { InvoiceContactIcon } from '../components/InvoiceContactIcon';
 import { InvoiceLayout } from '../components';
@@ -124,8 +124,7 @@ const InvoiceContent: React.FC<InvoiceContentProps> = ({
       customerAddress={customer?.address || 'N/A'}
       items={invoiceItems}
       totals={invoiceTotals}
-      notes={order.notes || ''}
-      footer={invoiceSettings?.footer || ''}
+      footer={getOrderInvoiceFooter(invoiceSettings?.footer, order.notes)}
       customerDetailBlocks={customerDetailBlocks}
     />
   );

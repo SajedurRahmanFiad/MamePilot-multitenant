@@ -9,7 +9,7 @@ import { LoadingOverlay } from '../components';
 import { handlePrintOrder } from '../src/utils/printUtils';
 import { getPreservedRouteState } from '../src/utils/navigation';
 import { theme, mixThemeColorWithWhite, resolveThemeColorPalette } from '../theme';
-import { formatDate } from '../utils';
+import { formatDate, getOrderInvoiceFooter } from '../utils';
 import { CalendarDays, ReceiptText, UserRound, VenusAndMars, Weight, Droplets, MapPin } from 'lucide-react';
 import { InvoiceContactIcon } from '../components/InvoiceContactIcon';
 import { InvoiceLayout } from '../components';
@@ -235,8 +235,7 @@ const PosOrderDetails: React.FC = () => {
           customerAddress={customer?.address || 'N/A'}
           items={invoiceItems}
           totals={invoiceTotals}
-          notes={order.notes || ''}
-          footer={invoiceSettings?.footer || ''}
+          footer={getOrderInvoiceFooter(invoiceSettings?.footer, order.notes)}
           customerDetailBlocks={invoiceCustomerBlocks}
         />
       )}

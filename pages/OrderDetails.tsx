@@ -30,6 +30,7 @@ import {
   getCourierAutoFinalizedOutcome,
   getPreferredCourierFromHistory,
   getTodayDate,
+  getOrderInvoiceFooter,
   normalizePhoneSearchValue,
   parseHistoryTimestamp,
 } from '../utils';
@@ -178,6 +179,7 @@ const OrderDetails: React.FC = () => {
   }, [systemDefaults?.themeColor]);
   const invoiceLogoWidth = Math.max(0, Number(invoiceSettings?.logoWidth || db.settings.invoice.logoWidth));
   const invoiceLogoHeight = Math.max(0, Number(invoiceSettings?.logoHeight || db.settings.invoice.logoHeight));
+  const orderInvoiceFooter = getOrderInvoiceFooter(invoiceSettings?.footer, order?.notes);
   const invoiceLogoStyle = {
     '--details-logo-mobile-width': `${Math.round(invoiceLogoWidth * 0.6)}px`,
     '--details-logo-mobile-height': `${Math.round(invoiceLogoHeight * 0.6)}px`,
@@ -2763,21 +2765,12 @@ const OrderDetails: React.FC = () => {
               </div>
             </div>
           }
-          notesBlock={
-            <>
-              {order.notes && (
-                <div className="bg-gray-50 p-3 sm:p-4 rounded-[10px] border border-gray-100">
-                  <p className="text-[8px] sm:text-[9px] lg:text-[10px] font-black text-gray-300 uppercase tracking-widest mb-1 sm:mb-2">Terms & Notes</p>
-                  <p className="text-[9px] sm:text-[10px] lg:text-xs text-gray-600 font-medium italic leading-relaxed">{order.notes}</p>
-                </div>
-              )}
-            </>
-          }
+          notesBlock={null}
           footerBlock={
-            invoiceSettings?.footer ? (
+            orderInvoiceFooter ? (
               <div className="bg-gray-50 p-3 sm:p-4 rounded-[10px] border border-gray-100">
                 <p className="text-[9px] sm:text-[10px] lg:text-sm text-gray-500 font-medium leading-relaxed whitespace-pre-line">
-                  {invoiceSettings.footer}
+                  {orderInvoiceFooter}
                 </p>
               </div>
             ) : null
