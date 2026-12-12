@@ -50,6 +50,7 @@ $accountName = 'Friendly Account ' . $stamp;
 $unitName = 'Friendly Unit ' . substr($stamp, -8);
 $paymentMethodName = 'Friendly Payment ' . substr($stamp, -8);
 $createdImagePath = null;
+$productImageDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 $pdo = $database->connect();
 $pdo->beginTransaction();
@@ -230,16 +231,53 @@ try {
     }
 
     if ($invoke('importProduct', [[
-        'name' => $catalogProductName, 'category' => 'Test', 'unitName' => $unitName,
-        'salePrice' => '120', 'purchasePrice' => '60', 'stock' => '20',
-        'image' => 'data:image/svg+xml;base64,' . base64_encode('<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"><rect width="2" height="2" fill="#123456"/></svg>'),
+        'slug' => 'friendly-catalog-product', 'name' => $catalogProductName, 'sku' => 'FRIENDLY-SKU-' . $stamp,
+        'category' => 'Test', 'unitName' => $unitName, 'description' => 'Friendly product description',
+        'gallery' => json_encode([$productImageDataUrl]),
+        'salePrice' => '120', 'purchasePrice' => '60', 'stock' => '20.125',
+        'image' => $productImageDataUrl,
+        'dynamicPricing' => '[{"minQuantity":2,"price":110}]',
+        'sofaCoverPricing' => '{"sofaCover":{"perSeat":25}}',
+        'manufacturer' => 'Friendly Manufacturer', 'batchLotNumber' => 'LOT-001',
+        'expiryDate' => '2030-12-31', 'recommendedDoseSequence' => '[{"dose":"1 tablet"}]',
+        'notes' => 'Friendly product notes',
     ], $actor]) !== 'created') {
         throw new RuntimeException('New catalog product import failed.');
     }
-    $importedProduct = $database->fetchOne('SELECT image FROM products WHERE name = :name', [':name' => $catalogProductName]) ?? [];
+    $importedProduct = $database->fetchOne(
+        'SELECT sku, image, description, gallery, sale_price, purchase_price, stock, dynamic_pricing, sofa_cover_pricing, manufacturer, batch_lot_number, expiry_date, recommended_dose_sequence, notes FROM products WHERE name = :name',
+        [':name' => $catalogProductName]
+    ) ?? [];
     $createdImagePath = trim((string) ($importedProduct['image'] ?? ''));
     if (!str_starts_with($createdImagePath, '/uploads/product-images/')) {
         throw new RuntimeException('Packaged product image was not saved into local uploads.');
+    }
+    $gallery = json_decode((string) ($importedProduct['gallery'] ?? '[]'), true);
+    if (($importedProduct['sku'] ?? '') !== 'FRIENDLY-SKU-' . $stamp
+        || ($importedProduct['description'] ?? '') !== 'Friendly product description'
+        || !is_array($gallery) || count($gallery) !== 1 || !str_starts_with((string) ($gallery[0] ?? ''), '/uploads/product-images/')
+        || abs((float) ($importedProduct['stock'] ?? 0) - 20.125) > 0.001
+        || ($importedProduct['manufacturer'] ?? '') !== 'Friendly Manufacturer'
+        || ($importedProduct['batch_lot_number'] ?? '') !== 'LOT-001'
+        || ($importedProduct['expiry_date'] ?? '') !== '2030-12-31'
+        || ($importedProduct['recommended_dose_sequence'] ?? '') !== '[{"dose":"1 tablet"}]'
+        || ($importedProduct['notes'] ?? '') !== 'Friendly product notes'
+    ) {
+        throw new RuntimeException('Product import did not preserve every available product column: ' . json_encode($importedProduct));
+    }
+    $exportedProducts = $invoke('exportProducts', [[
+        'from' => null,
+        'to' => null,
+    ]]);
+    $exportedProduct = array_values(array_filter($exportedProducts, static fn(array $row): bool => ($row['name'] ?? '') === $catalogProductName))[0] ?? null;
+    $exportedKeys = $exportedProduct === null ? [] : array_keys($exportedProduct);
+    $expectedExportKeys = [
+        'slug', 'name', 'sku', 'image', 'description', 'gallery', 'category', 'unitName',
+        'salePrice', 'purchasePrice', 'stock', 'dynamicPricing', 'sofaCoverPricing',
+        'manufacturer', 'batchLotNumber', 'expiryDate', 'recommendedDoseSequence', 'notes',
+    ];
+    if ($exportedProduct === null || $exportedKeys !== $expectedExportKeys) {
+        throw new RuntimeException('Product export did not contain every available product column.');
     }
     if ($database->fetchOne('SELECT id FROM units WHERE name = :name', [':name' => $unitName]) === null) {
         throw new RuntimeException('Product import did not auto-create its unit.');

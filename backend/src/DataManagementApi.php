@@ -66,17 +66,29 @@ final class DataManagementApi extends BaseService
                 'fields' => [
                     $this->field('slug', 'Slug', false, ['product slug']),
                     $this->field('name', 'Product Name', true, ['name', 'item name']),
+                    $this->field('sku', 'SKU', false, ['product sku', 'item sku']),
                     $this->field('image', 'Image URL', false, ['image', 'photo']),
+                    $this->field('description', 'Description', false, ['product description']),
+                    $this->field('gallery', 'Gallery JSON', false, ['gallery', 'gallery images'], 'json'),
                     $this->field('category', 'Category', false, ['product category']),
                     $this->field('unitName', 'Unit Name', false, ['unit']),
                     $this->field('salePrice', 'Sale Price', true, ['selling price', 'price'], 'number'),
                     $this->field('purchasePrice', 'Purchase Price', false, ['cost price', 'buy price'], 'number'),
                     $this->field('stock', 'Stock', false, ['quantity', 'qty'], 'number'),
                     $this->field('dynamicPricing', 'Dynamic Pricing JSON', false, ['dynamic pricing'], 'json'),
+                    $this->field('sofaCoverPricing', 'Sofa Cover Pricing JSON', false, ['service pricing', 'sofa pricing'], 'json'),
+                    $this->field('manufacturer', 'Manufacturer', false, ['brand', 'maker']),
+                    $this->field('batchLotNumber', 'Batch / Lot Number', false, ['batch number', 'lot number']),
+                    $this->field('expiryDate', 'Expiry Date', false, ['expiration date'], 'date'),
+                    $this->field('recommendedDoseSequence', 'Recommended Dose Sequence JSON', false, ['dosage sequence', 'dose schedule'], 'json'),
+                    $this->field('notes', 'Notes', false, ['product notes', 'note']),
                 ],
                 'sampleRow' => [
-                    'slug' => 'premium-t-shirt', 'name' => 'Premium T-Shirt', 'image' => '', 'category' => 'Clothing', 'unitName' => 'Piece',
+                    'slug' => 'premium-t-shirt', 'name' => 'Premium T-Shirt', 'sku' => 'TSHIRT-001', 'image' => '',
+                    'description' => 'Premium cotton T-shirt', 'gallery' => '[]', 'category' => 'Clothing', 'unitName' => 'Piece',
                     'salePrice' => '850', 'purchasePrice' => '500', 'stock' => '25', 'dynamicPricing' => '',
+                    'sofaCoverPricing' => '', 'manufacturer' => '', 'batchLotNumber' => '', 'expiryDate' => '',
+                    'recommendedDoseSequence' => '', 'notes' => '',
                 ],
             ],
             'customers' => [
@@ -1374,14 +1386,22 @@ final class DataManagementApi extends BaseService
         return $this->database->fetchAll(
             "SELECT p.slug,
                     p.name,
+                    p.sku,
                     p.image,
+                    p.description,
+                    p.gallery,
                     p.category,
                     un.name AS unitName,
                     p.sale_price AS salePrice,
                     p.purchase_price AS purchasePrice,
                     p.stock,
                     p.dynamic_pricing AS dynamicPricing,
-                    p.sofa_cover_pricing AS sofaCoverPricing
+                    p.sofa_cover_pricing AS sofaCoverPricing,
+                    p.manufacturer,
+                    p.batch_lot_number AS batchLotNumber,
+                    p.expiry_date AS expiryDate,
+                    p.recommended_dose_sequence AS recommendedDoseSequence,
+                    p.notes
              FROM products p
              LEFT JOIN units un ON un.id = p.unit_id
              WHERE p.deleted_at IS NULL{$dateSql}
@@ -1674,7 +1694,7 @@ final class DataManagementApi extends BaseService
         return $value;
     }
 
-    private function number(array $row, string $key, float $default = 0.0): float
+    private function number(array $row, string $key, float $default = 0.0, int $precision = 2): float
     {
         $raw = $this->text($row, $key);
         if ($raw === '') {
@@ -1684,7 +1704,7 @@ final class DataManagementApi extends BaseService
         if (!is_numeric($normalized)) {
             throw new RuntimeException($key . ' must be a number.');
         }
-        return round((float) $normalized, 2);
+        return round((float) $normalized, $precision);
     }
 
     private function integer(array $row, string $key, int $default = 0): int
@@ -1723,6 +1743,13 @@ final class DataManagementApi extends BaseService
                 throw new RuntimeException($key . ' is required.');
             }
             return null;
+        }
+        if ($dateOnly && preg_match('/^\d{4}-\d{2}-\d{2}$/', $raw) === 1) {
+            [$year, $month, $day] = array_map('intval', explode('-', $raw));
+            if (!checkdate($month, $day, $year)) {
+                throw new RuntimeException($key . ' is not a valid date.');
+            }
+            return $raw;
         }
         $timestamp = strtotime($raw);
         if ($timestamp === false) {
@@ -2030,6 +2057,22 @@ final class DataManagementApi extends BaseService
         if ($sofaCoverPricing !== '') {
             $this->jsonValue($row, 'sofaCoverPricing', false);
         }
+        $gallery = [];
+        if ($this->text($row, 'gallery') !== '') {
+            foreach ($this->jsonValue($row, 'gallery', true) as $galleryImage) {
+                if (!is_string($galleryImage)) {
+                    throw new RuntimeException('gallery must contain only image URLs.');
+                }
+                $normalized = $this->normalizeUploadedFileValue($galleryImage, 'product-images');
+                if ($normalized !== null) {
+                    $gallery[] = $normalized;
+                }
+            }
+        }
+        $recommendedDoseSequence = $this->text($row, 'recommendedDoseSequence');
+        if ($recommendedDoseSequence !== '') {
+            $this->jsonValue($row, 'recommendedDoseSequence', true);
+        }
         $image = $this->normalizeUploadedFileValue(
             $this->nullableString($row['image'] ?? null),
             'product-images',
@@ -2037,14 +2080,22 @@ final class DataManagementApi extends BaseService
         );
         $data = [
             'name' => $name,
+            'sku' => $this->nullableString($row['sku'] ?? null),
             'image' => $image,
+            'description' => $this->nullableString($row['description'] ?? null),
+            'gallery' => json_encode($gallery, JSON_UNESCAPED_SLASHES),
             'category' => $this->nullableString($row['category'] ?? null),
             'unit_id' => $this->resolveUnitId($row),
             'sale_price' => $this->formatMoney(max(0, $this->number($row, 'salePrice'))),
             'purchase_price' => $this->formatMoney(max(0, $this->number($row, 'purchasePrice'))),
-            'stock' => max(0, $this->integer($row, 'stock')),
+            'stock' => max(0, $this->number($row, 'stock', 0.0, 3)),
             'dynamic_pricing' => $dynamicPricing !== '' ? $dynamicPricing : null,
             'sofa_cover_pricing' => $sofaCoverPricing !== '' ? $sofaCoverPricing : null,
+            'manufacturer' => $this->nullableString($row['manufacturer'] ?? null),
+            'batch_lot_number' => $this->nullableString($row['batchLotNumber'] ?? null),
+            'expiry_date' => $this->dateValue($row, 'expiryDate', true),
+            'recommended_dose_sequence' => $recommendedDoseSequence !== '' ? $recommendedDoseSequence : null,
+            'notes' => $this->nullableString($row['notes'] ?? null),
         ];
 
         if ($existing !== null) {

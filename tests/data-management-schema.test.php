@@ -34,7 +34,16 @@ foreach ($definitions as $key => $definition) {
     foreach ($fieldKeys as $fieldKey) {
         assertTrue(array_key_exists($fieldKey, $definition['sampleRow']), "{$key} template is missing {$fieldKey}.");
     }
+
 }
+
+$productFields = array_column($definitions['products']['fields'], 'key');
+$expectedProductFields = [
+    'slug', 'name', 'sku', 'image', 'description', 'gallery', 'category', 'unitName',
+    'salePrice', 'purchasePrice', 'stock', 'dynamicPricing', 'sofaCoverPricing',
+    'manufacturer', 'batchLotNumber', 'expiryDate', 'recommendedDoseSequence', 'notes',
+];
+assertTrue($productFields === $expectedProductFields, 'Product import/export fields are incomplete.');
 
 $settingsMethod = $reflection->getMethod('settingsTabDefinitions');
 $settingsTabs = $settingsMethod->invoke($api);
