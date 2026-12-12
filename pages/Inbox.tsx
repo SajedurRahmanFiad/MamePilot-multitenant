@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, AudioLines, FileText, Heart, ImagePlus, Loader2, MessageCircle, Paperclip, Pause, Play, RefreshCw, Reply, Search, Send, StopCircle, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { AlertCircle, ArrowLeft, AudioLines, Clock, FileText, Heart, ImagePlus, Info, Loader2, MessageCircle, Paperclip, Pause, Phone, Play, RefreshCw, Reply, Search, Send, StopCircle, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { MessengerContact, MessengerMessage, WhatsAppContact, WhatsAppMessage } from '../types';
 import { theme } from '../theme';
 import { useMessengerContacts, useMessengerMessages, useWhatsAppContacts, useWhatsAppMessages, useWhatsAppTemplates } from '../src/hooks/useQueries';
@@ -18,6 +18,34 @@ type InboxReaction = { emoji: string; actor: 'page' | 'contact' };
 type InboxMessagePage = { contact: MessengerContact | WhatsAppContact; data: InboxMessage[]; cursor?: { updatedAt: string; id: string }; hasOlder?: boolean; olderCursor?: { messageAt: string; id: string } | null };
 type InboxTemplate = { id: string; name: string; language: string; status: string; category: string; components?: any[] };
 type QueuedAttachment = { id: string; file: File; previewUrl: string; voice: boolean; asDocument: boolean; waveform?: number[] };
+
+const CustomerInfoPanel: React.FC<{ selected: InboxContact; onClose?: () => void; isMobile?: boolean }> = ({ selected, onClose, isMobile }) => {
+  const contact = selected.contact;
+  const whatsapp = selected.channel === 'whatsapp';
+  const whatsappContact = whatsapp ? contact as WhatsAppContact : null;
+  const messengerContact = !whatsapp ? contact as MessengerContact : null;
+  return <aside className="flex h-full w-full flex-col bg-white">
+    <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3">
+      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Customer information</h3>
+      {isMobile && <button type="button" onClick={onClose} aria-label="Close customer information" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X size={18} /></button>}
+    </div>
+    <div className="flex-1 overflow-y-auto p-4">
+      <div className="flex items-center gap-3">
+        {messengerContact?.profilePictureUrl ? <img src={messengerContact.profilePictureUrl} alt="" className="h-12 w-12 rounded-full object-cover" /> : <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-sm font-bold text-slate-600">{initials(contact.name)}</div>}
+        <div className="min-w-0"><p className="truncate text-sm font-bold text-slate-900">{contact.name}</p><p className="mt-0.5 text-xs text-slate-500">{channelLabel(selected.channel)}</p></div>
+      </div>
+      <dl className="mt-5 space-y-4 text-xs">
+        {whatsappContact && <div><dt className="mb-1 flex items-center gap-1.5 font-semibold text-slate-500"><Phone size={13} />Phone</dt><dd className="font-mono text-slate-800">+{whatsappContact.phoneNumber}</dd></div>}
+        {whatsappContact?.profileName && <div><dt className="mb-1 font-semibold text-slate-500">Profile name</dt><dd className="text-slate-800">{whatsappContact.profileName}</dd></div>}
+        {messengerContact?.locale && <div><dt className="mb-1 font-semibold text-slate-500">Locale</dt><dd className="text-slate-800">{messengerContact.locale}</dd></div>}
+        <div><dt className="mb-1 font-semibold text-slate-500">{whatsapp ? 'WhatsApp ID' : 'Messenger PSID'}</dt><dd className="break-all font-mono text-slate-800">{whatsapp ? whatsappContact?.waId : messengerContact?.psid}</dd></div>
+        <div><dt className="mb-1 font-semibold text-slate-500">Reply status</dt><dd className="text-slate-800">{whatsapp ? 'WhatsApp business messaging' : messengerContact?.canReply ? 'Ready to reply' : 'Waiting for customer'}</dd></div>
+        {messengerContact?.replyWindow && <div><dt className="mb-1 font-semibold text-slate-500">Reply window</dt><dd className="capitalize text-slate-800">{messengerContact.replyWindow.replace(/_/g, ' ')}</dd></div>}
+        <div><dt className="mb-1 flex items-center gap-1.5 font-semibold text-slate-500"><Clock size={13} />Last activity</dt><dd className="text-slate-800">{timeLabel(contact.lastMessageAt)}</dd></div>
+      </dl>
+    </div>
+  </aside>;
+};
 const PAGE_SIZE = 100;
 const REACTIONS = ['❤️', '😆', '😮', '😢', '👍', '🎁', '✅'];
 function normalizedReaction(value?: string) { return value && /^(?:❤️|❤|♥️|♥)$/.test(value) ? '❤️' : value || ''; }
@@ -213,6 +241,7 @@ const Inbox: React.FC = () => {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<InboxContact | null>(null);
+  const [infoPanelOpen, setInfoPanelOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [optimisticMessages, setOptimisticMessages] = useState<PendingInboxMessage[]>([]);
   const [reactionOverrides, setReactionOverrides] = useState<Record<string, string>>({});
@@ -944,7 +973,7 @@ const Inbox: React.FC = () => {
     </aside>
     <section className={`${selected ? 'flex' : 'hidden lg:flex'} min-h-0 min-w-0 flex-1 flex-col ${theme.colors.bg.secondary}`}>
       {!selected || !selectedContact ? <div className="flex flex-1 items-center justify-center p-8 text-center"><div><div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-white text-slate-400"><MessageCircle size={24} /></div><h2 className="mt-4 text-base font-semibold text-slate-800">No conversation selected</h2><p className="mt-1.5 max-w-sm text-sm leading-relaxed text-slate-500">Select a conversation from the list to view its messages.</p></div></div> : <>
-        <header className="flex min-h-[72px] shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 sm:px-6"><button type="button" onClick={() => { setSearchParams({}); setDraft(''); }} aria-label="Back to conversations" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden"><ArrowLeft size={19} /></button><div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-black ${selected.channel === 'messenger' ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}`}>{initials(selectedContact.name)}</div><div className="min-w-0 flex-1"><h2 className="truncate text-sm font-black text-slate-900">{selectedContact.name}</h2><p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500"><img src={selected.channel === 'messenger' ? '/channel-icons/messenger.png' : '/channel-icons/whatsapp.png'} alt="" className="h-4 w-4 shrink-0 rounded-full object-cover" />{selected.channel === 'whatsapp' ? ` · +${(selectedContact as WhatsAppContact).phoneNumber}` : (selectedContact as MessengerContact).canReply ? ' · Ready to reply' : ' · Waiting for customer'}</p></div>{selected.channel === 'whatsapp' && <button type="button" onClick={() => { setTemplatesOpen(true); setTemplateSelection(''); setTemplateValues({}); }} className="rounded-lg border border-emerald-200 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50">Saved message</button>}</header>
+        <header className="flex min-h-[72px] shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 sm:px-6"><button type="button" onClick={() => { setSearchParams({}); setDraft(''); }} aria-label="Back to conversations" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden"><ArrowLeft size={19} /></button><div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-black ${selected.channel === 'messenger' ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}`}>{initials(selectedContact.name)}</div><div className="min-w-0 flex-1"><h2 className="truncate text-sm font-black text-slate-900">{selectedContact.name}</h2><p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500"><img src={selected.channel === 'messenger' ? '/channel-icons/messenger.png' : '/channel-icons/whatsapp.png'} alt="" className="h-4 w-4 shrink-0 rounded-full object-cover" />{selected.channel === 'whatsapp' ? ` · +${(selectedContact as WhatsAppContact).phoneNumber}` : (selectedContact as MessengerContact).canReply ? ' · Ready to reply' : ' · Waiting for customer'}</p></div>{selected.channel === 'whatsapp' && <button type="button" onClick={() => { setTemplatesOpen(true); setTemplateSelection(''); setTemplateValues({}); }} className="rounded-lg border border-emerald-200 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50">Saved message</button>}<button type="button" onClick={() => setInfoPanelOpen((open) => !open)} aria-label="View customer information" title="View customer information" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]"><Info size={19} /></button></header>
         {selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply && <div className="border-b border-amber-100 bg-amber-50 px-4 py-2 text-center text-xs font-bold text-amber-800">You can reply after this customer sends a new message.</div>}
         <div ref={scrollRef} onScroll={(event) => { if (initialScrollPendingRef.current) return; const element = event.currentTarget; stickToBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64; if (element.scrollTop < 80 && !olderLoadLockRef.current && messageQuery.data?.hasOlder) void loadOlderMessages(); }} className="relative min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8">{messageQuery.isPending ? <div className="flex h-full items-center justify-center"><Loader2 className="animate-spin text-[var(--primary-color,#0f2f57)]" /></div> : messageQuery.isError ? <div className="mx-auto mt-8 max-w-md rounded-2xl bg-white p-5 text-center shadow-sm"><AlertCircle className="mx-auto text-red-400" /><p className="mt-2 text-sm font-bold text-red-700">Messages could not be loaded</p><button type="button" onClick={() => messageQuery.refetch()} className="mt-2 text-xs font-bold text-[var(--primary-color,#0f2f57)]">Try again</button></div> : visibleMessages.length === 0 ? <div className="flex h-full items-center justify-center text-sm text-slate-400">No messages yet. Send the first reply below.</div> : <div ref={messageFlowRef} className="mx-auto max-w-3xl space-y-3">{loadingOlderMessages && <div className="flex justify-center py-2" role="status" aria-label="Loading older messages"><Loader2 size={18} className="animate-spin text-[var(--primary-color,#0f2f57)]" /></div>}{visibleMessages.map((message, index) => {
           const outgoing = message.direction === 'outbound';
@@ -1009,6 +1038,18 @@ const Inbox: React.FC = () => {
         {newChatOpen && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewChatOpen(false); }}><form onSubmit={(event) => { event.preventDefault(); void startWhatsAppChat(); }} className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl"><div className="flex items-center justify-between"><div><h3 className="text-lg font-black text-slate-900">New WhatsApp chat</h3><p className="mt-1 text-xs text-slate-500">Start a conversation with a customer.</p></div><button type="button" onClick={() => setNewChatOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={18} /></button></div><label className="mt-5 block text-xs font-bold text-slate-700">Phone number<input autoFocus required value={newChatPhone} onChange={(event) => setNewChatPhone(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal outline-none focus:border-emerald-400" placeholder="8801XXXXXXXXX" /></label><label className="mt-3 block text-xs font-bold text-slate-700">Name <span className="font-normal text-slate-400">optional</span><input value={newChatName} onChange={(event) => setNewChatName(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal outline-none focus:border-emerald-400" placeholder="Customer name" /></label><button type="submit" disabled={!newChatPhone.replace(/\D/g, '') || createWhatsAppConversation.isPending} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white hover:bg-emerald-700 disabled:opacity-50">{createWhatsAppConversation.isPending && <Loader2 size={16} className="animate-spin" />}Start chat</button></form></div>}
       </>}
     </section>
+    {selected && infoPanelOpen && (
+      <>
+        <aside className="hidden h-full w-[320px] shrink-0 border-l border-slate-200 lg:flex xl:w-[360px]">
+          <CustomerInfoPanel selected={selected} />
+        </aside>
+        <div className="fixed inset-0 z-[100] flex justify-end bg-slate-950/40 lg:hidden" onMouseDown={(event) => { if (event.target === event.currentTarget) setInfoPanelOpen(false); }}>
+          <div className="h-full w-[85vw] max-w-sm bg-white shadow-2xl">
+            <CustomerInfoPanel selected={selected} onClose={() => setInfoPanelOpen(false)} isMobile />
+          </div>
+        </div>
+      </>
+    )}
   </div>;
 };
 
