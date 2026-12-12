@@ -5202,6 +5202,18 @@ CALL sp_add_col('customer_orders', 'notes', 'TEXT NULL');
 -- Persist inbox handoff state without changing existing conversations.
 CALL sp_add_col('ch_conversations', 'handoff', 'TINYINT(1) NOT NULL DEFAULT 0');
 
+-- Migration: 2026-12-12_inbox_processing_message_buffer.sql
+-- Keep messages arriving during a live inbox run attached to that run.
+CALL sp_add_col('ch_conversations', 'ai_processing_buffer', 'JSON NULL');
+
+-- Migration: 2026-12-13_messenger_blocked_psids.sql
+CREATE TABLE IF NOT EXISTS messenger_blocked_psids (
+  psid VARCHAR(191) NOT NULL,
+  reason VARCHAR(255) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (psid)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 DROP VIEW IF EXISTS orders_with_customer_creator;
 
 CREATE VIEW orders_with_customer_creator AS

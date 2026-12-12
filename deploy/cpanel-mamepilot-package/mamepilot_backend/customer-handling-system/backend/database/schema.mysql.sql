@@ -551,6 +551,7 @@ CREATE TABLE conversations (
   profile_summary      TEXT NULL,
   ai_processing_token  VARCHAR(64) NULL,
   ai_processing_started_at DATETIME NULL,
+  ai_processing_buffer JSON NULL,
   created_at           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_conv_tenant_last (tenant_id, last_message_at),
   INDEX idx_conv_tenant_status (tenant_id, status),

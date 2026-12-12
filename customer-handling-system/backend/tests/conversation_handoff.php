@@ -30,8 +30,8 @@ final class Database
             self::$conversation['handover_reason'] = $params['reason'] ?? null;
             return new HandoffTestStatement(1);
         }
-        if (str_contains($sql, 'SET unread_count = unread_count + 1')) {
-            self::$conversation['unread_count']++;
+        if (str_contains($sql, 'SET unread_count = unread_count + :count')) {
+            self::$conversation['unread_count'] += (int) ($params['count'] ?? 1);
             self::$conversation['last_message_preview'] = $params['preview'] ?? '';
             self::$conversation['last_message_at'] = $params['now'] ?? '';
             if (self::$conversation['status'] === 'resolved') self::$conversation['status'] = 'waiting';
@@ -51,9 +51,32 @@ final class Database
 }
 
 require_once __DIR__ . '/../src/Services/AgentPlaygroundToolAgent.php';
+require_once __DIR__ . '/../src/Services/AgentTrace.php';
 require_once __DIR__ . '/../src/Services/JobDispatcher.php';
 require_once __DIR__ . '/../src/Services/Orchestrator.php';
 require_once __DIR__ . '/../src/Services/AgentExecutionEngine.php';
+
+$modelActivityMethod = new ReflectionMethod(AgentPlaygroundToolAgent::class, 'emitModelActivity');
+$modelActivityMethod->setAccessible(true);
+$modelActivity = null;
+$modelActivityMethod->invoke(
+    null,
+    static function (array $event) use (&$modelActivity): void { $modelActivity = $event; },
+    'primary_conversation_agent',
+    ['model' => 'primary-model', 'text' => '', 'toolCalls' => [['name' => 'upsert_customer', 'arguments' => ['name' => 'A Customer']]]],
+    'fallback-model',
+    2,
+    [['name' => 'upsert_customer']],
+    [['role' => 'system', 'content' => 'Primary system prompt'], ['role' => 'user', 'content' => 'Customer message']],
+    ['temperature' => 0.3, 'maxTokens' => 512],
+);
+if (($modelActivity['input'][1]['content'] ?? '') !== 'Customer message'
+    || ($modelActivity['request']['model'] ?? '') !== 'primary-model'
+    || ($modelActivity['request']['maxTokens'] ?? 0) !== 512
+    || ($modelActivity['systemPrompt'] ?? '') !== 'Primary system prompt'
+    || !isset($modelActivity['output']['toolCalls'][0]['name'])) {
+    throw new RuntimeException('Live agent model steps must retain their request, prompt, and output details.');
+}
 
 $activate = new ReflectionMethod(AgentPlaygroundToolAgent::class, 'activateConversationHandoff');
 $activate->setAccessible(true);
@@ -64,6 +87,23 @@ if ($activated !== true || Database::$conversation['handoff'] !== 1 || Database:
 if ($activate->invoke(null, 'tenant-1', 'conversation-1', 'Repeated request.') !== false) {
     throw new RuntimeException('An already active handoff must not be reported as a second handoff transition.');
 }
+
+Database::$conversation['handoff'] = 0;
+Database::$conversation['ai_status'] = 'active';
+$executeHandover = new ReflectionMethod(AgentPlaygroundToolAgent::class, 'executeHandoverTool');
+$executeHandover->setAccessible(true);
+$handoverResult = $executeHandover->invoke(null, 'tenant-1', 'conversation-1', ['reason' => 'Customer asked for staff.'], false);
+if (empty($handoverResult['ok']) || empty($handoverResult['_handoffActivated']) || Database::$conversation['handoff'] !== 1) {
+    throw new RuntimeException('The live handover tool itself must persist the conversation handoff before returning success.');
+}
+Database::$conversation['handoff'] = 0;
+$playgroundHandoverResult = $executeHandover->invoke(null, 'tenant-1', 'conversation-1', ['reason' => 'Playground handover preview.'], true);
+if (empty($playgroundHandoverResult['ok']) || !empty($playgroundHandoverResult['_handoffActivated']) || Database::$conversation['handoff'] !== 0) {
+    throw new RuntimeException('A Playground handover preview must not alter a live conversation.');
+}
+Database::$conversation['handoff'] = 1;
+Database::$conversation['ai_status'] = 'human_controlled';
+Database::$conversation['status'] = 'needs_human';
 
 $modelCalls = 0;
 $engineResult = AgentExecutionEngine::run(

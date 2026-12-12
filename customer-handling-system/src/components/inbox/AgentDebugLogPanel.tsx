@@ -20,6 +20,23 @@ function hasValue(value: unknown): boolean {
   return value !== undefined && value !== null && value !== '';
 }
 
+function modelCallOutput(value: unknown): { text: string; toolCalls: Array<{ name: string; arguments: unknown; argumentsError: boolean }> } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const output = value as { text?: unknown; toolCalls?: unknown };
+  const text = typeof output.text === 'string' ? output.text.trim() : '';
+  const toolCalls: Array<{ name: string; arguments: unknown; argumentsError: boolean }> = [];
+  if (Array.isArray(output.toolCalls)) {
+    for (const raw of output.toolCalls) {
+      if (!raw || typeof raw !== 'object') continue;
+      const call = raw as { name?: unknown; arguments?: unknown; argumentsError?: unknown };
+      if (typeof call.name === 'string' && call.name) {
+        toolCalls.push({ name: call.name, arguments: call.arguments, argumentsError: Boolean(call.argumentsError) });
+      }
+    }
+  }
+  return text || toolCalls.length ? { text, toolCalls } : null;
+}
+
 function DetailBlock({ label, value }: { label: string; value: unknown }) {
   if (!hasValue(value)) return null;
   return (
@@ -102,7 +119,9 @@ export const AgentDebugLogPanel: React.FC<AgentDebugLogPanelProps> = ({ conversa
       window.localStorage.setItem(storageKey, JSON.stringify(next));
       setDismissedIds(next);
       setStorageError(null);
-      setStatusMessage('Agent activity cleared from this view. Saved history is unchanged.');
+      setStatusMessage(entries.length > 0
+        ? 'Agent activity cleared from this view. Saved history is unchanged.'
+        : 'No agent activity to clear.');
     } catch {
       setStorageError('Could not save the cleared-log view. The saved agent history is unchanged.');
     }
@@ -120,13 +139,12 @@ export const AgentDebugLogPanel: React.FC<AgentDebugLogPanelProps> = ({ conversa
         <button
           type="button"
           onClick={clearVisibleEntries}
-          disabled={visibleEntries.length === 0}
           className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-ui-border-default bg-ui-card px-2.5 py-1.5 text-xs font-semibold text-ui-primary transition-colors hover:bg-ui-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
           aria-label="Clear agent activity from this view"
           title="Clears this view only. Saved agent history is unchanged."
         >
           <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
-          Clear
+          Clear logs
         </button>
       </div>
 
@@ -156,6 +174,7 @@ export const AgentDebugLogPanel: React.FC<AgentDebugLogPanelProps> = ({ conversa
         >
           {newestFirstEntries.map((entry) => {
             const failed = entry.status === 'failed' || Boolean(entry.error);
+            const output = entry.stage === 'model_call' ? modelCallOutput(entry.output) : null;
             return (
               <li key={entry.id} className="space-y-2 rounded-lg border border-ui-border-default bg-ui-card p-3">
                 <div className="flex items-start justify-between gap-2">
@@ -179,6 +198,7 @@ export const AgentDebugLogPanel: React.FC<AgentDebugLogPanelProps> = ({ conversa
                   {entry.provider && <span>Provider: {entry.provider}</span>}
                   {typeof entry.latencyMs === 'number' && <span>{entry.latencyMs} ms</span>}
                   {entry.iteration !== undefined && entry.iteration !== null && <span>Iteration {entry.iteration}</span>}
+                  {entry.attempt !== undefined && entry.attempt !== null && <span>Attempt {entry.attempt}{entry.maxAttempts ? `/${entry.maxAttempts}` : ''}</span>}
                   {entry.tokenUsage && Object.keys(entry.tokenUsage).length > 0 && (
                     <span>Tokens: {formatValue(entry.tokenUsage)}</span>
                   )}
@@ -188,17 +208,36 @@ export const AgentDebugLogPanel: React.FC<AgentDebugLogPanelProps> = ({ conversa
                 {entry.resultSummary && <p className="break-words text-xs leading-relaxed text-ui-secondary">{entry.resultSummary}</p>}
                 {entry.error && <p className="break-words text-xs text-ui-error-text" role="alert">{entry.error}</p>}
                 {entry.decision && <p className="text-xs text-ui-secondary">Decision: {entry.decision}{entry.confidence !== null && entry.confidence !== undefined ? ` · Confidence ${entry.confidence}` : ''}</p>}
+                {entry.inputKeys && entry.inputKeys.length > 0 && <p className="break-words text-xs text-ui-secondary">Input fields: {entry.inputKeys.join(', ')}</p>}
+                {entry.toolResults !== undefined && entry.toolResults !== null && <p className="text-xs text-ui-secondary">Tool results received: {entry.toolResults}</p>}
+                {entry.productQuery && <p className="break-words text-xs text-ui-secondary">Normalized product query: {entry.productQuery}</p>}
+                {entry.location && <p className="break-words text-xs text-ui-secondary">Location passed: {entry.location}</p>}
+                {entry.evidenceGaps && entry.evidenceGaps.length > 0 && <p className="break-words text-xs text-ui-secondary">Evidence gaps: {entry.evidenceGaps.join(', ')}</p>}
 
                 {entry.availableTools && entry.availableTools.length > 0 && (
                   <p className="break-words text-xs text-ui-secondary">
                     Available tools: {entry.availableTools.join(', ')}
                   </p>
                 )}
+                {output && (
+                  <div className="space-y-1 rounded-lg border border-ui-border-default bg-ui-sunken p-2.5 text-xs text-ui-primary">
+                    <p className="font-semibold">Model output</p>
+                    {output.text && <p className="whitespace-pre-wrap break-words">{output.text}</p>}
+                    {output.toolCalls.map((call, index) => (
+                      <div key={`${call.name}-${index}`} className="rounded-md border border-ui-border-default bg-ui-card p-2">
+                        <p className="font-semibold">Requested {call.name}{call.argumentsError ? ' (invalid arguments)' : ''}</p>
+                        <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs text-ui-secondary">{formatValue(call.arguments ?? {})}</pre>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="space-y-1.5">
                   <DetailBlock label="Input" value={entry.input} />
                   <DetailBlock label="Model request" value={entry.request} />
                   <DetailBlock label="Output" value={entry.output} />
                   <DetailBlock label="Run plan" value={entry.plan} />
+                  <DetailBlock label="System prompt" value={entry.systemPrompt} />
+                  <DetailBlock label="Token usage summary" value={entry.tokenUsageSummary} />
                 </div>
               </li>
             );

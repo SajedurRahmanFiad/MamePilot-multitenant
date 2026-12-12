@@ -27,7 +27,7 @@ final class SharedToolsRecordingProvider implements ConcurrentLLMProvider
 
 $catalog = AgentToolExecutor::defaultCatalog();
 $catalogNames = array_column($catalog, 'name');
-check(count($catalogNames) === 12, 'The platform catalog must expose only the supported primary tools.');
+check(count($catalogNames) === 11, 'The platform catalog must expose only the supported primary tools.');
 check(count(array_unique($catalogNames)) === count($catalogNames), 'Tool names must be unique.');
 check(!array_intersect(['create_customer', 'create_order', 'update_order'], $catalogNames), 'Retired compatibility writes must not appear in the model-facing tool catalog.');
 check(!in_array('inspect_attachment', $catalogNames, true), 'Attachment inspection must remain an internal fallback rather than a model-facing tool.');
@@ -117,14 +117,24 @@ catch (InvalidArgumentException) { $negativeShippingRejected = true; }
 check($negativeShippingRejected, 'Negative shipping costs must be rejected before order execution.');
 $customerInputValidator = new ReflectionMethod(AgentToolExecutor::class, 'validateCustomerInput');
 $customerInputValidator->setAccessible(true);
-check($customerInputValidator->invoke(null, ['phone' => '01712345678', 'newPhone' => '01712345679']) === ['phone' => '01712345678', 'newPhone' => '01712345679'], 'upsert_customer must accept a replacement phone while retaining the identity phone.');
+check($customerInputValidator->invoke(null, [
+    'phone' => '01712345678',
+    'newPhone' => '01712345679',
+    'memory_notes' => 'Call after 5 PM.',
+    'interested_products' => [' Nebulizer ', 'Nebulizer'],
+]) === [
+    'phone' => '01712345678',
+    'newPhone' => '01712345679',
+    'memory_notes' => 'Call after 5 PM.',
+    'interested_products' => ['Nebulizer'],
+], 'upsert_customer must validate and normalize replacement phone and sidebar profile fields.');
 $customerSchema = array_values(array_filter($catalog, static fn(array $tool): bool => $tool['name'] === 'upsert_customer'))[0] ?? null;
 check(is_array($customerSchema) && isset($customerSchema['inputSchema']['properties']['newPhone']), 'upsert_customer must expose newPhone.');
-$profileSchema = array_values(array_filter($catalog, static fn(array $tool): bool => $tool['name'] === 'update_conversation_profile'))[0] ?? null;
-check(is_array($profileSchema), 'update_conversation_profile must remain in the live inbox tool catalog.');
-foreach (['name', 'phone', 'address', 'interested_products', 'profile_summary'] as $profileField) {
-    check(isset($profileSchema['inputSchema']['properties'][$profileField]), "update_conversation_profile must expose {$profileField}.");
+foreach (['name', 'phone', 'delivery_address', 'memory_notes', 'interested_products'] as $profileField) {
+    check(isset($customerSchema['inputSchema']['properties'][$profileField]), "upsert_customer must expose the sidebar field {$profileField}.");
 }
+$retiredProfileTool = array_values(array_filter($catalog, static fn(array $tool): bool => $tool['name'] === 'update_conversation_profile'));
+check($retiredProfileTool === [], 'update_conversation_profile must be removed from the live inbox tool catalog.');
 $profileInputValidator = new ReflectionMethod(AgentToolExecutor::class, 'validateConversationProfileInput');
 $profileInputValidator->setAccessible(true);
 check($profileInputValidator->invoke(null, [

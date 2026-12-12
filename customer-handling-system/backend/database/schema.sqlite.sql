@@ -483,6 +483,7 @@ CREATE TABLE conversations (
   profile_summary TEXT,
   ai_processing_token TEXT,
   ai_processing_started_at TEXT,
+  ai_processing_buffer TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX idx_conv_tenant_last ON conversations(tenant_id, last_message_at);

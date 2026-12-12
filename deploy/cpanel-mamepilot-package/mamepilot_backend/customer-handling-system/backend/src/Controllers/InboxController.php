@@ -254,7 +254,17 @@ final class InboxController
                     'error' => (string) ($output['error'] ?? ''),
                     'latencyMs' => (int) ($event['latency_ms'] ?? 0),
                     'iteration' => $input['iteration'] ?? null,
+                    'attempt' => $input['attempt'] ?? null,
+                    'maxAttempts' => $input['maxAttempts'] ?? null,
                     'availableTools' => $input['availableTools'] ?? [],
+                    'inputKeys' => $input['inputKeys'] ?? [],
+                    'toolResults' => $input['toolResults'] ?? null,
+                    'evidenceGaps' => $input['evidenceGaps'] ?? [],
+                    'decision' => $input['decision'] ?? null,
+                    'systemPrompt' => $input['systemPrompt'] ?? null,
+                    'productQuery' => $input['productQuery'] ?? null,
+                    'location' => $input['location'] ?? null,
+                    'tokenUsageSummary' => $input['tokenUsageSummary'] ?? null,
                     'input' => $input['input'] ?? null,
                     'request' => $input['request'] ?? null,
                     'provider' => $output['provider'] ?? null,
@@ -311,23 +321,12 @@ final class InboxController
 
         $data = Validator::sanitizePayload($req->all());
         $input = array_intersect_key($data, array_fill_keys(['name', 'phone', 'address', 'interested_products', 'profile_summary'], true));
-        AgentToolExecutor::ensureCatalog($tenantId);
-        $result = AgentToolExecutor::execute(
+        $result = AgentToolExecutor::saveInboxConversationProfile(
             $tenantId,
             (string) $resolved['conversation']['id'],
-            (string) $resolved['customer']['id'],
-            'update_conversation_profile',
-            $input,
-            Util::correlationId(),
-            Util::id('profile'),
-            false,
-            true,
-            false
+            $input
         );
-        if (empty($result['ok'])) {
-            throw new RuntimeException((string) ($result['data']['message'] ?? 'Could not update conversation profile.'));
-        }
-        Response::json(self::profileResponse($tenantId, (string) $resolved['customer']['id'], (array) ($result['data']['profile'] ?? [])));
+        Response::json(self::profileResponse($tenantId, (string) $resolved['customer']['id'], (array) $result['profile']));
     }
 
     private static function resolveProfileConversation(string $tenantId, Request $req): ?array

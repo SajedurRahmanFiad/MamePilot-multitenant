@@ -1,0 +1,6 @@
+CREATE TABLE IF NOT EXISTS messenger_blocked_psids (
+  psid VARCHAR(191) NOT NULL,
+  reason VARCHAR(255) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (psid)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

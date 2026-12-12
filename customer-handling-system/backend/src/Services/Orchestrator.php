@@ -11,6 +11,9 @@ declare(strict_types=1);
  */
 final class Orchestrator
 {
+    private const MAX_BUFFERED_INBOUND_MESSAGES = 9;
+    private const MAX_BUFFERED_ATTACHMENTS = 10;
+
     /** Entry: ingest payload (API or webhook-normalized). */
     public static function processInbound(string $tenantId, array $payload): array
     {
@@ -80,8 +83,8 @@ final class Orchestrator
             ? (Database::fetchOne('SELECT * FROM conversations WHERE tenant_id = :t AND id = :id AND customer_id = :c', ['t' => $tenantId, 'id' => $resumeInbound['conv_id'], 'c' => $customer['id']]) ?? throw new RuntimeException('Retry conversation context not found in this tenant.'))
             : self::resolveConversation($tenantId, $customer, $channel);
 
-        // Serialize turns per conversation. A later inbound is saved and processed
-        // by the worker after the active primary-agent turn releases this lease.
+        // Serialize turns per conversation. Messages arriving during an active
+        // run are buffered so that run can answer them together.
         $processingToken = Util::id('proc');
         $staleLockBefore = date('Y-m-d H:i:s', time() - 1800);
         $processingClaim = Database::run(
@@ -90,10 +93,14 @@ final class Orchestrator
             ['token' => $processingToken, 'started' => Database::now(), 'id' => $conversation['id'], 'tenant' => $tenantId, 'stale' => $staleLockBefore]
         );
         if ($processingClaim->rowCount() !== 1) {
+            if (self::appendProcessingMessage($tenantId, (string) $conversation['id'], $payload)) {
+                return ['conversationId' => $conversation['id'], 'queued' => true, 'processing' => true, 'combined' => true];
+            }
             JobDispatcher::dispatch('process_message', $payload, $tenantId, 2, 5);
             return ['conversationId' => $conversation['id'], 'queued' => true, 'processing' => true];
         }
 
+        $processingFinished = false;
         try {
 
         // Step 5: save inbound message
@@ -126,55 +133,130 @@ final class Orchestrator
 
         // Human-controlled or explicitly handed off: persist the inbound message but never answer.
         if (!empty($conversation['handoff']) || $conversation['ai_status'] !== 'active') {
-            return self::suppressInboundReply($tenantId, $conversation, $inboundId, $text);
+            $bufferedTurns = self::persistBufferedMessages($tenantId, $conversation, $customer, $processingToken);
+            self::clearProcessingBuffer($tenantId, (string) $conversation['id'], $processingToken);
+            $processingFinished = true;
+            return self::suppressInboundReply($tenantId, $conversation, $inboundId, $text, inboundCount: count($bufferedTurns) + 1);
         }
 
         // Wallet guard: if balance is below price, fall back to safe non-AI message.
         $agentCfg = AgentConfigService::liveConfig($tenantId);
         $mode = $agentCfg['mode'] ?? 'automatic';
         if ($mode === 'disabled') {
+            self::persistBufferedMessages($tenantId, $conversation, $customer, $processingToken);
+            self::clearProcessingBuffer($tenantId, (string) $conversation['id'], $processingToken);
+            $processingFinished = true;
             return ['conversationId' => $conversation['id'], 'inboundMessageId' => $inboundId, 'reply' => null, 'agentDisabled' => true];
         }
 
-        // Step 7-10: context + retrieval + prompt + LLM
-        $recentMessages = Database::fetchAll(
-            "SELECT sender, text FROM messages WHERE conversation_id = :c AND is_internal_note = 0 AND sender IN ('customer', 'ai', 'staff') AND id != :current ORDER BY created_at DESC LIMIT 5",
-            ['c' => $conversation['id'], 'current' => $inboundId]
-        );
-        $recentMessages = array_reverse($recentMessages);
+        $processingTurns = [['id' => $inboundId, 'text' => $text]];
+        $bufferedTurns = self::persistBufferedMessages($tenantId, $conversation, $customer, $processingToken);
+        foreach ($bufferedTurns as $turn) $processingTurns[] = $turn;
+        if (count($processingTurns) > 1) {
+            $lastTurn = $processingTurns[count($processingTurns) - 1];
+            $conversation['summary'] = self::refreshConversationSummary($tenantId, $conversation, (string) $lastTurn['id']);
+        }
+
+        $inboundIds = array_values(array_unique(array_map(static fn(array $turn): string => (string) $turn['id'], $processingTurns)));
+        $text = self::combinedInboundText($processingTurns);
+        $recentMessages = self::recentMessagesExcluding($conversation['id'], $inboundIds);
+        $attachmentIds = self::attachmentIdsForMessages($tenantId, $inboundIds);
+        $agentContext = [
+            'summary' => (string) ($conversation['summary'] ?? ''),
+            'recentMessages' => $recentMessages,
+            'resumeRunId' => $resumeRunId,
+            'attachmentIds' => $attachmentIds,
+        ];
+
         try {
-            $agentWork = AgentPlaygroundToolAgent::runLive($tenantId, $conversation, $customer, $text, $inboundId, [
-                'summary' => (string) ($conversation['summary'] ?? ''),
-                'recentMessages' => $recentMessages,
-                'resumeRunId' => $resumeRunId,
-            ], $mode);
+            $agentWork = AgentPlaygroundToolAgent::runLive($tenantId, $conversation, $customer, $text, $inboundId, $agentContext, $mode);
         } catch (Throwable $e) {
             Database::update('orchestration_runs', ['status' => 'failed', 'error_message' => mb_substr($e->getMessage(), 0, 500)], 'tenant_id = :t AND conversation_id = :c AND inbound_message_id = :m AND status IN (:running,:resuming)', ['t' => $tenantId, 'c' => $conversation['id'], 'm' => $inboundId, 'running' => 'running', 'resuming' => 'resuming']);
             throw $e;
         }
-        $liveState = Database::fetchOne(
-            'SELECT handoff, ai_status, handover_reason FROM conversations WHERE id = :id AND tenant_id = :t',
-            ['id' => $conversation['id'], 't' => $tenantId],
-        );
-        if (!$liveState) throw new RuntimeException('Conversation state could not be reloaded before generating a reply.');
-        if (!empty($liveState['handoff']) || $liveState['ai_status'] !== 'active') {
-            return self::suppressInboundReply(
-                $tenantId,
-                $conversation,
-                $inboundId,
-                $text,
-                (string) $agentWork['runId'],
-                !empty($liveState['handoff']),
-                !empty($agentWork['handoffActivated']),
-                (string) ($agentWork['handover'] ?? $liveState['handover_reason'] ?? 'Staff review requested.'),
-                (string) $customer['name'],
+
+        while (true) {
+            $bufferedTurns = self::persistBufferedMessages($tenantId, $conversation, $customer, $processingToken);
+            $newTurns = array_values(array_filter(
+                $bufferedTurns,
+                static fn(array $turn): bool => !in_array((string) $turn['id'], $inboundIds, true),
+            ));
+            if ($newTurns !== []) {
+                foreach ($newTurns as $turn) {
+                    $processingTurns[] = $turn;
+                    $inboundIds[] = (string) $turn['id'];
+                }
+                $lastTurn = $processingTurns[count($processingTurns) - 1];
+                $conversation['summary'] = self::refreshConversationSummary($tenantId, $conversation, (string) $lastTurn['id']);
+                $text = self::combinedInboundText($processingTurns);
+                $recentMessages = self::recentMessagesExcluding($conversation['id'], $inboundIds);
+                $attachmentIds = self::attachmentIdsForMessages($tenantId, $inboundIds);
+                $liveState = Database::fetchOne(
+                    'SELECT handoff, ai_status, handover_reason FROM conversations WHERE id = :id AND tenant_id = :t',
+                    ['id' => $conversation['id'], 't' => $tenantId],
+                );
+                if (!$liveState) throw new RuntimeException('Conversation state could not be reloaded before combining inbound messages.');
+                if (!empty($liveState['handoff']) || $liveState['ai_status'] !== 'active') {
+                    self::clearProcessingBuffer($tenantId, (string) $conversation['id'], $processingToken);
+                    $processingFinished = true;
+                    return self::suppressInboundReply(
+                        $tenantId,
+                        $conversation,
+                        $inboundId,
+                        $text,
+                        (string) $agentWork['runId'],
+                        !empty($liveState['handoff']),
+                        !empty($agentWork['handoffActivated']),
+                        (string) ($agentWork['handover'] ?? $liveState['handover_reason'] ?? 'Staff review requested.'),
+                        (string) $customer['name'],
+                        count($inboundIds),
+                    );
+                }
+                Database::update('orchestration_runs', ['status' => 'resuming'], 'id = :id AND tenant_id = :t', ['id' => $agentWork['runId'], 't' => $tenantId]);
+                $agentContext = [
+                    'summary' => (string) ($conversation['summary'] ?? ''),
+                    'recentMessages' => $recentMessages,
+                    'resumeRunId' => (string) $agentWork['runId'],
+                    'attachmentIds' => $attachmentIds,
+                ];
+                try {
+                    $agentWork = AgentPlaygroundToolAgent::runLive($tenantId, $conversation, $customer, $text, $inboundId, $agentContext, $mode);
+                } catch (Throwable $e) {
+                    Database::update('orchestration_runs', ['status' => 'failed', 'error_message' => mb_substr($e->getMessage(), 0, 500)], 'id = :id', ['id' => $agentWork['runId']]);
+                    throw $e;
+                }
+                continue;
+            }
+
+            $liveState = Database::fetchOne(
+                'SELECT handoff, ai_status, handover_reason FROM conversations WHERE id = :id AND tenant_id = :t',
+                ['id' => $conversation['id'], 't' => $tenantId],
             );
-        }
-        try {
-            $result = self::generate($tenantId, $tenant, $customer, $conversation, $text, $inboundId, $agentCfg, $agentWork);
-        } catch (Throwable $e) {
-            Database::update('orchestration_runs', ['status' => 'failed', 'error_message' => mb_substr($e->getMessage(), 0, 500)], 'id = :id', ['id' => $agentWork['runId']]);
-            throw $e;
+            if (!$liveState) throw new RuntimeException('Conversation state could not be reloaded before generating a reply.');
+            if (!empty($liveState['handoff']) || $liveState['ai_status'] !== 'active') {
+                self::clearProcessingBuffer($tenantId, (string) $conversation['id'], $processingToken);
+                $processingFinished = true;
+                return self::suppressInboundReply(
+                    $tenantId,
+                    $conversation,
+                    $inboundId,
+                    $text,
+                    (string) $agentWork['runId'],
+                    !empty($liveState['handoff']),
+                    !empty($agentWork['handoffActivated']),
+                    (string) ($agentWork['handover'] ?? $liveState['handover_reason'] ?? 'Staff review requested.'),
+                    (string) $customer['name'],
+                    count($inboundIds),
+                );
+            }
+            try {
+                $result = self::generate($tenantId, $tenant, $customer, $conversation, $text, $inboundId, $agentCfg, $agentWork, $inboundIds, $processingToken);
+            } catch (Throwable $e) {
+                Database::update('orchestration_runs', ['status' => 'failed', 'error_message' => mb_substr($e->getMessage(), 0, 500)], 'id = :id', ['id' => $agentWork['runId']]);
+                throw $e;
+            }
+            if (!empty($result['pendingMessages'])) continue;
+            break;
         }
         if (!empty($result['suppressed'])) {
             $liveState = Database::fetchOne(
@@ -182,6 +264,8 @@ final class Orchestrator
                 ['id' => $conversation['id'], 't' => $tenantId],
             );
             if (!$liveState) throw new RuntimeException('Conversation state could not be reloaded after reply suppression.');
+            self::clearProcessingBuffer($tenantId, (string) $conversation['id'], $processingToken);
+            $processingFinished = true;
             return self::suppressInboundReply(
                 $tenantId,
                 $conversation,
@@ -192,8 +276,10 @@ final class Orchestrator
                 !empty($agentWork['handoffActivated']),
                 (string) ($liveState['handover_reason'] ?? 'Staff review requested.'),
                 (string) $customer['name'],
+                count($inboundIds),
             );
         }
+        $processingFinished = true;
         ConversationAgentOrchestrator::finish($agentWork['runId'], !empty($result['suggestionMode']) ? 'suggestion' : ($result['handoff'] ? 'handoff' : ($result['clarify'] ? 'clarify' : 'send')), (float) $result['confidence'], $result['replyMessageId']);
         $latencyMs = (int) round((microtime(true) - $startedAt) * 1000);
 
@@ -256,10 +342,7 @@ final class Orchestrator
             'orchestrationRunId' => $agentWork['runId'],
         ];
         } finally {
-            Database::run(
-                'UPDATE conversations SET ai_processing_token = NULL, ai_processing_started_at = NULL WHERE id = :id AND tenant_id = :tenant AND ai_processing_token = :token',
-                ['id' => $conversation['id'], 'tenant' => $tenantId, 'token' => $processingToken]
-            );
+            self::releaseProcessingLease($tenantId, (string) $conversation['id'], $processingToken, $processingFinished);
         }
     }
 
@@ -283,6 +366,200 @@ final class Orchestrator
         ];
     }
 
+    private static function appendProcessingMessage(string $tenantId, string $conversationId, array $payload): bool
+    {
+        return Database::transaction(static function () use ($tenantId, $conversationId, $payload): bool {
+            $query = 'SELECT ai_processing_token, ai_processing_started_at, ai_processing_buffer, handoff, ai_status FROM conversations WHERE id = :id AND tenant_id = :t';
+            if (Database::driver() === 'mysql') $query .= ' FOR UPDATE';
+            $conversation = Database::fetchOne($query, ['id' => $conversationId, 't' => $tenantId]);
+            $staleBefore = date('Y-m-d H:i:s', time() - 1800);
+            if (!$conversation
+                || empty($conversation['ai_processing_token'])
+                || empty($conversation['ai_processing_started_at'])
+                || (string) $conversation['ai_processing_started_at'] < $staleBefore
+                || !empty($conversation['handoff'])
+                || ($conversation['ai_status'] ?? '') !== 'active') return false;
+
+            $externalId = trim((string) ($payload['externalMessageId'] ?? ''));
+            if ($externalId !== '') {
+                $existing = Database::fetchOne(
+                    'SELECT id FROM messages WHERE tenant_id = :t AND external_message_id = :e LIMIT 1',
+                    ['t' => $tenantId, 'e' => $externalId],
+                );
+                if ($existing) return true;
+            }
+
+            $buffer = Database::decodeJson($conversation['ai_processing_buffer'] ?? null) ?: [];
+            if (self::isFinalizingProcessingBuffer($buffer)) return false;
+            if (count($buffer) >= self::MAX_BUFFERED_INBOUND_MESSAGES) return false;
+            $attachmentCount = count((array) ($payload['attachments'] ?? []));
+            foreach ($buffer as $item) $attachmentCount += count((array) ($item['attachments'] ?? []));
+            if ($attachmentCount > self::MAX_BUFFERED_ATTACHMENTS) return false;
+            foreach ($buffer as $item) {
+                if ($externalId !== '' && (string) ($item['externalMessageId'] ?? '') === $externalId) return true;
+            }
+            $payload['_bufferId'] = Util::id('inbound');
+            $buffer[] = $payload;
+            Database::update(
+                'conversations',
+                ['ai_processing_buffer' => Database::json($buffer)],
+                'id = :id AND tenant_id = :t AND ai_processing_token = :token',
+                ['id' => $conversationId, 't' => $tenantId, 'token' => $conversation['ai_processing_token']],
+            );
+            return true;
+        });
+    }
+
+    /** Persist queued arrivals once, while retaining them until the combined reply commits. */
+    private static function persistBufferedMessages(string $tenantId, array $conversation, array $customer, string $processingToken): array
+    {
+        return Database::transaction(static function () use ($tenantId, $conversation, $customer, $processingToken): array {
+            $query = 'SELECT ai_processing_token, ai_processing_buffer FROM conversations WHERE id = :id AND tenant_id = :t';
+            if (Database::driver() === 'mysql') $query .= ' FOR UPDATE';
+            $row = Database::fetchOne($query, ['id' => $conversation['id'], 't' => $tenantId]);
+            if (!$row || ($row['ai_processing_token'] ?? '') !== $processingToken) return [];
+            $buffer = Database::decodeJson($row['ai_processing_buffer'] ?? null) ?: [];
+            $turns = [];
+            $changed = false;
+            foreach ($buffer as &$entry) {
+                if (!is_array($entry)) throw new RuntimeException('An inbox processing buffer entry is malformed.');
+                $messageId = (string) ($entry['_savedMessageId'] ?? '');
+                if ($messageId === '') {
+                    $externalId = trim((string) ($entry['externalMessageId'] ?? ''));
+                    $existing = $externalId !== '' ? Database::fetchOne(
+                        'SELECT id FROM messages WHERE tenant_id = :t AND external_message_id = :e LIMIT 1',
+                        ['t' => $tenantId, 'e' => $externalId],
+                    ) : null;
+                    $messageId = (string) ($existing['id'] ?? Util::id('msg'));
+                    if (!$existing) {
+                        Database::insert('messages', [
+                            'id' => $messageId,
+                            'tenant_id' => $tenantId,
+                            'conversation_id' => $conversation['id'],
+                            'sender' => 'customer',
+                            'sender_name' => $customer['name'] !== 'Unknown Customer'
+                                ? $customer['name']
+                                : (trim((string) ($entry['senderName'] ?? 'Customer')) ?: 'Customer'),
+                            'text' => trim((string) ($entry['text'] ?? $entry['message'] ?? '')),
+                            'delivery_state' => 'delivered',
+                            'external_message_id' => $externalId !== '' ? $externalId : null,
+                        ]);
+                        foreach ((array) ($entry['attachments'] ?? []) as $attachment) {
+                            if (!is_array($attachment)) continue;
+                            Database::insert('message_attachments', [
+                                'id' => Util::id('att'),
+                                'message_id' => $messageId,
+                                'tenant_id' => $tenantId,
+                            ] + self::attachmentStorageRecord($attachment));
+                        }
+                    }
+                    $entry['_savedMessageId'] = $messageId;
+                    $changed = true;
+                }
+                $turns[] = [
+                    'id' => $messageId,
+                    'text' => trim((string) ($entry['text'] ?? $entry['message'] ?? '')),
+                ];
+            }
+            unset($entry);
+            if ($changed) {
+                Database::update(
+                    'conversations',
+                    ['ai_processing_buffer' => Database::json($buffer)],
+                    'id = :id AND tenant_id = :t AND ai_processing_token = :token',
+                    ['id' => $conversation['id'], 't' => $tenantId, 'token' => $processingToken],
+                );
+            }
+            return $turns;
+        });
+    }
+
+    private static function clearProcessingBuffer(string $tenantId, string $conversationId, string $processingToken): void
+    {
+        Database::update(
+            'conversations',
+            ['ai_processing_buffer' => null],
+            'id = :id AND tenant_id = :t AND ai_processing_token = :token',
+            ['id' => $conversationId, 't' => $tenantId, 'token' => $processingToken],
+        );
+    }
+
+    private static function releaseProcessingLease(string $tenantId, string $conversationId, string $processingToken, bool $completed): void
+    {
+        Database::transaction(static function () use ($tenantId, $conversationId, $processingToken, $completed): void {
+            $query = 'SELECT ai_processing_buffer FROM conversations WHERE id = :id AND tenant_id = :t AND ai_processing_token = :token';
+            if (Database::driver() === 'mysql') $query .= ' FOR UPDATE';
+            $row = Database::fetchOne($query, ['id' => $conversationId, 't' => $tenantId, 'token' => $processingToken]);
+            if (!$row) return;
+
+            $buffer = Database::decodeJson($row['ai_processing_buffer'] ?? null) ?: [];
+            $clearBuffer = $completed || self::isFinalizingProcessingBuffer($buffer);
+            $data = ['ai_processing_token' => null, 'ai_processing_started_at' => null];
+            if ($clearBuffer) $data['ai_processing_buffer'] = null;
+            Database::update('conversations', $data, 'id = :id AND tenant_id = :t AND ai_processing_token = :token', [
+                'id' => $conversationId,
+                't' => $tenantId,
+                'token' => $processingToken,
+            ]);
+        });
+    }
+
+    private static function combinedInboundText(array $turns): string
+    {
+        $parts = [];
+        foreach (array_values($turns) as $index => $turn) {
+            $parts[] = 'Customer message ' . ($index + 1) . ":\n" . trim((string) ($turn['text'] ?? ''));
+        }
+        return mb_substr(implode("\n\n", $parts), 0, 16000);
+    }
+
+    private static function bufferContainsUnprocessedMessages(array $buffer, array $processingMessageIds): bool
+    {
+        foreach ($buffer as $entry) {
+            $savedMessageId = (string) ($entry['_savedMessageId'] ?? '');
+            if ($savedMessageId === '' || !in_array($savedMessageId, $processingMessageIds, true)) return true;
+        }
+        return false;
+    }
+
+    private static function isFinalizingProcessingBuffer(array $buffer): bool
+    {
+        return count($buffer) === 1 && is_array($buffer[0] ?? null) && !empty($buffer[0]['_finalizing']);
+    }
+
+    private static function recentMessagesExcluding(string $conversationId, array $inboundIds): array
+    {
+        $params = ['c' => $conversationId];
+        $exclusions = [];
+        foreach (array_values(array_unique($inboundIds)) as $index => $messageId) {
+            $key = 'message_' . $index;
+            $exclusions[] = ':' . $key;
+            $params[$key] = $messageId;
+        }
+        $rows = Database::fetchAll(
+            "SELECT sender, text FROM messages WHERE conversation_id = :c AND is_internal_note = 0 AND sender IN ('customer', 'ai', 'staff') AND id NOT IN (" . implode(', ', $exclusions) . ') ORDER BY created_at DESC LIMIT 5',
+            $params,
+        );
+        return array_reverse($rows);
+    }
+
+    private static function attachmentIdsForMessages(string $tenantId, array $messageIds): array
+    {
+        if ($messageIds === []) return [];
+        $params = ['t' => $tenantId];
+        $placeholders = [];
+        foreach (array_values(array_unique($messageIds)) as $index => $messageId) {
+            $key = 'message_' . $index;
+            $placeholders[] = ':' . $key;
+            $params[$key] = $messageId;
+        }
+        $rows = Database::fetchAll(
+            'SELECT id FROM message_attachments WHERE tenant_id = :t AND message_id IN (' . implode(', ', $placeholders) . ') ORDER BY created_at LIMIT 10',
+            $params,
+        );
+        return array_values(array_filter(array_column($rows, 'id'), 'is_string'));
+    }
+
     private static function suppressInboundReply(
         string $tenantId,
         array $conversation,
@@ -293,15 +570,16 @@ final class Orchestrator
         bool $handoffActivated = false,
         string $reason = 'Staff review requested.',
         string $customerName = '',
+        int $inboundCount = 1,
     ): array {
         $updated = Database::run(
             "UPDATE conversations
-             SET unread_count = unread_count + 1,
+             SET unread_count = unread_count + :count,
                  last_message_preview = :preview,
                  last_message_at = :now,
                  status = CASE WHEN status = 'resolved' THEN 'waiting' ELSE status END
              WHERE id = :id AND tenant_id = :t",
-            ['preview' => mb_substr($text, 0, 250), 'now' => Database::now(), 'id' => $conversation['id'], 't' => $tenantId],
+            ['count' => max(1, $inboundCount), 'preview' => mb_substr($text, 0, 250), 'now' => Database::now(), 'id' => $conversation['id'], 't' => $tenantId],
         );
         if ($updated->rowCount() !== 1) throw new RuntimeException('Conversation could not be updated after suppressing an AI reply.');
 
@@ -448,7 +726,7 @@ final class Orchestrator
         return $orderAuthorized && (!empty($plan['plannerError']) || !empty($plan['readOnlyRecovery']));
     }
 
-    private static function generate(string $tenantId, array $tenant, array $customer, array $conversation, string $text, string $inboundId, array $agentCfg, ?array $agentWork = null): array
+    private static function generate(string $tenantId, array $tenant, array $customer, array $conversation, string $text, string $inboundId, array $agentCfg, ?array $agentWork = null, array $processingMessageIds = [], string $processingToken = ''): array
     {
         // Specialist results are tenant-scoped and source-linked.
         $sources = $agentWork['sources'] ?? KnowledgeService::retrieve($tenantId, $text, 4);
@@ -515,11 +793,13 @@ final class Orchestrator
 
         // Step 12: save AI reply
         $replyId = Util::id('msg');
-        $replySaved = Database::transaction(static function () use ($tenantId, $conversation, $replyId, $identity, $replyText, $agentCfg, $confidence, $decision): bool {
-            $stateQuery = 'SELECT handoff, ai_status FROM conversations WHERE id = :id AND tenant_id = :t';
+        $saveOutcome = Database::transaction(static function () use ($tenantId, $conversation, $replyId, $identity, $replyText, $agentCfg, $confidence, $decision, $processingMessageIds, $processingToken): string {
+            $stateQuery = 'SELECT handoff, ai_status, ai_processing_token, ai_processing_buffer FROM conversations WHERE id = :id AND tenant_id = :t';
             if (Database::driver() === 'mysql') $stateQuery .= ' FOR UPDATE';
             $state = Database::fetchOne($stateQuery, ['id' => $conversation['id'], 't' => $tenantId]);
-            if (!$state || !empty($state['handoff']) || $state['ai_status'] !== 'active') return false;
+            if (!$state || !empty($state['handoff']) || $state['ai_status'] !== 'active' || ($processingToken !== '' && ($state['ai_processing_token'] ?? '') !== $processingToken)) return 'suppressed';
+            $buffered = Database::decodeJson($state['ai_processing_buffer'] ?? null) ?: [];
+            if (self::bufferContainsUnprocessedMessages($buffered, $processingMessageIds)) return 'pending';
 
             Database::insert('messages', [
                 'id' => $replyId,
@@ -532,9 +812,16 @@ final class Orchestrator
                 'ai_confidence' => $confidence,
                 'ai_status_decision' => ($agentCfg['mode'] ?? 'automatic') === 'suggestion' ? 'suggestion' : ($decision === 'handoff' ? 'handoff' : ($decision === 'clarify' ? 'clarify' : 'send')),
             ]);
-            return true;
+            Database::update(
+                'conversations',
+                ['ai_processing_buffer' => Database::json([['_finalizing' => true]])],
+                'id = :id AND tenant_id = :t AND ai_processing_token = :token',
+                ['id' => $conversation['id'], 't' => $tenantId, 'token' => $processingToken],
+            );
+            return 'saved';
         });
-        if (!$replySaved) return ['suppressed' => true];
+        if ($saveOutcome === 'pending') return ['pendingMessages' => true];
+        if ($saveOutcome !== 'saved') return ['suppressed' => true];
 
         // Persist retrieved sources for the UI
         foreach ($sources as $s) {

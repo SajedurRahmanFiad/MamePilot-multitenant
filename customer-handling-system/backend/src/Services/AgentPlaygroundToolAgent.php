@@ -13,7 +13,6 @@ final class AgentPlaygroundToolAgent
         'search_business_knowledge',
         'get_customer_context',
         'get_conversation_profile',
-        'update_conversation_profile',
         'list_customer_orders',
         'lookup_delivery_options',
         'get_business_settings',
@@ -42,6 +41,23 @@ final class AgentPlaygroundToolAgent
         return false;
     }
 
+    private static function executeHandoverTool(string $tenantId, string $conversationId, array $input, bool $isPlaygroundConversation): array
+    {
+        $reason = trim((string) ($input['reason'] ?? ''));
+        if ($reason === '' || mb_strlen($reason) > 500) {
+            return ['ok' => false, 'data' => ['error' => 'A short handover reason is required.'], 'latencyMs' => 0];
+        }
+
+        return [
+            'ok' => true,
+            'data' => ['reason' => $reason],
+            'latencyMs' => 0,
+            '_handoffActivated' => !$isPlaygroundConversation
+                ? self::activateConversationHandoff($tenantId, $conversationId, $reason)
+                : false,
+        ];
+    }
+
     /** Live channel entry point: persists a bounded run and routes every turn through the shared loop. */
     public static function runLive(string $tenantId, array $conversation, array $customer, string $text, string $inboundId, array $context, string $mode): array
     {
@@ -60,11 +76,15 @@ final class AgentPlaygroundToolAgent
             'plan' => Database::json(['engine' => 'shared-tool-loop-v1']), 'decision' => null, 'confidence' => null, 'latency_ms' => 0,
         ]);
 
-        $attachmentRows = $inboundId !== '' ? Database::fetchAll(
-            'SELECT id FROM message_attachments WHERE tenant_id = :t AND message_id = :m ORDER BY created_at LIMIT 10',
-            ['t' => $tenantId, 'm' => $inboundId],
-        ) : [];
-        $attachmentIds = array_values(array_filter(array_column($attachmentRows, 'id'), 'is_string'));
+        if (is_array($context['attachmentIds'] ?? null)) {
+            $attachmentIds = array_slice(array_values(array_unique(array_filter($context['attachmentIds'], 'is_string'))), 0, 10);
+        } else {
+            $attachmentRows = $inboundId !== '' ? Database::fetchAll(
+                'SELECT id FROM message_attachments WHERE tenant_id = :t AND message_id = :m ORDER BY created_at LIMIT 10',
+                ['t' => $tenantId, 'm' => $inboundId],
+            ) : [];
+            $attachmentIds = array_values(array_filter(array_column($attachmentRows, 'id'), 'is_string'));
+        }
         $started = microtime(true);
         $modelCalls = 0;
         $tokenTotals = ['inputTokens' => 0, 'outputTokens' => 0];
@@ -75,22 +95,32 @@ final class AgentPlaygroundToolAgent
                 $tokenTotals['inputTokens'] += (int) ($event['tokenUsage']['inputTokens'] ?? 0);
                 $tokenTotals['outputTokens'] += (int) ($event['tokenUsage']['outputTokens'] ?? 0);
             }
-            $input = [
+            $input = AgentTrace::redact([
                 'stage' => $stage,
                 'iteration' => $event['iteration'] ?? null,
+                'attempt' => $event['attempt'] ?? null,
+                'maxAttempts' => $event['maxAttempts'] ?? null,
                 'input' => $event['input'] ?? null,
                 'request' => $event['request'] ?? null,
+                'inputKeys' => $event['inputKeys'] ?? [],
                 'availableTools' => $event['availableTools'] ?? [],
+                'toolResults' => $event['toolResults'] ?? null,
+                'evidenceGaps' => $event['evidenceGaps'] ?? [],
+                'decision' => $event['decision'] ?? null,
+                'systemPrompt' => $event['systemPrompt'] ?? null,
+                'productQuery' => $event['productQuery'] ?? null,
+                'location' => $event['location'] ?? null,
+                'tokenUsageSummary' => $event['tokenUsageSummary'] ?? null,
                 'message' => $event['message'] ?? null,
-            ];
-            $output = [
+            ]);
+            $output = AgentTrace::redact([
                 'provider' => $event['provider'] ?? null,
                 'modelId' => $event['modelId'] ?? null,
                 'tokenUsage' => $event['tokenUsage'] ?? [],
                 'resultSummary' => $event['resultSummary'] ?? null,
                 'output' => $event['output'] ?? null,
                 'error' => $event['error'] ?? null,
-            ];
+            ]);
             Database::insert('agent_runs', [
                 'id' => Util::id('arun'), 'tenant_id' => $tenantId, 'orchestration_run_id' => $runId,
                 'agent_id' => (string) ($event['agentId'] ?? 'primary_conversation_agent'),
@@ -114,6 +144,7 @@ final class AgentPlaygroundToolAgent
             $calls = AgentTrace::redact((array) ($result['toolCalls'] ?? []));
             $sources = [];
             $handover = null;
+            $handoffActivated = !empty($result['handoffActivated']);
             foreach ($calls as $call) {
                 if (($call['name'] ?? '') === 'handover_to_human' && !empty($call['ok'])) {
                     $handover = (string) ($call['result']['reason'] ?? 'The agent requested staff review.');
@@ -130,9 +161,9 @@ final class AgentPlaygroundToolAgent
                 if (($call['name'] ?? '') !== 'search_business_knowledge' || empty($call['ok'])) continue;
                 foreach ((array) ($call['result']['sources'] ?? []) as $source) if (is_array($source)) $sources[] = $source + ['sourceType' => 'knowledge'];
             }
-            $handoffActivated = $handover !== null
-                ? self::activateConversationHandoff($tenantId, (string) $conversation['id'], $handover)
-                : false;
+            if ($handover !== null && !$handoffActivated) {
+                $handoffActivated = self::activateConversationHandoff($tenantId, (string) $conversation['id'], $handover);
+            }
             Database::update('orchestration_runs', [
                 'plan' => Database::json(['engine' => 'shared-tool-loop-v1', 'iterations' => $modelCalls, 'toolCalls' => $calls, 'usage' => ['inputTokens' => $tokenTotals['inputTokens'], 'outputTokens' => $tokenTotals['outputTokens'], 'totalTokens' => (int) ($result['totalTokens'] ?? 0), 'estimatedCostUsd' => $result['estimatedCostUsd'] ?? null]]),
                 'latency_ms' => (int) round((microtime(true) - $started) * 1000),
@@ -235,6 +266,8 @@ final class AgentPlaygroundToolAgent
         $systemInstruction = '';
         $toolCallsMade = 0;
         $executedCalls = [];
+        $handoffActivated = false;
+        $handoffPersistenceError = null;
         $currentCustomerId = $customerId;
 
         if ($toolCallsMade >= self::MAX_TOOL_CALLS) throw new RuntimeException('The Primary Agent exceeded the Playground tool-call limit before completing its reply.');
@@ -253,11 +286,20 @@ final class AgentPlaygroundToolAgent
                     'timeoutSeconds' => max(3, min(18, (int) floor($remainingSeconds / max(1, count($providers))))),
                 ], static function (array $event) use ($onActivity): void { self::emitActivity($onActivity, $event); });
                 $completion['latencyMs'] = (int) round((microtime(true) - $startedAt) * 1000);
-                self::emitModelActivity($onActivity, 'primary_conversation_agent', $completion, $modelId, $iteration, $availableTools);
+                self::emitModelActivity(
+                    $onActivity,
+                    'primary_conversation_agent',
+                    $completion,
+                    $modelId,
+                    $iteration,
+                    $availableTools,
+                    $history,
+                    ['temperature' => 0.3, 'maxTokens' => $maxOutputTokens],
+                );
                 return $completion;
             },
             static function (string $toolName, array $input, string $callId, int $iteration, int $index, callable $recordUsage) use (
-                $tenantId, $conversationId, $runId, &$currentCustomerId, $allowedAttachments,
+                $tenantId, $conversationId, $runId, &$currentCustomerId, $allowedAttachments, &$handoffActivated, &$handoffPersistenceError,
                 $sharedTools, $llmSettings, $onActivity, $systemInstruction, $executionMode, $allowWrite, $restrictedWriteTools, $idempotencyScope, $question, $isPlaygroundConversation, &$executedCalls
             ): array {
                 $toolModelActivity = static function (array $event) use ($onActivity, $recordUsage): void {
@@ -267,14 +309,19 @@ final class AgentPlaygroundToolAgent
                 $toolError = null;
                 if (!in_array($toolName, self::PLAYGROUND_TOOLS, true)) {
                     $result = ['ok' => false, 'data' => ['error' => 'This tool is not available in this conversation context.'], 'latencyMs' => 0];
-                } elseif ($isPlaygroundConversation && in_array($toolName, ['get_conversation_profile', 'update_conversation_profile'], true)) {
+                } elseif ($isPlaygroundConversation && $toolName === 'get_conversation_profile') {
                     $result = ['ok' => false, 'data' => ['error' => 'Inbox customer profile tools are not available in Playground conversations.', 'code' => 'profile_context_unavailable'], 'latencyMs' => 0];
                 } elseif (AgentToolExecutor::isWriteTool($toolName) && !$allowWrite && !($executionMode === 'restricted_automatic' && in_array($toolName, $restrictedWriteTools, true))) {
                     $result = ['ok' => false, 'data' => ['error' => 'This agent mode does not authorize writes. Escalate this action for staff review.', 'code' => 'write_authorization_required'], 'latencyMs' => 0];
                 } elseif ($toolName === 'handover_to_human') {
-                    $reason = trim((string) ($input['reason'] ?? ''));
-                    if ($reason === '' || mb_strlen($reason) > 500) $result = ['ok' => false, 'data' => ['error' => 'A short handover reason is required.'], 'latencyMs' => 0];
-                    else $result = ['ok' => true, 'data' => ['reason' => $reason], 'latencyMs' => 0];
+                    try {
+                        $result = self::executeHandoverTool($tenantId, $conversationId, $input, $isPlaygroundConversation);
+                        $handoffActivated = $handoffActivated || !empty($result['_handoffActivated']);
+                        unset($result['_handoffActivated']);
+                    } catch (Throwable $error) {
+                        $handoffPersistenceError = $error;
+                        $result = ['ok' => false, 'data' => ['error' => 'Conversation handoff could not be persisted.', 'code' => 'handoff_persistence_failed'], 'latencyMs' => 0];
+                    }
                 } else {
                     if ($toolName === 'place_order') {
                         $requestScope = trim((string) $idempotencyScope) !== '' ? (string) $idempotencyScope : hash('sha256', $question);
@@ -304,7 +351,7 @@ final class AgentPlaygroundToolAgent
                         $toolError = self::safeProviderError($error);
                         $result = ['ok' => false, 'data' => ['error' => 'The tool could not execute.', 'code' => 'tool_execution_failed'], 'latencyMs' => 0];
                     }
-                    if (in_array($toolName, ['get_conversation_profile', 'update_conversation_profile'], true)
+                    if ($toolName === 'get_conversation_profile'
                         && empty($result['ok'])
                         && !in_array((string) ($result['data']['code'] ?? ''), ['write_authorization_required', 'approval_required', 'invalid_tool_arguments', 'tool_execution_failed'], true)) {
                         $result['data']['code'] = 'profile_context_unavailable';
@@ -343,7 +390,7 @@ final class AgentPlaygroundToolAgent
                             ? "The {$toolName} tool rejected its input before execution."
                             : "The {$toolName} tool could not complete."),
                 ]);
-                $handoffRequired = ($toolName === 'handover_to_human' && !empty($result['ok']))
+                $handoffRequired = ($toolName === 'handover_to_human' && (!empty($result['ok']) || ($result['data']['code'] ?? '') === 'handoff_persistence_failed'))
                     || in_array((string) ($result['data']['code'] ?? ''), ['write_authorization_required', 'approval_required'], true)
                     || !empty($result['data']['handoff_text']);
                 if (!$isPlaygroundConversation && $handoffRequired) $result['stopAfterTool'] = true;
@@ -367,6 +414,9 @@ final class AgentPlaygroundToolAgent
                 'estimatedCostUsd' => null,
             ];
         }
+        if ($handoffPersistenceError instanceof Throwable) {
+            throw new RuntimeException('Conversation handoff could not be persisted.', 0, $handoffPersistenceError);
+        }
         $completion = (array) ($engine['completion'] ?? []);
         $sources = [];
         $handover = null;
@@ -385,6 +435,7 @@ final class AgentPlaygroundToolAgent
             'toolCalls' => $executedCalls,
             'sources' => AgentTrace::redact($sources),
             'handover' => $handover,
+            'handoffActivated' => $handoffActivated,
             'terminated' => !empty($engine['terminated']),
             'systemPrompt' => (string) ($messages[0]['content'] ?? ''),
             'iterations' => (int) ($engine['iterations'] ?? 0),
@@ -538,7 +589,7 @@ final class AgentPlaygroundToolAgent
         $tools = [];
         $sharedToolConfig = is_array($sharedTools['toolSettings'] ?? null) ? $sharedTools['toolSettings'] : [];
         foreach (self::PLAYGROUND_TOOLS as $name) {
-            if ($isPlaygroundConversation && in_array($name, ['get_conversation_profile', 'update_conversation_profile'], true)) continue;
+            if ($isPlaygroundConversation && $name === 'get_conversation_profile') continue;
             if (!isset($defaults[$name])) continue;
             if (!Database::fetchOne('SELECT name FROM agent_tools WHERE tenant_id = :t AND name = :n', ['t' => $tenantId, 'n' => $name])) continue;
             if (array_key_exists('enabled', $sharedToolConfig[$name] ?? []) && empty($sharedToolConfig[$name]['enabled'])) continue;
@@ -722,7 +773,16 @@ final class AgentPlaygroundToolAgent
         throw new RuntimeException('Attachment analysis failed with every configured Attachment Understanding model.', 0, $lastError);
     }
 
-    private static function emitModelActivity(?callable $onActivity, string $agentId, array $completion, string $modelId, int $iteration, array $availableTools = []): void
+    private static function emitModelActivity(
+        ?callable $onActivity,
+        string $agentId,
+        array $completion,
+        string $modelId,
+        int $iteration,
+        array $availableTools = [],
+        array $messages = [],
+        array $requestOptions = [],
+    ): void
     {
         self::emitActivity($onActivity, [
             'stage' => 'model_call',
@@ -732,6 +792,9 @@ final class AgentPlaygroundToolAgent
             'modelId' => (string) ($completion['model'] ?? $modelId),
             'iteration' => $iteration,
             'availableTools' => array_values(array_filter(array_map(static fn($tool) => is_array($tool) ? ($tool['name'] ?? null) : null, $availableTools), 'is_string')),
+            'input' => $messages,
+            'request' => ['model' => (string) ($completion['model'] ?? $modelId), 'tools' => $availableTools] + $requestOptions,
+            'systemPrompt' => is_string($messages[0]['content'] ?? null) ? $messages[0]['content'] : null,
             'tokenUsage' => [
                 'inputTokens' => $completion['inputTokens'] ?? null,
                 'inputSource' => $completion['inputTokenSource'] ?? 'unavailable',

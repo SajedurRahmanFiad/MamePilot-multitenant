@@ -176,7 +176,7 @@ $profileAttempts = 0;
 $profileAvailableOnSecondRound = null;
 $profileResult = AgentExecutionEngine::run(
     [['role' => 'user', 'content' => 'What is saved for this customer?']],
-    [['name' => 'get_conversation_profile'], ['name' => 'update_conversation_profile'], ['name' => 'search_products']],
+    [['name' => 'get_conversation_profile'], ['name' => 'search_products']],
     static function (array $messages, array $availableTools) use (&$profileRound, &$profileAvailableOnSecondRound): array {
         $profileRound++;
         if ($profileRound === 1) return ['toolCalls' => [['id' => 'profile-1', 'name' => 'get_conversation_profile', 'arguments' => []]]];
@@ -188,7 +188,7 @@ $profileResult = AgentExecutionEngine::run(
         return ['ok' => false, 'data' => ['error' => 'profile unavailable', 'code' => 'profile_context_unavailable']];
     },
 );
-if ($profileResult['text'] === '' || $profileAttempts !== 1 || array_intersect(['get_conversation_profile', 'update_conversation_profile'], $profileAvailableOnSecondRound) !== []) {
+if ($profileResult['text'] === '' || $profileAttempts !== 1 || in_array('get_conversation_profile', $profileAvailableOnSecondRound, true)) {
     throw new RuntimeException('Unavailable conversation-profile tools were retried or remained available in the same run.');
 }
 echo "Agent execution engine checks passed.\n";

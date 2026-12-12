@@ -92,7 +92,6 @@ final class AgentExecutionEngine
                     $failedTools[$name] = true;
                     if (($result['data']['code'] ?? '') === 'profile_context_unavailable') {
                         $failedTools['get_conversation_profile'] = true;
-                        $failedTools['update_conversation_profile'] = true;
                     }
                 }
                 $stopAfterTool = !empty($result['stopAfterTool']);
