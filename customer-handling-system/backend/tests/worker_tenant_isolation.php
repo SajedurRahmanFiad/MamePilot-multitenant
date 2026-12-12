@@ -40,6 +40,9 @@ $check(!str_contains($webhook, 'Orchestrator::processInbound($tenantId, $payload
 $orchestrator = (string) file_get_contents(__DIR__ . '/../src/Services/Orchestrator.php');
 $check(str_contains($orchestrator, "AND channel = :channel"), 'Conversation lookup must remain channel-isolated.');
 
+$channelSync = (string) file_get_contents(__DIR__ . '/../src/Services/MamePilotChannelSyncService.php');
+$check(!str_contains($channelSync, "mamepilot_database']->scalar"), 'Channel sync must use the available root database fetch API.');
+
 $externalMessageId = new ReflectionMethod(MamePilotChannelSyncService::class, 'externalMessageId');
 $externalMessageId->setAccessible(true);
 $messageId = $externalMessageId->invoke(null, 'messenger', str_repeat('m', 150));

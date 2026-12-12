@@ -369,19 +369,21 @@ final class MamePilotChannelSyncService
     private static function findExistingOutbound(string $channel, string $contactId, string $sourceId): ?string
     {
         if ($channel === 'messenger') {
-            $id = $GLOBALS['mamepilot_database']->scalar(
+            $row = $GLOBALS['mamepilot_database']->fetchOne(
                 "SELECT mid FROM messenger_messages
                  WHERE contact_id = :contact_id AND direction = 'outbound' AND reply_to_mid = :source_id
                  ORDER BY message_at DESC, id DESC LIMIT 1",
                 ['contact_id' => $contactId, 'source_id' => $sourceId]
             );
+            $id = $row['mid'] ?? null;
         } else {
-            $id = $GLOBALS['mamepilot_database']->scalar(
+            $row = $GLOBALS['mamepilot_database']->fetchOne(
                 "SELECT wa_message_id FROM whatsapp_messages
                  WHERE contact_id = :contact_id AND direction = 'outbound' AND reply_to_message_id = :source_id
                  ORDER BY message_at DESC, id DESC LIMIT 1",
                 ['contact_id' => $contactId, 'source_id' => $sourceId]
             );
+            $id = $row['wa_message_id'] ?? null;
         }
         return is_string($id) && $id !== '' ? $id : null;
     }
