@@ -5186,6 +5186,10 @@ CALL sp_add_col('ch_conversations', 'interested_products', 'JSON NULL');
 
 CALL sp_add_col('ch_conversations', 'profile_summary', 'TEXT NULL');
 
+-- Migration: 2026-12-12_customer_handling_error_message.sql
+-- @keep-data-backfill
+CALL sp_add_col('ch_orchestration_runs', 'error_message', 'TEXT NULL');
+
 -- Migration: 2026-12-12_customer_order_notes.sql
 -- @keep-data-backfill
 CALL sp_add_col('customer_orders', 'notes', 'TEXT NULL');
