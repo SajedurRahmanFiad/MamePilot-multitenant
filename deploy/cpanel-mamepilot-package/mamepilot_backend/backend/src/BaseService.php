@@ -827,8 +827,11 @@ abstract class BaseService
             if ($image !== false) {
                 $result = imagewebp($image, $targetPath, 85);
                 imagedestroy($image);
-                if ($result !== false) @chmod($targetPath, 0644);
-                return $result !== false;
+                if ($result !== false && is_file($targetPath) && filesize($targetPath) > 0) {
+                    @chmod($targetPath, 0644);
+                    return true;
+                }
+                if (is_file($targetPath)) @unlink($targetPath);
             }
         }
 
@@ -840,10 +843,12 @@ abstract class BaseService
                 $imagick->setOption('webp:lossless', 'false');
                 $imagick->setImageCompressionQuality(85);
                 $result = $imagick->writeImage($targetPath);
-                if ($result !== false) @chmod($targetPath, 0644);
+                $valid = $result !== false && is_file($targetPath) && filesize($targetPath) > 0;
+                if ($valid) @chmod($targetPath, 0644);
+                else if (is_file($targetPath)) @unlink($targetPath);
                 $imagick->clear();
                 $imagick->destroy();
-                return $result;
+                return $valid;
             } catch (\ImagickException $exception) {
                 // Fallback to raw save below if conversion fails.
             }

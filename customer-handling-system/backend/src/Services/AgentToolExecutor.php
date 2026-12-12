@@ -1564,7 +1564,10 @@ final class AgentToolExecutor
                 $rows = array_merge($rows, $playRows);
             }
         }
-        foreach ($rows as &$row) $row['insights'] = Database::decodeJson($row['insights']);
+        foreach ($rows as &$row) {
+            $row['insights'] = Database::decodeJson($row['insights']);
+            if (is_array($row['insights'])) unset($row['insights']['_sourceUrl']);
+        }
         return ['attachments' => array_map(static fn($row) => ['id' => $row['id'], 'message_id' => $row['message_id'], 'type' => $row['type'], 'name' => $row['name'], 'size' => $row['size'], 'insights' => $row['insights']], $rows)];
     }
 
@@ -1574,10 +1577,12 @@ final class AgentToolExecutor
         $metadata = self::attachmentMetadata($tenantId, $conversationId, $attachmentIds)['attachments'];
         $out = [];
         foreach ($metadata as $item) {
-            $row = Database::fetchOne('SELECT url, name, size FROM message_attachments WHERE id = :id AND tenant_id = :t', ['id' => $item['id'], 't' => $tenantId]);
+            $row = Database::fetchOne('SELECT url, name, size, insights FROM message_attachments WHERE id = :id AND tenant_id = :t', ['id' => $item['id'], 't' => $tenantId]);
             if (!$row) $row = Database::fetchOne('SELECT file_url AS url, file_name AS name, file_size AS size FROM agent_playground_attachments WHERE id = :id AND tenant_id = :t AND conversation_id = :c', ['id' => $item['id'], 't' => $tenantId, 'c' => $conversationId]);
             if (!$row) continue;
-            $url = (string) $row['url'];
+            $insights = Database::decodeJson($row['insights'] ?? null);
+            $url = trim((string) ($row['url'] ?? ''));
+            if ($url === '' && is_array($insights)) $url = trim((string) ($insights['_sourceUrl'] ?? ''));
             $path = parse_url($url, PHP_URL_PATH);
             $bytes = null; $mime = 'application/octet-stream'; $localFile = null;
             if (is_string($path) && (str_starts_with($path, '/storage/uploads/attachments/') || str_starts_with($path, '/storage/uploads/playground/'))) {
@@ -1587,10 +1592,16 @@ final class AgentToolExecutor
                     $bytes = file_get_contents($file); $localFile = $file;
                     $mime = Uploads::mimeType($file, (string) $row['name']);
                 }
+            } elseif (is_string($path) && str_starts_with($url, '/uploads/') && !str_starts_with($url, '//')) {
+                $file = self::resolveTenantUploadPath($path);
+                if ($file !== null) {
+                    $bytes = file_get_contents($file); $localFile = $file;
+                    $mime = Uploads::mimeType($file, (string) $row['name']);
+                }
             } elseif (str_starts_with(strtolower($url), 'https://')) {
                 [$bytes, $mime] = self::downloadPublicAttachment($url);
             }
-            if (!is_string($bytes)) continue;
+            if (!is_string($bytes) || $bytes === '') continue;
             $mime = Uploads::normalizeMimeType($mime, (string) $row['name']);
             $extension = strtolower(pathinfo((string) (is_string($path) ? $path : $row['name']), PATHINFO_EXTENSION));
             $documentText = $localFile ? self::extractOfficeText($localFile, $extension) : null;
@@ -1598,6 +1609,42 @@ final class AgentToolExecutor
             $out[] = ['id' => $item['id'], 'name' => (string) $row['name'], 'mimeType' => $mime, 'bytes' => $bytes];
         }
         return $out;
+    }
+
+    private static function resolveTenantUploadPath(string $path): ?string
+    {
+        $path = rawurldecode($path);
+        $tenantId = \App\TenantContext::tenantId();
+        $scope = \App\TenantContext::uploadScopeKey();
+        if ($tenantId !== null) {
+            if ($scope === '' || preg_match('~^/uploads/tenants/([a-f0-9]{24})/(messenger|whatsapp)/([a-zA-Z0-9_.-]+)$~', $path, $matches) !== 1
+                || !hash_equals($scope, $matches[1])) return null;
+        } elseif (preg_match('~^/uploads/(messenger|whatsapp)/([a-zA-Z0-9_.-]+)$~', $path, $matches) !== 1) {
+            return null;
+        }
+
+        $roots = [];
+        $config = $GLOBALS['mamepilot_config'] ?? null;
+        if ($config instanceof \App\Config) {
+            foreach (['UPDATE_PUBLIC_ROOT', 'UPDATE_DOCUMENT_ROOT'] as $key) {
+                $configuredRoot = trim((string) $config->get($key, ''));
+                if ($configuredRoot !== '') $roots[] = $configuredRoot;
+            }
+        }
+        $documentRoot = trim((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
+        if ($documentRoot !== '') $roots[] = $documentRoot;
+        $roots[] = dirname(__DIR__, 4) . DIRECTORY_SEPARATOR . 'public';
+
+        foreach (array_unique($roots) as $root) {
+            $resolvedRoot = realpath($root);
+            if ($resolvedRoot === false || !is_dir($resolvedRoot)) continue;
+            $candidate = realpath($resolvedRoot . DIRECTORY_SEPARATOR . ltrim(str_replace('/', DIRECTORY_SEPARATOR, $path), DIRECTORY_SEPARATOR));
+            if ($candidate === false || !is_file($candidate)) continue;
+            $rootPrefix = rtrim(str_replace('\\', '/', strtolower($resolvedRoot)), '/') . '/';
+            $candidatePath = str_replace('\\', '/', strtolower($candidate));
+            if (str_starts_with($candidatePath, $rootPrefix)) return $candidate;
+        }
+        return null;
     }
 
     /** Fetch channel-hosted media over HTTPS only, pinning a public DNS result and bounding response bytes. */

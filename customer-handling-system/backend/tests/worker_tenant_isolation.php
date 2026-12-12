@@ -17,6 +17,11 @@ final class Database
     {
         return '2026-12-12 12:00:00';
     }
+
+    public static function decodeJson(?string $raw): mixed
+    {
+        return $raw === null ? null : json_decode($raw, true);
+    }
 }
 
 require_once __DIR__ . '/../src/Services/JobDispatcher.php';
@@ -42,6 +47,24 @@ $check(str_contains($orchestrator, "AND channel = :channel"), 'Conversation look
 
 $channelSync = (string) file_get_contents(__DIR__ . '/../src/Services/MamePilotChannelSyncService.php');
 $check(!str_contains($channelSync, "mamepilot_database']->scalar"), 'Channel sync must use the available root database fetch API.');
+
+$payloadMethod = new ReflectionMethod(MamePilotChannelSyncService::class, 'orchestratorPayload');
+$payloadMethod->setAccessible(true);
+$payload = $payloadMethod->invoke(null, 'messenger', [
+    'source_message_id' => 'mid-1',
+    'external_contact_id' => 'psid-1',
+    'message_text' => '',
+    'message_type' => 'image',
+    'attachment_url' => '/uploads/tenants/test/messenger/image.webp',
+    'attachments_json' => null,
+    'media_mime_type' => 'image/webp',
+    'file_name' => 'image.webp',
+]);
+$check(count($payload['attachments'] ?? []) === 1, 'Inbound image attachments must reach the worker payload.');
+$check(($payload['attachments'][0]['url'] ?? '') === '/uploads/tenants/test/messenger/image.webp', 'Inbound image attachment URLs must reach the worker payload.');
+
+$agentSource = (string) file_get_contents(__DIR__ . '/../src/Services/AgentPlaygroundToolAgent.php');
+$check(str_contains($agentSource, 'hash(\'sha256\', $text), false,'), 'Live inbox workers must pass isPlaygroundConversation=false so profile tools remain available.');
 
 $externalMessageId = new ReflectionMethod(MamePilotChannelSyncService::class, 'externalMessageId');
 $externalMessageId->setAccessible(true);

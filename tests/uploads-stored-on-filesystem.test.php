@@ -48,6 +48,9 @@ $filename = basename($storedValue);
 if (!is_file($uploads->path('logos') . DIRECTORY_SEPARATOR . $filename)) {
     throw new RuntimeException('The uploaded file must exist on the hosting filesystem.');
 }
+if (filesize($uploads->path('logos') . DIRECTORY_SEPARATOR . $filename) === 0) {
+    throw new RuntimeException('The uploaded file must not be empty.');
+}
 
 try {
     $uploads->store('data:text/html;base64,' . base64_encode('<script>alert(1)</script>'), 'logos');

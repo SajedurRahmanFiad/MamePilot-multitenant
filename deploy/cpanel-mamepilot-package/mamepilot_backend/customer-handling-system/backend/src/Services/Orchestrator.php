@@ -116,13 +116,7 @@ final class Orchestrator
                 'id' => Util::id('att'),
                 'message_id' => $inboundId,
                 'tenant_id' => $tenantId,
-                'type' => in_array(($typeVal = $att['type'] ?? ''), ['image', 'audio', 'file'], true) ? $typeVal : 'file',
-                'url' => (string) ($att['url'] ?? ''),
-                'name' => (string) ($att['name'] ?? 'attachment'),
-                'size' => $att['size'] ?? null,
-                'duration' => $att['duration'] ?? null,
-                'insights' => Database::json($att['insights'] ?? null),
-            ]);
+            ] + self::attachmentStorageRecord($att));
         }
 
         // Refresh rolling context after each inbound customer message so every
@@ -239,6 +233,26 @@ final class Orchestrator
                 ['id' => $conversation['id'], 'tenant' => $tenantId, 'token' => $processingToken]
             );
         }
+    }
+
+    private static function attachmentStorageRecord(array $attachment): array
+    {
+        $url = trim((string) ($attachment['url'] ?? ''));
+        $insights = is_array($attachment['insights'] ?? null) ? $attachment['insights'] : [];
+        if (strlen($url) > 255) {
+            $insights['_sourceUrl'] = $url;
+            $url = '';
+        }
+
+        $type = $attachment['type'] ?? '';
+        return [
+            'type' => in_array($type, ['image', 'audio', 'file'], true) ? $type : 'file',
+            'url' => $url,
+            'name' => mb_substr((string) ($attachment['name'] ?? 'attachment'), 0, 200),
+            'size' => $attachment['size'] ?? null,
+            'duration' => $attachment['duration'] ?? null,
+            'insights' => Database::json($insights),
+        ];
     }
 
     private static function resolveCustomer(string $tenantId, string $channel, array $payload): array
