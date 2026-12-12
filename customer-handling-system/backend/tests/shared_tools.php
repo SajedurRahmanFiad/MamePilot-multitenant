@@ -119,6 +119,26 @@ $customerInputValidator->setAccessible(true);
 check($customerInputValidator->invoke(null, ['phone' => '01712345678', 'newPhone' => '01712345679']) === ['phone' => '01712345678', 'newPhone' => '01712345679'], 'upsert_customer must accept a replacement phone while retaining the identity phone.');
 $customerSchema = array_values(array_filter($catalog, static fn(array $tool): bool => $tool['name'] === 'upsert_customer'))[0] ?? null;
 check(is_array($customerSchema) && isset($customerSchema['inputSchema']['properties']['newPhone']), 'upsert_customer must expose newPhone.');
+$profileSchema = array_values(array_filter($catalog, static fn(array $tool): bool => $tool['name'] === 'update_conversation_profile'))[0] ?? null;
+check(is_array($profileSchema), 'update_conversation_profile must remain in the live inbox tool catalog.');
+foreach (['name', 'phone', 'address', 'interested_products', 'profile_summary'] as $profileField) {
+    check(isset($profileSchema['inputSchema']['properties'][$profileField]), "update_conversation_profile must expose {$profileField}.");
+}
+$profileInputValidator = new ReflectionMethod(AgentToolExecutor::class, 'validateConversationProfileInput');
+$profileInputValidator->setAccessible(true);
+check($profileInputValidator->invoke(null, [
+    'name' => 'Customer Name',
+    'phone' => '01712345678',
+    'address' => 'Dhaka',
+    'interested_products' => ['Nebulizer'],
+    'profile_summary' => 'Call after 5 PM.',
+]) === [
+    'name' => 'Customer Name',
+    'phone' => '01712345678',
+    'address' => 'Dhaka',
+    'interested_products' => ['Nebulizer'],
+    'profile_summary' => 'Call after 5 PM.',
+], 'Conversation profile tools must validate the sidebar fields.');
 $searchInputValidator = new ReflectionMethod(AgentToolExecutor::class, 'validateInput');
 $searchInputValidator->setAccessible(true);
 $emptySearchRejected = false;

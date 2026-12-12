@@ -29,6 +29,17 @@ type AgentDebugEntry = {
   error?: string;
   latencyMs?: number;
 };
+type ConversationProfile = {
+  name: string;
+  phone: string;
+  address: string;
+  interested_products: string[];
+  profile_summary: string;
+};
+type ConversationProfilePayload = {
+  profile: ConversationProfile;
+  lastOrderUrl: string | null;
+};
 
 async function fetchAgentDebug(channel: Channel, externalContactId: string): Promise<AgentDebugEntry[]> {
   const token = getAuthToken();
@@ -42,11 +53,54 @@ async function fetchAgentDebug(channel: Channel, externalContactId: string): Pro
   return Array.isArray(payload.entries) ? payload.entries : [];
 }
 
-const CustomerInfoPanel: React.FC<{ selected: InboxContact; debugEntries: AgentDebugEntry[]; debugLoading: boolean; debugError: string; onClose?: () => void; isMobile?: boolean }> = ({ selected, debugEntries, debugLoading, debugError, onClose, isMobile }) => {
+async function fetchConversationProfile(channel: Channel, externalContactId: string): Promise<ConversationProfilePayload> {
+  const token = getAuthToken();
+  if (!token || !externalContactId) throw new Error('Customer profile is unavailable.');
+  const params = new URLSearchParams({ channel, externalContactId });
+  const response = await fetch(`/customer-handling/api/inbox/profile?${params.toString()}`, {
+    headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error(`Customer profile request failed (${response.status})`);
+  return await response.json() as ConversationProfilePayload;
+}
+
+async function updateConversationProfile(channel: Channel, externalContactId: string, input: Partial<ConversationProfile>): Promise<ConversationProfilePayload> {
+  const token = getAuthToken();
+  if (!token || !externalContactId) throw new Error('Customer profile is unavailable.');
+  const params = new URLSearchParams({ channel, externalContactId });
+  const response = await fetch(`/customer-handling/api/inbox/profile?${params.toString()}`, {
+    method: 'PATCH',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify(input),
+  });
+  if (!response.ok) throw new Error(`Customer profile update failed (${response.status})`);
+  return await response.json() as ConversationProfilePayload;
+}
+
+const CustomerInfoPanel: React.FC<{ selected: InboxContact; profile: ConversationProfilePayload | null; profileLoading: boolean; profileError: string; profileSaving: boolean; profileSaveError: string; onSaveProfile: (input: Partial<ConversationProfile>) => void; debugEntries: AgentDebugEntry[]; debugLoading: boolean; debugError: string; onClose?: () => void; isMobile?: boolean }> = ({ selected, profile, profileLoading, profileError, profileSaving, profileSaveError, onSaveProfile, debugEntries, debugLoading, debugError, onClose, isMobile }) => {
   const contact = selected.contact;
   const whatsapp = selected.channel === 'whatsapp';
   const whatsappContact = whatsapp ? contact as WhatsAppContact : null;
   const messengerContact = !whatsapp ? contact as MessengerContact : null;
+  const [form, setForm] = useState({ name: '', phone: '', address: '', interestedProduct: '', profileSummary: '' });
+  useEffect(() => {
+    setForm({
+      name: profile?.profile.name ?? contact.name,
+      phone: profile?.profile.phone ?? (whatsappContact?.phoneNumber ?? ''),
+      address: profile?.profile.address ?? '',
+      interestedProduct: (profile?.profile.interested_products ?? []).join(', '),
+      profileSummary: profile?.profile.profile_summary ?? '',
+    });
+  }, [profile, contact.name, whatsappContact?.phoneNumber]);
+  const saveProfile = () => {
+    onSaveProfile({
+      name: form.name.trim(),
+      phone: form.phone.trim(),
+      address: form.address.trim(),
+      interested_products: form.interestedProduct.split(',').map((value) => value.trim()).filter(Boolean),
+      profile_summary: form.profileSummary.trim(),
+    });
+  };
   return <aside className="flex h-full w-full flex-col bg-white">
     <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3">
       <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">Customer information</h3>
@@ -57,10 +111,22 @@ const CustomerInfoPanel: React.FC<{ selected: InboxContact; debugEntries: AgentD
         {messengerContact?.profilePictureUrl ? <img src={messengerContact.profilePictureUrl} alt="" className="h-12 w-12 rounded-full object-cover" /> : <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-sm font-bold text-slate-600">{initials(contact.name)}</div>}
         <div className="min-w-0"><p className="truncate text-sm font-bold text-slate-900">{contact.name}</p><p className="mt-0.5 text-xs text-slate-500">{channelLabel(selected.channel)}</p></div>
       </div>
+      <section className="mt-5 space-y-3 border-t border-slate-200 pt-4">
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">Conversation profile</h4>
+          {profileLoading && <Loader2 size={14} className="animate-spin text-slate-400" />}
+        </div>
+        {profileError && <p className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{profileError}</p>}
+        <label className="block text-xs font-semibold text-slate-600">Customer name<input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)]" /></label>
+        <label className="block text-xs font-semibold text-slate-600">Phone number<input value={form.phone} onChange={(event) => setForm((current) => ({ ...current, phone: event.target.value }))} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)]" /></label>
+        <label className="block text-xs font-semibold text-slate-600">Address<textarea rows={2} value={form.address} onChange={(event) => setForm((current) => ({ ...current, address: event.target.value }))} className="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)]" /></label>
+        <label className="block text-xs font-semibold text-slate-600">Interested product name<input value={form.interestedProduct} onChange={(event) => setForm((current) => ({ ...current, interestedProduct: event.target.value }))} placeholder="Comma-separated product names" className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)]" /></label>
+        {profile?.lastOrderUrl && <a href={profile.lastOrderUrl} target="_blank" rel="noreferrer" className="block rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100">Open last order</a>}
+        <label className="block text-xs font-semibold text-slate-600">Special note<textarea rows={4} value={form.profileSummary} onChange={(event) => setForm((current) => ({ ...current, profileSummary: event.target.value }))} placeholder="Important customer preference or note" className="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)]" /></label>
+        {profileSaveError && <p className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{profileSaveError}</p>}
+        <button type="button" disabled={profileSaving || profileLoading} onClick={saveProfile} className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50">{profileSaving && <Loader2 size={14} className="animate-spin" />}Save profile</button>
+      </section>
       <dl className="mt-5 space-y-4 text-xs">
-        {whatsappContact && <div><dt className="mb-1 flex items-center gap-1.5 font-semibold text-slate-500"><Phone size={13} />Phone</dt><dd className="font-mono text-slate-800">+{whatsappContact.phoneNumber}</dd></div>}
-        {whatsappContact?.profileName && <div><dt className="mb-1 font-semibold text-slate-500">Profile name</dt><dd className="text-slate-800">{whatsappContact.profileName}</dd></div>}
-        {messengerContact?.locale && <div><dt className="mb-1 font-semibold text-slate-500">Locale</dt><dd className="text-slate-800">{messengerContact.locale}</dd></div>}
         <div><dt className="mb-1 font-semibold text-slate-500">{whatsapp ? 'WhatsApp ID' : 'Messenger PSID'}</dt><dd className="break-all font-mono text-slate-800">{whatsapp ? whatsappContact?.waId : messengerContact?.psid}</dd></div>
         <div><dt className="mb-1 font-semibold text-slate-500">Reply status</dt><dd className="text-slate-800">{whatsapp ? 'WhatsApp business messaging' : messengerContact?.canReply ? 'Ready to reply' : 'Waiting for customer'}</dd></div>
         {messengerContact?.replyWindow && <div><dt className="mb-1 font-semibold text-slate-500">Reply window</dt><dd className="capitalize text-slate-800">{messengerContact.replyWindow.replace(/_/g, ' ')}</dd></div>}
@@ -287,6 +353,11 @@ const Inbox: React.FC = () => {
   const [debugEntries, setDebugEntries] = useState<AgentDebugEntry[]>([]);
   const [debugLoading, setDebugLoading] = useState(false);
   const [debugError, setDebugError] = useState('');
+  const [conversationProfile, setConversationProfile] = useState<ConversationProfilePayload | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileSaveError, setProfileSaveError] = useState('');
   const [draft, setDraft] = useState('');
   const [optimisticMessages, setOptimisticMessages] = useState<PendingInboxMessage[]>([]);
   const [reactionOverrides, setReactionOverrides] = useState<Record<string, string>>({});
@@ -313,6 +384,42 @@ const Inbox: React.FC = () => {
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [templateSelection, setTemplateSelection] = useState('');
   const [templateValues, setTemplateValues] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!selected) {
+      setConversationProfile(null);
+      setProfileError('');
+      return;
+    }
+    let active = true;
+    const externalContactId = selected.channel === 'messenger'
+      ? (selected.contact as MessengerContact).psid
+      : (selected.contact as WhatsAppContact).waId;
+    setProfileLoading(true);
+    setProfileError('');
+    void fetchConversationProfile(selected.channel, externalContactId)
+      .then((payload) => { if (active) setConversationProfile(payload); })
+      .catch((error) => { if (active) setProfileError(error instanceof Error ? error.message : 'Could not load customer profile.'); })
+      .finally(() => { if (active) setProfileLoading(false); });
+    return () => { active = false; };
+  }, [selected]);
+
+  const handleSaveProfile = async (input: Partial<ConversationProfile>) => {
+    if (!selected) return;
+    const externalContactId = selected.channel === 'messenger'
+      ? (selected.contact as MessengerContact).psid
+      : (selected.contact as WhatsAppContact).waId;
+    setProfileSaving(true);
+    setProfileSaveError('');
+    try {
+      const payload = await updateConversationProfile(selected.channel, externalContactId, input);
+      setConversationProfile(payload);
+    } catch (error) {
+      setProfileSaveError(error instanceof Error ? error.message : 'Could not save customer profile.');
+    } finally {
+      setProfileSaving(false);
+    }
+  };
 
   useEffect(() => {
     if (!selected) {
@@ -1120,11 +1227,11 @@ const Inbox: React.FC = () => {
     {selected && infoPanelOpen && (
       <>
         <aside className="hidden h-full w-[320px] shrink-0 border-l border-slate-200 lg:flex xl:w-[360px]">
-          <CustomerInfoPanel selected={selected} debugEntries={debugEntries} debugLoading={debugLoading} debugError={debugError} />
+          <CustomerInfoPanel selected={selected} profile={conversationProfile} profileLoading={profileLoading} profileError={profileError} profileSaving={profileSaving} profileSaveError={profileSaveError} onSaveProfile={handleSaveProfile} debugEntries={debugEntries} debugLoading={debugLoading} debugError={debugError} />
         </aside>
         <div className="fixed inset-0 z-[100] flex justify-end bg-slate-950/40 lg:hidden" onMouseDown={(event) => { if (event.target === event.currentTarget) setInfoPanelOpen(false); }}>
           <div className="h-full w-[85vw] max-w-sm bg-white shadow-2xl">
-            <CustomerInfoPanel selected={selected} debugEntries={debugEntries} debugLoading={debugLoading} debugError={debugError} onClose={() => setInfoPanelOpen(false)} isMobile />
+            <CustomerInfoPanel selected={selected} profile={conversationProfile} profileLoading={profileLoading} profileError={profileError} profileSaving={profileSaving} profileSaveError={profileSaveError} onSaveProfile={handleSaveProfile} debugEntries={debugEntries} debugLoading={debugLoading} debugError={debugError} onClose={() => setInfoPanelOpen(false)} isMobile />
           </div>
         </div>
       </>

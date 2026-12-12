@@ -172,6 +172,104 @@ final class InboxController
         Response::json(['entries' => array_values($entries)]);
     }
 
+    public static function profile(Request $req): void
+    {
+        $ctx = $req->auth;
+        $tenantId = $ctx->requireTenantId($req);
+        $resolved = self::resolveProfileConversation($tenantId, $req);
+        if (!$resolved) {
+            Response::json(['profile' => ['name' => '', 'phone' => '', 'address' => '', 'interested_products' => [], 'profile_summary' => ''], 'lastOrderUrl' => null]);
+        }
+
+        AgentToolExecutor::ensureCatalog($tenantId);
+        $result = AgentToolExecutor::execute(
+            $tenantId,
+            (string) $resolved['conversation']['id'],
+            (string) $resolved['customer']['id'],
+            'get_conversation_profile',
+            [],
+            Util::correlationId(),
+            Util::id('profile'),
+            false,
+            false,
+            false
+        );
+        if (empty($result['ok'])) {
+            throw new RuntimeException((string) ($result['data']['message'] ?? 'Could not load conversation profile.'));
+        }
+        Response::json(self::profileResponse($tenantId, (string) $resolved['customer']['id'], (array) $result['data']));
+    }
+
+    public static function updateProfile(Request $req): void
+    {
+        $ctx = $req->auth;
+        $tenantId = $ctx->requireTenantId($req);
+        $resolved = self::resolveProfileConversation($tenantId, $req);
+        if (!$resolved) {
+            Response::error('Conversation profile is unavailable for this customer', 404);
+        }
+
+        $data = Validator::sanitizePayload($req->all());
+        $input = array_intersect_key($data, array_fill_keys(['name', 'phone', 'address', 'interested_products', 'profile_summary'], true));
+        AgentToolExecutor::ensureCatalog($tenantId);
+        $result = AgentToolExecutor::execute(
+            $tenantId,
+            (string) $resolved['conversation']['id'],
+            (string) $resolved['customer']['id'],
+            'update_conversation_profile',
+            $input,
+            Util::correlationId(),
+            Util::id('profile'),
+            false,
+            true,
+            false
+        );
+        if (empty($result['ok'])) {
+            throw new RuntimeException((string) ($result['data']['message'] ?? 'Could not update conversation profile.'));
+        }
+        Response::json(self::profileResponse($tenantId, (string) $resolved['customer']['id'], (array) ($result['data']['profile'] ?? [])));
+    }
+
+    private static function resolveProfileConversation(string $tenantId, Request $req): ?array
+    {
+        $channel = (string) $req->q('channel', '');
+        $externalContactId = trim((string) $req->q('externalContactId', ''));
+        if (!in_array($channel, ['messenger', 'whatsapp'], true) || $externalContactId === '') {
+            Response::error('channel and externalContactId are required', 422);
+        }
+        $externalId = ($channel === 'messenger' ? 'fb_' : 'wa_') . $externalContactId;
+        $customer = Database::fetchOne(
+            'SELECT id FROM customers WHERE tenant_id = :t AND external_id = :e LIMIT 1',
+            ['t' => $tenantId, 'e' => $externalId]
+        );
+        if (!$customer) return null;
+        $conversation = Database::fetchOne(
+            'SELECT id FROM conversations WHERE tenant_id = :t AND customer_id = :c AND channel = :ch ORDER BY last_message_at DESC LIMIT 1',
+            ['t' => $tenantId, 'c' => $customer['id'], 'ch' => $channel]
+        );
+        if (!$conversation) return null;
+        return ['customer' => $customer, 'conversation' => $conversation];
+    }
+
+    private static function profileResponse(string $tenantId, string $customerId, array $profile): array
+    {
+        $lastOrder = Database::fetchOne(
+            'SELECT external_order_id FROM customer_orders WHERE tenant_id = :t AND customer_id = :c AND external_order_id IS NOT NULL ORDER BY ordered_at DESC LIMIT 1',
+            ['t' => $tenantId, 'c' => $customerId]
+        );
+        $externalOrderId = trim((string) ($lastOrder['external_order_id'] ?? ''));
+        return [
+            'profile' => [
+                'name' => (string) ($profile['name'] ?? ''),
+                'phone' => (string) ($profile['phone'] ?? ''),
+                'address' => (string) ($profile['address'] ?? ''),
+                'interested_products' => array_values((array) ($profile['interested_products'] ?? [])),
+                'profile_summary' => (string) ($profile['profile_summary'] ?? ''),
+            ],
+            'lastOrderUrl' => $externalOrderId !== '' ? '/#/orders/' . rawurlencode($externalOrderId) : null,
+        ];
+    }
+
     public static function messages(Request $req): void
     {
         $ctx = $req->auth;
