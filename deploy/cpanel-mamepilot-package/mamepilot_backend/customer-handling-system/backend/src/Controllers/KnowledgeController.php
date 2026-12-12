@@ -203,13 +203,14 @@ final class KnowledgeController
         $data = Validator::sanitizePayload($req->all());
         Validator::validateOrFail($data, ['name' => 'required', 'category' => 'required', 'fullText' => 'required']);
         $id = Util::id('pol');
+        $effectiveDate = self::optionalDate($data['effectiveDate'] ?? null);
         Database::insert('business_policies', [
             'id' => $id, 'tenant_id' => $tenantId,
             'name' => $data['name'], 'category' => $data['category'], 'full_text' => $data['fullText'],
             'rules_and_exceptions' => Database::json($data['rulesAndExceptions'] ?? []),
-            'effective_date' => $data['effectiveDate'] ?? date('Y-m-d'),
+            'effective_date' => $effectiveDate ?? date('Y-m-d'),
             'permanent' => Validator::bool($data, 'permanent'),
-            'review_date' => $data['reviewDate'] ?? null,
+            'review_date' => self::optionalDate($data['reviewDate'] ?? null),
             'publication_status' => in_array(($publicationStatusVal = $data['publicationStatus'] ?? 'Draft'), ['Published', 'Draft', 'Under Review'], true) ? $publicationStatusVal : 'Draft',
             'approval_status' => in_array(($approvalStatusVal = $data['approvalStatus'] ?? 'Pending Approval'), ['Approved', 'Pending Approval'], true) ? $approvalStatusVal : 'Pending Approval',
             'version' => (string) ($data['version'] ?? '1.0'),
@@ -233,7 +234,13 @@ final class KnowledgeController
             'version' => 'version', 'lastApprovedBy' => 'last_approved_by',
         ];
         $update = [];
-        foreach ($map as $in => $col) if (isset($data[$in])) $update[$col] = $data[$in];
+        foreach ($map as $in => $col) {
+            if (isset($data[$in])) {
+                $update[$col] = in_array($in, ['effectiveDate', 'reviewDate'], true)
+                    ? self::optionalDate($data[$in])
+                    : $data[$in];
+            }
+        }
         if (isset($data['permanent'])) $update['permanent'] = Validator::bool($data, 'permanent') ? 1 : 0;
         if (isset($data['rulesAndExceptions']) && is_array($data['rulesAndExceptions'])) {
             $update['rules_and_exceptions'] = Database::json($data['rulesAndExceptions']);
@@ -744,6 +751,13 @@ final class KnowledgeController
             'lastApprovedBy' => $p['last_approved_by'],
             'lastUpdated' => Util::ts($p['updated_at'] ?? $p['created_at']),
         ];
+    }
+
+    private static function optionalDate(mixed $value): ?string
+    {
+        if (!is_string($value)) return null;
+        $value = trim($value);
+        return $value === '' ? null : $value;
     }
 
     public static function shapeProduct(array $p): array
