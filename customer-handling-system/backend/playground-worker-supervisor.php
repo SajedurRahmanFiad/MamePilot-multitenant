@@ -70,7 +70,7 @@ while (true) {
             2 => ['file', 'php://stderr', 'a'],
         ];
         $process = proc_open(
-            [$phpBinary, $workerPath, '--playground', '--daemon', '--tenant-host=' . $hostname],
+            [$phpBinary, $workerPath, '--daemon', '--tenant-host=' . $hostname],
             $descriptors,
             $pipes,
             $projectRoot,

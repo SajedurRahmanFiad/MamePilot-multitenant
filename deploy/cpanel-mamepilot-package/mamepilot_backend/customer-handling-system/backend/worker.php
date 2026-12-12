@@ -29,6 +29,7 @@ $daemon = in_array('--daemon', $argv ?? [], true);
 $playgroundOnly = in_array('--playground', $argv ?? [], true);
 $regularOnly = in_array('--regular', $argv ?? [], true);
 $jobKind = $playgroundOnly ? 'playground_orchestration' : null;
+$tenantId = MamePilotTenantContext::tenantId();
 
 $workerId = 'w' . gethostname() . '-' . getmypid();
 $claimed = 0;
@@ -36,7 +37,7 @@ $claimed = 0;
 do {
     $claimed = 0;
     while ($claimed < JOBS_PER_TICK) {
-        $job = JobDispatcher::claimNext($workerId, $jobKind, $regularOnly);
+        $job = JobDispatcher::claimNext($workerId, $jobKind, $regularOnly, $tenantId);
         if (!$job) break;
         $claimed++;
         echo '[' . date('c') . "] job {$job['id']} ({$job['kind']}) claimed by $workerId\n";

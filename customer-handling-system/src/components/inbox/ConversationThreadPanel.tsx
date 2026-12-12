@@ -15,7 +15,7 @@ import {
   AlertCircle,
   HelpCircle,
   ArrowLeft,
-  Eye,
+  Info,
   Sparkles,
   Check,
   Clock,
@@ -168,7 +168,7 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
             title="View customer profile"
             aria-label="View customer profile"
           >
-            <Eye className="w-5 h-5" />
+            <Info className="w-5 h-5" />
           </button>
         </div>
       </div>

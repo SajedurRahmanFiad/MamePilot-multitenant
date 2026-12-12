@@ -49,7 +49,16 @@ export const InboxPage: React.FC = () => {
       customer: { id: row.customer?.id ?? row.customerId, name: row.customer?.name ?? '', phone: row.customer?.phone ?? '', email: '', city: '', externalId: row.customer?.externalId ?? '', language: '', memoryNotes: '', totalOrders: 0, totalSpent: '0', previousConversationsCount: 0 },
       retrievedSources: row.retrievedSources ?? [], tags: row.tags ?? [],
     })) as Conversation[];
-    setConversations(rows);
+    setConversations((previous) => rows.map((row) => {
+      const existing = previous.find((item) => item.id === row.id);
+      if (!existing) return row;
+      return {
+        ...row,
+        ...existing,
+        ...Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'customer')),
+        customer: { ...row.customer, ...existing.customer },
+      } as Conversation;
+    }));
     setSelectedConvId((current) => rows.some((item) => item.id === current) ? current : (rows[0]?.id ?? ''));
   }, [listQ.data]);
 

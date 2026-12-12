@@ -24,14 +24,17 @@ final class JobDispatcher
     }
 
     /** Claim the next pending job (SELECT then atomic UPDATE guard). */
-    public static function claimNext(string $workerId, ?string $kind = null, bool $excludePlayground = false): ?array
+    public static function claimNext(string $workerId, ?string $kind = null, bool $excludePlayground = false, ?string $tenantId = null): ?array
     {
         $kindClause = $kind !== null
             ? ' AND kind = ' . "'" . str_replace("'", "''", $kind) . "'"
             : ($excludePlayground ? " AND kind <> 'playground_orchestration'" : '');
+        $tenantClause = $tenantId !== null && $tenantId !== '' ? ' AND tenant_id = :tenant_id' : '';
+        $params = ['now' => Database::now()];
+        if ($tenantClause !== '') $params['tenant_id'] = $tenantId;
         $row = Database::fetchOne(
-            "SELECT * FROM jobs WHERE status = 'pending' AND available_at <= :now" . $kindClause . " ORDER BY priority ASC, created_at ASC LIMIT 1",
-            ['now' => Database::now()]
+            "SELECT * FROM jobs WHERE status = 'pending' AND available_at <= :now" . $kindClause . $tenantClause . " ORDER BY priority ASC, created_at ASC LIMIT 1",
+            $params
         );
         if (!$row) return null;
         $claimed = Database::run(

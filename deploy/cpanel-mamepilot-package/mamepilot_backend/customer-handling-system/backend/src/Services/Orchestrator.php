@@ -284,8 +284,8 @@ final class Orchestrator
     {
         $conv = Database::fetchOne(
             "SELECT * FROM conversations WHERE tenant_id = :t AND customer_id = :c
-             AND status != 'resolved' ORDER BY last_message_at DESC LIMIT 1",
-            ['t' => $tenantId, 'c' => $customer['id']]
+             AND channel = :channel AND status != 'resolved' ORDER BY last_message_at DESC LIMIT 1",
+            ['t' => $tenantId, 'c' => $customer['id'], 'channel' => $channel]
         );
         if ($conv) return $conv;
 

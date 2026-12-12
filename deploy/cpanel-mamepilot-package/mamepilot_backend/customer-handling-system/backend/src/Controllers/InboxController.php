@@ -566,11 +566,13 @@ final class InboxController
 
     public static function customerProfile(string $tenantId, string $customerId): array
     {
-        $cu = Database::fetchOne('SELECT * FROM customers WHERE id = :id', ['id' => $customerId]);
+        $cu = Database::fetchOne('SELECT * FROM customers WHERE id = :id AND tenant_id = :t', ['id' => $customerId, 't' => $tenantId]);
         $lastOrder = Database::fetchOne(
-            'SELECT * FROM customer_orders WHERE customer_id = :c ORDER BY ordered_at DESC LIMIT 1', ['c' => $customerId]);
+            'SELECT * FROM customer_orders WHERE customer_id = :c AND tenant_id = :t ORDER BY ordered_at DESC LIMIT 1',
+            ['c' => $customerId, 't' => $tenantId]);
         $prevCount = (int) Database::scalar(
-            'SELECT COUNT(*) FROM conversations WHERE customer_id = :c', ['c' => $customerId]);
+            'SELECT COUNT(*) FROM conversations WHERE customer_id = :c AND tenant_id = :t',
+            ['c' => $customerId, 't' => $tenantId]);
         return [
             'id' => $cu['id'],
             'name' => $cu['name'],

@@ -1,7 +1,7 @@
 {
   "name": "mamepilot",
   "private": true,
-  "version": "0.5.82",
+  "version": "0.5.83",
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",

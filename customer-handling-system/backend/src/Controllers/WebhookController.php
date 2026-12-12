@@ -160,21 +160,10 @@ final class WebhookController
 
         $status = 'received';
         $errorMsg = null;
-        $result = null;
-
+        $result = ['queued' => true];
         if ($tenantId && $payload) {
-            // Dedup at events level is handled by messages.external_message_id; queue the job.
-            $jobId = JobDispatcher::dispatch('process_message', $payload, $tenantId, 2);
-            // Try inline processing first (fast path); worker.php picks up leftovers.
-            try {
-                $result = Orchestrator::processInbound($tenantId, $payload);
-                $status = ($result['duplicate'] ?? false) ? 'duplicate_ignored' : (!empty($result['queued']) ? 'received' : 'processed');
-                JobDispatcher::complete($jobId, ['inline' => true]);
-            } catch (Throwable $e) {
-                $status = 'failed';
-                $errorMsg = $e->getMessage();
-                // leave job for retry by worker
-            }
+            JobDispatcher::dispatch('process_message', $payload, $tenantId, 2);
+            $status = 'received';
         }
 
         Database::insert('webhook_events', [
