@@ -70,6 +70,10 @@ PHP-FPM must allow the application's 20 MB attachment uploads. The release helpe
 PHP-FPM configuration. The Nginx site also needs `client_max_body_size 32m` for the
 multipart request overhead.
 
+The release helper also creates the Customer Handling runtime upload directory at
+`customer-handling-system/backend/storage/uploads` with deployment and web-server
+write access. This directory is runtime data and must be preserved across releases.
+
 Keep the public directory limited to built frontend files, uploads, and the public PHP entry point/routing files expected by this checkout. The private application source and `.env` must remain outside the document root.
 
 ## 5. Database layout and database accounts
