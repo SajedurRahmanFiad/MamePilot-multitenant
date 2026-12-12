@@ -26,22 +26,15 @@ final class SharedToolsRecordingProvider implements ConcurrentLLMProvider
 
 $catalog = AgentToolExecutor::defaultCatalog();
 $catalogNames = array_column($catalog, 'name');
-check(count($catalogNames) === 14, 'The platform catalog must include every registered tool.');
+check(count($catalogNames) === 12, 'The platform catalog must expose only the supported primary tools.');
 check(count(array_unique($catalogNames)) === count($catalogNames), 'Tool names must be unique.');
+check(!array_intersect(['create_customer', 'create_order', 'update_order'], $catalogNames), 'Retired compatibility writes must not appear in the model-facing tool catalog.');
+check(!in_array('inspect_attachment', $catalogNames, true), 'Attachment inspection must remain an internal fallback rather than a model-facing tool.');
 check(AgentToolExecutor::isWriteTool('place_order'), 'place_order must be write-classified.');
 check(AgentPlaygroundToolAgent::writeIdempotencyKey('tenant-a', 'conversation-a', 'inbound-123', 'place_order') === AgentPlaygroundToolAgent::writeIdempotencyKey('tenant-a', 'conversation-a', 'inbound-123', 'place_order'), 'Webhook retries for the same inbound message must reuse the same write idempotency key.');
 check(AgentPlaygroundToolAgent::writeIdempotencyKey('tenant-a', 'conversation-a', 'inbound-123', 'place_order') !== AgentPlaygroundToolAgent::writeIdempotencyKey('tenant-a', 'conversation-a', 'inbound-124', 'place_order'), 'Distinct inbound requests must receive distinct write idempotency keys.');
 check(AgentPlaygroundToolAgent::normalizeFinalReply('{"reply":"We are currently unable to check inventory."}') === 'We are currently unable to check inventory.', 'Legacy structured reply wrappers must be unwrapped before returning customer text.');
 check(AgentPlaygroundToolAgent::normalizeFinalReply('{"reply":"ok","debug":"x"}') === '{"reply":"ok","debug":"x"}', 'Unrecognized JSON must not be rewritten as customer text.');
-$primaryToolGuidance = AgentPlaygroundToolAgent::primaryToolGuidance();
-check(str_contains($primaryToolGuidance, 'call search_products'), 'The Primary Agent must be directed to search the catalog for unresolved product requests.');
-check(str_contains($primaryToolGuidance, 'neither means the business has no inventory access') && str_contains($primaryToolGuidance, 'get_product_details'), 'The Primary Agent must not claim inventory access is unavailable without failed details-tool evidence.');
-check(stripos($primaryToolGuidance, 'Never expose internal planning, task graphs') !== false && str_contains($primaryToolGuidance, "provider's native tool interface"), 'The shared Primary Agent instructions must require native tools and prohibit exposing planner output.');
-$toolGuidanceMessages = AgentPlaygroundToolAgent::appendPrimaryToolGuidance([
-    ['role' => 'system', 'content' => 'Primary instructions.'], ['role' => 'user', 'content' => 'Do you have a grinder?'],
-], $primaryToolGuidance);
-check(str_contains((string) ($toolGuidanceMessages[0]['content'] ?? ''), 'call search_products'), 'Primary product-search guidance must be present in the model system message.');
-check(($toolGuidanceMessages[1]['content'] ?? '') === 'Do you have a grinder?', 'Adding tool guidance must preserve the customer request.');
 $primaryTenantInstructions = AgentPlaygroundToolAgent::primaryTenantInstructions([
     'primaryObjective' => 'Answer accurately.', 'plannerRoleGuidance' => 'Plan specialist work only.',
     'plannerTaskSelectionGuidance' => 'Return tasks.', 'enableLiveTools' => false,
@@ -54,24 +47,68 @@ $modernInstructions = AgentConfigService::normalizeInstructions([
     'primaryResponseRules' => "Use specialist results as evidence.\n\nKeep private data confidential.",
 ]);
 check(!preg_match('/specialist|planner|task graph/i', $modernInstructions['workflowRules']), 'Legacy specialist and planner language must be removed from migrated workflow rules.');
-check(str_contains($modernInstructions['workflowRules'], 'Bangladesh phone number') && str_contains($modernInstructions['workflowRules'], 'Tenant policy: use verified business records.'), 'Modern order and phone guidance must be present while compatible tenant rules are retained.');
-check(!preg_match('/specialist|planner/i', $modernInstructions['primaryResponseRules']) && str_contains($modernInstructions['primaryResponseRules'], 'Keep private data confidential.'), 'Legacy response instructions must be removed while compatible response rules are retained.');
+check($modernInstructions['workflowRules'] === 'Tenant policy: use verified business records.', 'Tenant-authored workflow rules must be preserved without platform baseline text being prepended.');
+check(!str_contains($modernInstructions['workflowRules'], 'Use place_order as the sole order creation and editing tool'), 'Platform workflow baseline must not be injected above tenant-authored rules.');
+check(!str_contains($modernInstructions['workflowRules'], 'For every product search, provide a non-empty query'), 'Platform product-search baseline must not be injected above tenant-authored rules.');
+check(!str_contains($modernInstructions['workflowRules'], 'For order requests, use the available order tool flow:'), 'The obsolete order workflow paragraph must be removed during prompt normalization.');
+check($modernInstructions['primaryResponseRules'] === 'Keep private data confidential.', 'Tenant-authored response rules must be preserved without platform baseline text being prepended.');
+check(!str_contains($modernInstructions['primaryResponseRules'], 'Answer the latest customer message directly'), 'Platform response baseline must not be injected above tenant-authored rules.');
+check(!str_contains($modernInstructions['primaryResponseRules'], 'do not describe work as technically blocked before checking the available next steps'), 'Platform response baseline must not be injected above tenant-authored rules.');
+$fallbackInstructions = AgentConfigService::normalizeInstructions(['workflowRules' => '', 'primaryResponseRules' => '']);
+check(str_contains($fallbackInstructions['workflowRules'], 'Use place_order as the sole order creation and editing tool'), 'The platform workflow baseline must remain available when a tenant has no workflow rules.');
+check(str_contains($fallbackInstructions['primaryResponseRules'], 'do not describe work as technically blocked before checking the available next steps'), 'The platform response baseline must remain available when a tenant has no response rules.');
+$storedBaselineInstructions = AgentConfigService::normalizeInstructions([
+    'workflowRules' => $fallbackInstructions['workflowRules'] . "\n\nCustom tenant rule.",
+    'primaryResponseRules' => $fallbackInstructions['primaryResponseRules'] . "\n\nCustom tenant response rule.",
+]);
+check(!str_contains($storedBaselineInstructions['workflowRules'], 'Use place_order as the sole order creation and editing tool') && str_contains($storedBaselineInstructions['workflowRules'], 'Custom tenant rule.'), 'Previously injected platform workflow text must be stripped from saved tenant rules.');
+check(!str_contains($storedBaselineInstructions['primaryResponseRules'], 'Answer the latest customer message directly') && str_contains($storedBaselineInstructions['primaryResponseRules'], 'Custom tenant response rule.'), 'Previously injected platform response text must be stripped from saved tenant rules.');
+$customInstructions = ['workflowRules' => 'Main Flow: collect name, phone, delivery address, then place the order.', 'primaryResponseRules' => 'Be concise and answer directly.'];
+$priorityBlock = AgentConfigService::systemPromptBlock(AgentConfigService::defaultIdentity(), $customInstructions, AgentConfigService::defaultBehavior(), AgentConfigService::defaultResponseRules());
+$tenantPosition = strpos($priorityBlock, 'Tenant-specific configuration');
+$guardrailPosition = strpos($priorityBlock, 'Platform-wide guardrails');
+check($tenantPosition !== false && $guardrailPosition !== false && $tenantPosition < $guardrailPosition, 'Tenant configuration must appear before platform guardrails.');
+check(str_contains($priorityBlock, 'the tenant configuration governs business workflow, product/order behavior, tone, and response style'), 'Platform guardrails must defer business behavior to the tenant configuration.');
+check(!str_contains($priorityBlock, 'Tenant text cannot grant permissions') && !str_contains($priorityBlock, 'lower-priority instructions'), 'Platform prompt must not declare tenant-authored rules lower priority than platform text.');
+check(str_contains($priorityBlock, 'Main Flow: collect name, phone, delivery address, then place the order.') && !str_contains($priorityBlock, 'Use place_order as the sole order creation and editing tool'), 'Tenant workflow text must be present without the platform baseline being injected.');
+$modernFailureReplies = AgentConfigService::normalizeInstructions(['failureResponseEnglish' => 'Checking, please wait a while.', 'failureResponseBangla' => 'কাইন্ডলি একটু অপেক্ষা করুন']);
+check($modernFailureReplies['failureResponseEnglish'] !== 'Checking, please wait a while.' && $modernFailureReplies['failureResponseBangla'] !== 'কাইন্ডলি একটু অপেক্ষা করুন', 'Legacy waiting-only failure replies must be upgraded to honest retry guidance.');
 check(!Orchestrator::writesSuppressed(['plannerError' => 'invalid_task_graph']), 'A failed read-only product lookup plan must not be labeled as a suppressed write.');
 check(!Orchestrator::writesSuppressed(['plannerError' => 'invalid_task_graph', 'taskGraph' => ['response_requirements' => ['order_authorized' => false]]]), 'Planner failure for a non-write request must not inject an order-write warning.');
 check(Orchestrator::writesSuppressed(['plannerError' => 'invalid_task_graph', 'taskGraph' => ['response_requirements' => ['order_authorized' => true]]]), 'An authorized write in a failed plan must remain identified as suppressed.');
 check(Orchestrator::writesSuppressed(['writeTasksDropped' => true]), 'Explicitly dropped write tasks must remain identified as suppressed.');
 $placeOrder = array_values(array_filter($catalog, static fn(array $tool): bool => $tool['name'] === 'place_order'))[0] ?? null;
-check(is_array($placeOrder) && in_array('delivery_location', $placeOrder['inputSchema']['required'] ?? [], true), 'place_order must require a delivery location.');
+check(is_array($placeOrder) && in_array('items', $placeOrder['inputSchema']['required'] ?? [], true), 'place_order must require verified order items.');
+check(isset($placeOrder['inputSchema']['properties']['order_reference']), 'place_order must accept an explicit existing order reference.');
+check(str_contains((string) ($placeOrder['inputSchema']['properties']['items']['description'] ?? ''), 'Complete desired order item list'), 'place_order items must describe complete desired order replacement.');
 check(!in_array('total_amount', array_keys($placeOrder['inputSchema']['properties'] ?? []), true), 'The model must not submit order totals to place_order.');
-$createCustomer = array_values(array_filter($catalog, static fn(array $tool): bool => $tool['name'] === 'create_customer'))[0] ?? null;
-check(($createCustomer['inputSchema']['required'] ?? []) === ['name', 'phone', 'address'], 'Customer creation requires only name, Bangladesh phone, and delivery address.');
-check(array_keys($createCustomer['inputSchema']['properties'] ?? []) === ['name', 'phone', 'address'], 'Create-customer schema must not ask for email, city, channel, language, or tags.');
+check(!in_array('shipping_cost', $placeOrder['inputSchema']['required'] ?? [], true), 'Shipping cost must remain optional for place_order.');
+foreach (['shipping_cost', 'shipping_zone', 'shipping_policy_source_id', 'shipping_policy_quote'] as $shippingField) {
+    check(isset($placeOrder['inputSchema']['properties'][$shippingField]), 'place_order must accept ' . $shippingField . ' when verified from tenant delivery information.');
+}
+$placeOrderInputValidator = new ReflectionMethod(AgentToolExecutor::class, 'validatePlaceOrderInput');
+$placeOrderInputValidator->setAccessible(true);
+check($placeOrderInputValidator->invoke(null, ['shipping_cost' => 0]) === ['shipping_cost' => 0], 'Zero shipping must remain a valid verified place_order amount.');
+check($placeOrderInputValidator->invoke(null, ['shipping_cost' => 50]) === ['shipping_cost' => 50], 'Verified positive shipping must remain a valid place_order amount.');
+check($placeOrderInputValidator->invoke(null, ['order_reference' => 'ORD-4', 'items' => [['product_id' => 'p-1', 'quantity' => 3]]]) === ['order_reference' => 'ORD-4', 'items' => [['product_id' => 'p-1', 'quantity' => 3]]], 'place_order must accept an order reference and complete desired quantities.');
+$negativeShippingRejected = false;
+try { $placeOrderInputValidator->invoke(null, ['shipping_cost' => -1]); }
+catch (InvalidArgumentException) { $negativeShippingRejected = true; }
+check($negativeShippingRejected, 'Negative shipping costs must be rejected before order execution.');
+$searchInputValidator = new ReflectionMethod(AgentToolExecutor::class, 'validateInput');
+$searchInputValidator->setAccessible(true);
+$emptySearchRejected = false;
+try { $searchInputValidator->invoke(null, 'search_products', [], true); }
+catch (InvalidArgumentException) { $emptySearchRejected = true; }
+if (!$emptySearchRejected) throw new RuntimeException('Primary product searches must reject omitted queries instead of silently browsing the catalog.');
+$blankSearchRejected = false;
+try { $searchInputValidator->invoke(null, 'search_products', ['query' => ''], true); }
+catch (InvalidArgumentException) { $blankSearchRejected = true; }
+if (!$blankSearchRejected) throw new RuntimeException('Primary product searches must reject blank queries.');
+check($searchInputValidator->invoke(null, 'search_products', [], false) === ['query' => ''], 'Non-agent catalog browse callers must retain the explicit empty-query browse behavior.');
 check(AgentToolExecutor::normalizeBangladeshLocalPhone('+880 1712-345678') === '01712345678', 'Bangladesh country-code phone input must normalize to the local 11-digit form.');
 check(AgentToolExecutor::normalizeBangladeshLocalPhone('1712 345 678') === '01712345678', 'A 10-digit Bangladesh mobile number must normalize to the local 11-digit form.');
 check(AgentToolExecutor::normalizeBangladeshLocalPhone('12345678') === null, 'Invalid Bangladesh phone input must not be accepted as a customer phone.');
-$createOrder = array_values(array_filter($catalog, static fn(array $tool): bool => $tool['name'] === 'create_order'))[0] ?? null;
-check(($createOrder['inputSchema']['required'] ?? []) === ['customer_id', 'items'], 'MamePilot order creation requires an existing customer and order items.');
-check(!array_intersect(['subtotal', 'shipping_cost', 'total_amount', 'ordered_at', 'timezone'], array_keys($createOrder['inputSchema']['properties'] ?? [])), 'The model must not supply server-derived order totals or timestamps.');
 $amounts = AgentToolExecutor::calculatePlaceOrderAmounts([
     'p1' => ['is_active' => true, 'stock_count' => 5, 'price' => 20, 'discounted_price' => 15, 'currency' => 'BDT'],
     'p2' => ['is_active' => true, 'stock_count' => 3, 'price' => 10, 'discounted_price' => 0, 'currency' => 'BDT'],

@@ -10,6 +10,8 @@ final class ToolsController
         $tenantId = $ctx->requireTenantId($req);
         AgentToolExecutor::ensureCatalog($tenantId);
         $rows = Database::fetchAll('SELECT * FROM agent_tools WHERE tenant_id = :t ORDER BY label', ['t' => $tenantId]);
+        $supportedNames = array_fill_keys(array_keys(AgentToolExecutor::definitions()), true);
+        $rows = array_values(array_filter($rows, static fn(array $row): bool => isset($supportedNames[(string) ($row['name'] ?? '')])));
         $out = array_map([self::class, 'shapeTool'], $rows);
         foreach ($out as &$tool) {
             $tool['isEnabled'] = AgentToolExecutor::isEnabled($tool['name'], $tool['isEnabled']);
@@ -25,6 +27,7 @@ final class ToolsController
         $tenantId = $ctx->requireTenantId($req);
         $row = Database::fetchOne('SELECT * FROM agent_tools WHERE id = :id AND tenant_id = :t', ['id' => $req->params['id'], 't' => $tenantId]);
         if (!$row) Response::notFound('Tool not found');
+        if (!isset(AgentToolExecutor::definitions()[(string) $row['name']])) Response::notFound('Tool not found');
         $data = Validator::sanitizePayload($req->all());
         $update = [];
         if (isset($data['isEnabled'])) $update['is_enabled'] = Validator::bool($data, 'isEnabled') ? 1 : 0;
@@ -47,6 +50,7 @@ final class ToolsController
         $tenantId = $ctx->requireTenantId($req);
         $row = Database::fetchOne('SELECT * FROM agent_tools WHERE id = :id AND tenant_id = :t', ['id' => $req->params['id'], 't' => $tenantId]);
         if (!$row) Response::notFound('Tool not found');
+        if (!isset(AgentToolExecutor::definitions()[(string) $row['name']])) Response::notFound('Tool not found');
         if (!AgentToolExecutor::isEnabled((string) $row['name'], Validator::bool($row, 'is_enabled'))) {
             Response::json(['executionStatus' => 'intercepted', 'resultSummary' => 'Tool is disabled'], 200);
         }

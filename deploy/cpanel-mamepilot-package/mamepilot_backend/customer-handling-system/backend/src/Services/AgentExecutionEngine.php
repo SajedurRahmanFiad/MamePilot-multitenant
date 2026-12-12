@@ -19,6 +19,7 @@ final class AgentExecutionEngine
         $toolEstimatedCostUsd = 0.0;
         $toolCostKnown = true;
         $history = $messages;
+        $failedTools = [];
 
         $recordToolUsage = static function (array $event) use (&$toolTokensUsed, &$toolEstimatedCostUsd, &$toolCostKnown, &$tokensUsed, &$estimatedCostUsd, &$costKnown, $maxTotalTokens, $maxCostUsd): void {
             $usage = (array) ($event['tokenUsage'] ?? []);
@@ -36,7 +37,8 @@ final class AgentExecutionEngine
 
         for ($iteration = 1; $iteration <= $maxIterations; $iteration++) {
             if (microtime(true) >= $deadline) throw new RuntimeException('Agent execution exceeded its time limit.');
-            $response = $complete($history, $tools, $iteration, max(1, (int) floor($deadline - microtime(true))));
+            $availableTools = array_values(array_filter($tools, static fn(array $tool): bool => !isset($failedTools[(string) ($tool['name'] ?? '')])));
+            $response = $complete($history, $availableTools, $iteration, max(1, (int) floor($deadline - microtime(true))));
             $inputTokens = is_numeric($response['inputTokens'] ?? null) ? (int) $response['inputTokens'] : (int) ceil(strlen(json_encode($history, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '') / 4);
             $outputTokens = is_numeric($response['outputTokens'] ?? null) ? (int) $response['outputTokens'] : (int) ceil(strlen((string) ($response['text'] ?? '')) / 4);
             $tokensUsed += max(0, $inputTokens) + max(0, $outputTokens);
@@ -72,17 +74,32 @@ final class AgentExecutionEngine
                 $name = (string) ($call['name'] ?? '');
                 $arguments = is_array($call['arguments'] ?? null) ? $call['arguments'] : [];
                 try {
-                    $result = !empty($call['argumentsError'])
-                        ? ['ok' => false, 'data' => ['error' => 'Tool arguments were invalid.']]
-                        : $execute($name, $arguments, $id, $iteration, $index, $recordToolUsage);
+                    $result = isset($failedTools[$name])
+                        ? ['ok' => false, 'data' => ['error' => 'This tool already failed during this run. Do not retry it; continue using the available evidence or explain the limitation.']]
+                        : (!empty($call['argumentsError'])
+                        ? ['ok' => false, 'data' => ['error' => 'Tool arguments were invalid.', 'code' => 'invalid_tool_arguments']]
+                        : $execute($name, $arguments, $id, $iteration, $index, $recordToolUsage));
+                } catch (InvalidArgumentException $error) {
+                    $result = ['ok' => false, 'data' => ['error' => mb_substr($error->getMessage(), 0, 180), 'code' => 'invalid_tool_arguments']];
                 } catch (Throwable $error) {
                     $result = ['ok' => false, 'data' => ['error' => 'Tool execution failed.', 'code' => 'tool_execution_failed']];
                 }
                 if ($tokensUsed + $toolTokensUsed > $maxTotalTokens) throw new RuntimeException('Agent execution exceeded its token limit.');
                 if ($maxCostUsd !== null && $costKnown && $toolCostKnown && $estimatedCostUsd + $toolEstimatedCostUsd > $maxCostUsd) throw new RuntimeException('Agent execution exceeded its estimated cost limit.');
                 if (!is_array($result) || !array_key_exists('ok', $result)) $result = ['ok' => false, 'data' => ['error' => 'Tool returned an invalid result.']];
+                $recoverableInputError = in_array((string) ($result['data']['code'] ?? ''), ['invalid_tool_arguments', 'missing_tool_input'], true);
+                if (empty($result['ok']) && empty($call['argumentsError']) && !$recoverableInputError) {
+                    $failedTools[$name] = true;
+                    if (($result['data']['code'] ?? '') === 'profile_context_unavailable') {
+                        $failedTools['get_conversation_profile'] = true;
+                        $failedTools['update_conversation_profile'] = true;
+                    }
+                }
                 $encoded = json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
                 $history[] = ['role' => 'tool', 'toolCallId' => $id, 'toolName' => $name, 'isError' => empty($result['ok']), 'content' => $encoded === false ? '{"ok":false,"data":{"error":"Tool result could not be encoded."}}' : $encoded];
+                if (empty($result['ok'])) $history[] = ['role' => 'user', 'content' => $recoverableInputError
+                    ? 'The tool rejected its input. Correct the arguments using the tool schema and available conversation or attachment context, then continue. Do not repeat the same invalid arguments.'
+                    : 'A tool call failed. Do not call that tool again during this run, even with different arguments. Continue with other available evidence, ask only for information still needed, or explain the limitation briefly.'];
                 $callsMade++;
             }
         }

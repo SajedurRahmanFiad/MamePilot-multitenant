@@ -361,6 +361,12 @@ final class MamePilotService
         return null;
     }
 
+    public static function statusForExistingOrder(?array $existingOrder): string
+    {
+        $status = trim((string) ($existingOrder['status'] ?? ''));
+        return $status !== '' ? $status : 'Draft';
+    }
+
     public static function findAppendableOrder(string $tenantId, string $customerId): ?array
     {
         self::assertTenant($tenantId);
@@ -433,7 +439,6 @@ final class MamePilotService
             'discount' => 0,
             'shipping' => $shipping,
             'total' => round((float) ($order['total_amount'] ?? $order['amount']), 2),
-            'notes' => 'Created by the customer-handling assistant. Reference: ' . (string) ($order['order_number'] ?? $orderId),
         ];
 
         $link = self::recordLink($tenantId, 'order', $orderId);
@@ -446,9 +451,7 @@ final class MamePilotService
         if ($link !== null || $rootOrderExists !== null) {
             $payload['id'] = $rootOrderId;
             $existingRoot = $api->fetchOrderById(['id' => $rootOrderId]);
-            if (is_array($existingRoot) && trim((string) ($existingRoot['status'] ?? '')) !== '') {
-                $payload['status'] = (string) $existingRoot['status'];
-            }
+            $payload['status'] = self::statusForExistingOrder(is_array($existingRoot) ? $existingRoot : null);
             $api->updateOrder(['id' => $rootOrderId, 'updates' => $payload]);
             self::saveRecordLink($tenantId, 'order', $orderId, $rootOrderId);
             return $rootOrderId;

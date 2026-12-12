@@ -197,9 +197,9 @@ final class KnowledgeService
         $chunks = Database::fetchAll(
             "SELECT c.id, c.title, c.chunk_text, s.name AS source_name
              FROM knowledge_chunks c JOIN knowledge_sources s ON s.id = c.source_id
-             WHERE c.tenant_id = :t AND s.tenant_id = :t AND s.is_active = 1 AND s.status = 'ready'
+             WHERE c.tenant_id = :chunk_tenant AND s.tenant_id = :source_tenant AND s.is_active = 1 AND s.status = 'ready'
              ORDER BY c.source_id, c.chunk_index",
-            ['t' => $tenantId],
+            ['chunk_tenant' => $tenantId, 'source_tenant' => $tenantId],
         );
         foreach ($chunks as $chunk) {
             $documents[] = [

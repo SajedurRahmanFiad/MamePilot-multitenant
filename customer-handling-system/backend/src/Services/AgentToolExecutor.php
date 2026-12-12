@@ -4,8 +4,11 @@ declare(strict_types=1);
 /** Tenant-scoped tools; writes are enabled only through the validated order workflow. */
 final class AgentToolExecutor
 {
+    /** Retired model-facing operations retained only for legacy orchestrator compatibility. */
+    private const HIDDEN_LEGACY_TOOLS = ['create_customer', 'create_order', 'update_order'];
+    private const RETIRED_TOOLS = ['inspect_attachment'];
     private const TOOLS = [
-        'search_products' => ['label' => 'Search products', 'description' => 'Search the active tenant catalog by product name, SKU, or natural-language description. Use this when the requested item is not resolved to a catalog product ID. The configured product-search model ranks candidates; returned IDs still require authoritative detail checks before order or stock claims.', 'requiresModel' => true],
+        'search_products' => ['label' => 'Search products', 'description' => 'Search the active tenant catalog by product name, SKU, or natural-language description. Always provide a non-empty phrase based on the customer request or visible attachment; an omitted query is invalid. Use a broad phrase only when the customer explicitly asks to browse the catalog. The configured product-search model ranks candidates; returned IDs still require authoritative detail checks before order or stock claims.', 'requiresModel' => true],
         'search_customers' => ['label' => 'Search customers', 'description' => 'Search tenant MamePilot customers and use the configured customer-search model to rank safe candidate-match indicators; returns tenant customer IDs only when the evidence supports a match.', 'requiresModel' => true],
         'get_product_details' => ['label' => 'Get product details and availability', 'description' => 'Read authoritative current product facts from the active tenant catalog by verified product ID, including its full description and gallery image URLs, live availability, inventory status, stock count, current price, variants, and specifications. Use this to answer product questions; never infer stock from search results or memory.'],
         'search_business_knowledge' => ['label' => 'Search business knowledge', 'description' => 'Retrieve relevant published policies, FAQs, indexed sources, business details, and brand guidance.'],
@@ -15,21 +18,27 @@ final class AgentToolExecutor
         'list_customer_orders' => ['label' => 'List customer orders', 'description' => 'Read orders belonging to the current conversation customer.'],
         'lookup_delivery_options' => ['label' => 'Lookup delivery options', 'description' => 'Read configured delivery zones, fees, carriers, and COD availability.'],
         'get_business_settings' => ['label' => 'Get business settings', 'description' => 'Read business identity, public contact, and support hours.'],
-        'inspect_attachment' => ['label' => 'Attachment understanding', 'description' => 'Use the assigned intelligent-tool model to analyze selected tenant-scoped image, document, or audio attachments and return evidence-grounded observations.', 'requiresModel' => true],
-        'upsert_customer' => ['label' => 'Resolve or save customer', 'description' => 'Find by tenant-scoped phone identity and persist verified customer information.'],
-        'create_customer' => ['label' => 'Create customer', 'description' => 'Create a tenant customer with the required name, Bangladesh mobile number, and delivery address. The server normalizes supported phone formats to local 11-digit form. Never update an existing customer.'],
-        'place_order' => ['label' => 'Place order', 'description' => 'Resolve or create the customer from the required name, Bangladesh mobile number, and delivery address, then create an order from verified products and quantities. The server normalizes supported phone formats and calculates current prices and totals. Delivery coverage and fees are checked separately against tenant delivery policies.'],
+        'upsert_customer' => ['label' => 'Resolve or save customer', 'description' => 'Resolve by tenant-scoped phone identity, then create or update the matching customer with explicitly verified fields. Prefer this for order flows and when a create-only operation reports a duplicate. The server normalizes supported Bangladesh phone formats to local 11-digit form.'],
+        'create_customer' => ['label' => 'Create customer', 'description' => 'Create-only compatibility tool. If the phone already exists, returns the existing customer ID without changing it; continue with upsert_customer to save explicitly provided fields. Prefer upsert_customer for customer resolution and order flows. Requires name, Bangladesh mobile number, and delivery address.'],
+        'place_order' => ['label' => 'Place order', 'description' => 'Resolve or create the customer from the required name, Bangladesh mobile number, and delivery address, then create or edit an order from verified products and quantities. items is the complete desired order list: existing quantities are replaced and omitted products are removed. Use order_reference to target a specific order, or omit it to edit the current appendable order. Accept a verified shipping_cost with an optional shipping_zone or published policy quote; use lookup_delivery_options first when a delivery charge applies. The server normalizes supported phone formats, calculates current prices and totals, and returns action created, updated, or replayed together with shipping_cost and total_amount.'],
         'create_order' => ['label' => 'Create order', 'description' => 'Create an order for an existing tenant customer from verified product IDs and quantities. The server validates current stock and prices and calculates totals. Delivery coverage and fees are checked separately against tenant delivery policies; a configured zone is not required to persist the order.'],
         'update_order' => ['label' => 'Update order', 'description' => 'Apply explicitly requested changes to an active order owned by the current tenant and customer; server verifies and recalculates all item totals.'],
     ];
 
     public static function ensureCatalog(string $tenantId): void
     {
+        foreach (self::HIDDEN_LEGACY_TOOLS as $legacyName) {
+            Database::update('agent_tools', ['is_enabled' => 0], 'tenant_id = :t AND name = :n', ['t' => $tenantId, 'n' => $legacyName]);
+        }
+        foreach (self::RETIRED_TOOLS as $retiredName) {
+            Database::update('agent_tools', ['is_enabled' => 0], 'tenant_id = :t AND name = :n', ['t' => $tenantId, 'n' => $retiredName]);
+        }
         foreach (self::TOOLS as $name => $tool) {
+            if (in_array($name, self::HIDDEN_LEGACY_TOOLS, true)) continue;
             $exists = Database::fetchOne('SELECT id, input_schema FROM agent_tools WHERE tenant_id = :t AND name = :n', ['t' => $tenantId, 'n' => $name]);
             if ($exists) {
                 $updates = [];
-                if (in_array($name, ['search_products', 'search_customers', 'search_business_knowledge', 'get_customer_context', 'create_customer', 'place_order', 'create_order'], true)) {
+                if (in_array($name, ['search_products', 'search_customers', 'search_business_knowledge', 'get_customer_context', 'upsert_customer', 'create_customer', 'place_order', 'create_order'], true)) {
                     $updates['description'] = $tool['description'];
                 }
                 if (in_array($name, ['search_products', 'search_customers'], true)) $updates['label'] = $tool['label'];
@@ -83,7 +92,7 @@ final class AgentToolExecutor
         return self::productDetails($tenantId, $ids);
     }
 
-    public static function definitions(): array { return self::TOOLS; }
+    public static function definitions(): array { return array_diff_key(self::TOOLS, array_fill_keys(self::HIDDEN_LEGACY_TOOLS, true)); }
 
     public static function isWriteTool(string $toolName): bool
     {
@@ -93,7 +102,7 @@ final class AgentToolExecutor
     public static function defaultCatalog(): array
     {
         $catalog = [];
-        foreach (self::TOOLS as $name => $tool) {
+        foreach (self::definitions() as $name => $tool) {
             $write = self::isWriteTool($name);
             $catalog[] = [
                 'id' => $name,
@@ -128,22 +137,22 @@ final class AgentToolExecutor
             'search_business_knowledge' => ['type' => 'object', 'properties' => ['query' => ['type' => 'string']], 'required' => ['query']],
             'search_customers' => ['type' => 'object', 'properties' => ['query' => ['type' => 'string', 'description' => 'Customer name, city, customer number, or other search description.']], 'required' => ['query']],
             'get_product_details' => ['type' => 'object', 'properties' => ['productIds' => ['type' => 'array', 'items' => ['type' => 'string'], 'maxItems' => 5, 'description' => 'Verified product IDs from this tenant catalog'], 'requestedFields' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['description', 'image_urls', 'image_description', 'specifications', 'variants', 'compatibility', 'price', 'discounted_price', 'currency', 'inventory_status', 'stock_count', 'warranty_info', 'shipping_restrictions', 'product_url', 'sku', 'category']], 'description' => 'Product description and gallery URLs are available. Ask for inventory_status and stock_count when the customer asks about availability.']], 'required' => ['productIds']],
-            'inspect_attachment' => ['type' => 'object', 'properties' => ['attachmentIds' => ['type' => 'array', 'items' => ['type' => 'string']]], 'required' => ['attachmentIds']],
             'get_customer_context', 'list_customer_orders' => ['type' => 'object', 'properties' => ['phone' => ['type' => 'string', 'description' => 'Optional tenant-scoped customer lookup phone explicitly supplied for this request.']], 'required' => []],
             'get_conversation_profile' => ['type' => 'object', 'properties' => [], 'required' => []],
             'update_conversation_profile' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'maxLength' => 160], 'phone' => ['type' => 'string', 'maxLength' => 32], 'address' => ['type' => 'string', 'maxLength' => 1000], 'interested_products' => ['type' => 'array', 'items' => ['type' => 'string'], 'maxItems' => 30], 'profile_summary' => ['type' => 'string', 'maxLength' => 2000]], 'required' => []],
             'lookup_delivery_options' => ['type' => 'object', 'properties' => ['location' => ['type' => 'string']], 'required' => []],
             'upsert_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string'], 'phone' => ['type' => 'string'], 'email' => ['type' => 'string'], 'city' => ['type' => 'string'], 'delivery_address' => ['type' => 'string'], 'channel' => ['type' => 'string'], 'language' => ['type' => 'string'], 'memory_notes' => ['type' => 'string'], 'tags' => ['type' => 'array', 'items' => ['type' => 'string']]], 'required' => []],
             'create_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer name'], 'phone' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required Bangladesh mobile number; the server normalizes supported formats to local 11-digit form'], 'address' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer delivery address']], 'required' => ['name', 'phone', 'address']],
-            'place_order' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'description' => 'Customer name, omitted when available in the conversation profile'], 'phone' => ['type' => 'string', 'description' => 'Bangladesh mobile number, omitted when available in the conversation profile'], 'delivery_address' => ['type' => 'string', 'description' => 'Delivery address, omitted when available in the conversation profile'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or locality for separate delivery-policy validation'], 'items' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity'], 'maxItems' => 20]]], 'required' => ['items']],
+            'place_order' => ['type' => 'object', 'properties' => ['order_reference' => ['type' => 'string', 'maxLength' => 100, 'description' => 'Optional existing order ID or order number to edit; omit to edit the current appendable order'], 'name' => ['type' => 'string', 'description' => 'Customer name, omitted when available in the conversation profile'], 'phone' => ['type' => 'string', 'description' => 'Bangladesh mobile number, omitted when available in the conversation profile'], 'delivery_address' => ['type' => 'string', 'description' => 'Delivery address, omitted when available in the conversation profile'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or locality for separate delivery-policy validation'], 'shipping_cost' => ['type' => 'number', 'minimum' => 0, 'description' => 'Verified delivery fee from lookup_delivery_options or published delivery policy; omit or use 0 when no fee applies'], 'shipping_zone' => ['type' => 'string', 'maxLength' => 120, 'description' => 'Configured delivery zone matching the shipping fee, when available'], 'shipping_policy_source_id' => ['type' => 'string', 'maxLength' => 100, 'description' => 'Published policy or FAQ ID supporting a non-standard shipping fee'], 'shipping_policy_quote' => ['type' => 'string', 'maxLength' => 500, 'description' => 'Exact published quote containing the shipping fee'], 'items' => ['type' => 'array', 'description' => 'Complete desired order item list. Existing quantities are replaced and products omitted from this list are removed.', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity']], 'maxItems' => 20]], 'required' => ['items']],
             'create_order' => ['type' => 'object', 'properties' => ['customer_id' => ['type' => 'string', 'description' => 'Existing tenant customer ID'], 'items' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity'], 'maxItems' => 20], 'description' => 'Products and quantities only. Current prices and totals are calculated by the backend.'], 'delivery_address' => ['type' => 'string', 'description' => 'Optional new delivery address; existing customer address is used when omitted'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or delivery zone; profile location/address is used when available']], 'required' => ['customer_id', 'items']],
-            'update_order' => ['type' => 'object', 'properties' => ['order_reference' => ['type' => 'string'], 'customer_name' => ['type' => 'string'], 'customer_phone' => ['type' => 'string'], 'customer_email' => ['type' => 'string'], 'delivery_address' => ['type' => 'string'], 'items_to_add' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string'], 'quantity' => ['type' => 'integer']], 'required' => ['product_id', 'quantity']]], 'shipping_cost' => ['type' => 'number'], 'shipping_zone' => ['type' => 'string'], 'shipping_policy_source_id' => ['type' => 'string'], 'shipping_policy_quote' => ['type' => 'string'], 'idempotency_key' => ['type' => 'string']], 'required' => ['order_reference', 'idempotency_key']],
+            'update_order' => ['type' => 'object', 'properties' => ['order_reference' => ['type' => 'string'], 'customer_name' => ['type' => 'string'], 'customer_phone' => ['type' => 'string'], 'customer_email' => ['type' => 'string'], 'delivery_address' => ['type' => 'string'], 'items' => ['type' => 'array', 'description' => 'Complete desired order item list; omitted products are removed.', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string'], 'quantity' => ['type' => 'integer']], 'required' => ['product_id', 'quantity']]], 'items_to_add' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string'], 'quantity' => ['type' => 'integer']], 'required' => ['product_id', 'quantity']]], 'shipping_cost' => ['type' => 'number'], 'shipping_zone' => ['type' => 'string'], 'shipping_policy_source_id' => ['type' => 'string'], 'shipping_policy_quote' => ['type' => 'string'], 'idempotency_key' => ['type' => 'string']], 'required' => ['order_reference', 'idempotency_key']],
             default => ['type' => 'object', 'properties' => [], 'required' => []],
         };
     }
 
     public static function isEnabled(string $toolName, bool $tenantEnabled): bool
     {
+        if (in_array($toolName, self::HIDDEN_LEGACY_TOOLS, true)) return false;
         return $tenantEnabled;
     }
 
@@ -214,13 +223,42 @@ final class AgentToolExecutor
             $input['idempotency_key'] = 'agent-' . substr(hash('sha256', $tenantId . ':' . $conversationId . ':' . $correlationId . ':' . $toolName), 0, 48);
         }
         if (in_array($toolName, ['place_order', 'create_order'], true)) {
-            $profile = self::conversationProfile($tenantId, $conversationId);
-            foreach (['name' => 'name', 'phone' => 'phone', 'address' => 'delivery_address'] as $field => $inputKey) {
-                if ($toolName === 'create_order' && $inputKey !== 'delivery_address') continue;
-                if (trim((string) ($input[$inputKey] ?? '')) === '' && trim((string) ($profile[$field] ?? '')) !== '') $input[$inputKey] = $profile[$field];
+            $profileFields = $toolName === 'create_order'
+                ? ['delivery_address' => 'address']
+                : ['name' => 'name', 'phone' => 'phone', 'delivery_address' => 'address'];
+            $needsProfile = false;
+            foreach (array_keys($profileFields) as $inputKey) {
+                if (trim((string) ($input[$inputKey] ?? '')) === '') { $needsProfile = true; break; }
+            }
+            if ($needsProfile) {
+                // In Playground conversations the profile row may not be linked to
+                // a customer yet. Never let that block a write whose required
+                // values were supplied directly in the tool call.
+                try {
+                    $profile = self::conversationProfile($tenantId, $conversationId);
+                } catch (Throwable) {
+                    $profile = [];
+                }
+                foreach ($profileFields as $inputKey => $profileKey) {
+                    if (trim((string) ($input[$inputKey] ?? '')) === '' && trim((string) ($profile[$profileKey] ?? '')) !== '') {
+                        $input[$inputKey] = $profile[$profileKey];
+                    }
+                }
             }
         }
-        $input = self::validateInput($toolName, $input);
+        try {
+            $input = self::validateInput($toolName, $input, $playgroundIntelligentTools);
+        } catch (InvalidArgumentException $error) {
+            if ($audit) Database::insert('tool_audit_logs', [
+                'id' => Util::id('ta'), 'tenant_id' => $tenantId, 'correlation_id' => $correlationId,
+                'tool_name' => $toolName, 'caller' => 'ai_model',
+                'customer_masked_id' => Util::mask($customerId, 4), 'input_payload' => Database::json(self::safeInputForTrace($input)),
+                'auth_decision' => 'blocked_by_guardrail', 'guardrail_reason' => 'Input validation rejected the call before execution.',
+                'execution_status' => 'failed', 'execution_time_ms' => 0,
+                'result_summary' => mb_substr($error->getMessage(), 0, 180),
+            ]);
+            throw $error;
+        }
         if ($writeTool && !$dryRun && !$allowWrite) throw new RuntimeException('This agent mode does not authorize writes.');
         if ($audit) {
             $perMinute = 60;
@@ -261,7 +299,6 @@ final class AgentToolExecutor
                 'list_customer_orders' => self::customerOrders($tenantId, $customerId, $input),
                 'lookup_delivery_options' => self::deliveryOptions($tenantId, (string) ($input['location'] ?? '')),
                 'get_business_settings' => self::businessSettings($tenantId),
-                'inspect_attachment' => self::attachments($tenantId, $conversationId, (array) ($input['attachmentIds'] ?? [])),
                 'upsert_customer' => self::upsertCustomer($tenantId, $input, $dryRun),
                 'create_customer' => self::createCustomer($tenantId, $input, $dryRun),
                 'place_order' => self::placeOrder($tenantId, $input, $dryRun),
@@ -380,7 +417,7 @@ final class AgentToolExecutor
         ];
     }
 
-    private static function validateInput(string $toolName, array $input): array
+    private static function validateInput(string $toolName, array $input, bool $requireProductQuery = false): array
     {
         if ($toolName === 'place_order') return self::validatePlaceOrderInput($input);
         if ($toolName === 'create_order') {
@@ -389,7 +426,7 @@ final class AgentToolExecutor
         }
         if ($toolName === 'update_order') return self::validateOrderUpdateInput($input);
         return match ($toolName) {
-            'search_products' => self::validatedStringInput($input, 'query', false, 500),
+            'search_products' => self::validatedStringInput($input, 'query', $requireProductQuery, 500),
             'search_customers' => self::validatedStringInput($input, 'query', true, 500),
             'search_business_knowledge' => self::validatedStringInput($input, 'query', true, 500),
             'get_customer_context', 'list_customer_orders' => isset($input['phone']) ? self::validatedStringInput($input, 'phone', false, 32) : [],
@@ -397,7 +434,6 @@ final class AgentToolExecutor
             'update_conversation_profile' => self::validateConversationProfileInput($input),
             'get_product_details' => self::validatedIds($input),
             'lookup_delivery_options' => self::validatedStringInput($input, 'location', false, 120),
-            'inspect_attachment' => ['attachmentIds' => array_slice(array_values(array_unique(array_filter((array) ($input['attachmentIds'] ?? []), static fn($id) => is_string($id) && $id !== ''))), 0, 20)],
             'upsert_customer' => self::validateCustomerInput($input),
             'create_customer' => self::validateCreateCustomerInput($input),
             'place_order' => self::validatePlaceOrderInput($input),
@@ -454,12 +490,13 @@ final class AgentToolExecutor
 
     private static function validatePlaceOrderInput(array $input): array
     {
-        $allowed = ['name', 'phone', 'email', 'city', 'delivery_address', 'delivery_location', 'channel', 'language', 'items', 'idempotency_key'];
+        $allowed = ['order_reference', 'name', 'phone', 'email', 'city', 'delivery_address', 'delivery_location', 'channel', 'language', 'items', 'idempotency_key', 'shipping_cost', 'shipping_zone', 'shipping_policy_source_id', 'shipping_policy_quote'];
         $out = array_intersect_key($input, array_fill_keys($allowed, true));
-        foreach (['name' => 160, 'phone' => 32, 'email' => 160, 'city' => 120, 'delivery_address' => 1000, 'delivery_location' => 120, 'channel' => 24, 'language' => 24, 'idempotency_key' => 96] as $key => $max) {
+        foreach (['order_reference' => 100, 'name' => 160, 'phone' => 32, 'email' => 160, 'city' => 120, 'delivery_address' => 1000, 'delivery_location' => 120, 'channel' => 24, 'language' => 24, 'idempotency_key' => 96, 'shipping_zone' => 120, 'shipping_policy_source_id' => 100, 'shipping_policy_quote' => 500] as $key => $max) {
             if (isset($out[$key]) && (!is_string($out[$key]) || mb_strlen(trim($out[$key])) > $max)) throw new InvalidArgumentException("{$key} is invalid or too long");
             if (isset($out[$key])) $out[$key] = trim($out[$key]);
         }
+        if (isset($out['shipping_cost']) && (!is_numeric($out['shipping_cost']) || (float) $out['shipping_cost'] < 0)) throw new InvalidArgumentException('shipping_cost must be a non-negative number');
         if (isset($out['email']) && $out['email'] !== '' && !filter_var($out['email'], FILTER_VALIDATE_EMAIL)) throw new InvalidArgumentException('email is invalid');
         if (isset($out['phone'])) {
             $digits = self::normalizeBangladeshLocalPhone($out['phone']);
@@ -803,16 +840,24 @@ final class AgentToolExecutor
         return $result;
     }
 
-    private static function appendToExistingOrder(string $tenantId, string $customerId, array $items, string $idempotencyKey, bool $dryRun = false): ?array
+    private static function editExistingOrder(string $tenantId, string $customerId, array $items, string $idempotencyKey, bool $dryRun = false, array $shippingInput = [], ?string $orderReference = null): ?array
     {
-        if ($dryRun) return null;
-        $appendable = MamePilotService::findAppendableOrder($tenantId, $customerId);
-        if ($appendable === null) return null;
-        return self::updateOrder($tenantId, $customerId, [
-            'order_reference' => (string) $appendable['order_id'],
-            'items_to_add' => $items,
+        $orderId = $orderReference;
+        if ($orderId === null || trim($orderId) === '') {
+            if ($dryRun) return null;
+            $appendable = MamePilotService::findAppendableOrder($tenantId, $customerId);
+            if ($appendable === null) return null;
+            $orderId = (string) $appendable['order_id'];
+        }
+        $update = [
+            'order_reference' => (string) $orderId,
+            'items' => $items,
             'idempotency_key' => $idempotencyKey,
-        ], false);
+        ];
+        foreach (['shipping_cost', 'shipping_zone', 'shipping_policy_source_id', 'shipping_policy_quote'] as $field) {
+            if (array_key_exists($field, $shippingInput) && $shippingInput[$field] !== null && $shippingInput[$field] !== '') $update[$field] = $shippingInput[$field];
+        }
+        return self::updateOrder($tenantId, $customerId, $update, $dryRun);
     }
 
     private static function placeOrder(string $tenantId, array $input, bool $dryRun = false): array
@@ -827,10 +872,18 @@ final class AgentToolExecutor
         $key = substr(preg_replace('/[^A-Za-z0-9_.:-]/', '', (string) ($input['idempotency_key'] ?? '')) ?? '', 0, 96);
         if ($key === '') throw new InvalidArgumentException('idempotency_key is required');
         if (!$dryRun) {
-            $existing = Database::fetchOne('SELECT id, customer_id, COALESCE(order_number, external_order_id) AS external_order_id, amount, total_amount, currency_code FROM customer_orders WHERE tenant_id = :t AND idempotency_key = :k', ['t' => $tenantId, 'k' => $key]);
+            $existing = Database::fetchOne('SELECT id, customer_id, COALESCE(order_number, external_order_id) AS external_order_id, amount, subtotal, shipping_cost, total_amount, currency_code FROM customer_orders WHERE tenant_id = :t AND idempotency_key = :k', ['t' => $tenantId, 'k' => $key]);
             if ($existing) {
                 $rootOrderId = MamePilotService::syncOrder($tenantId, (string) $existing['id']);
-                return ['order_id' => $existing['id'], 'external_order_id' => $existing['external_order_id'], 'customer_id' => $existing['customer_id'], 'mamepilot_order_id' => $rootOrderId, 'created' => false, 'replayed' => true, 'total_amount' => (float) ($existing['total_amount'] ?? $existing['amount']), 'currency_code' => $existing['currency_code'], 'missing_information' => [], 'clarification_needed' => false];
+                return [
+                    'order_id' => $existing['id'], 'external_order_id' => $existing['external_order_id'],
+                    'customer_id' => $existing['customer_id'], 'mamepilot_order_id' => $rootOrderId,
+                    'created' => false, 'updated' => false, 'replayed' => true, 'action' => 'replayed',
+                    'message' => 'This order was already recorded; no duplicate order was created.',
+                    'subtotal' => (float) ($existing['subtotal'] ?? 0), 'shipping_cost' => (float) ($existing['shipping_cost'] ?? 0),
+                    'total_amount' => (float) ($existing['total_amount'] ?? $existing['amount']), 'currency_code' => $existing['currency_code'],
+                    'missing_information' => [], 'clarification_needed' => false,
+                ];
             }
         }
 
@@ -861,8 +914,13 @@ final class AgentToolExecutor
         // Delivery coverage/fees are a separate policy lookup. An absent zone
         // must not block resolving the customer or creating its product order.
         $location = trim((string) ($input['delivery_location'] ?? $input['city'] ?? $input['delivery_address']));
-        $shipping = 0.0;
-        $zoneName = null;
+        $shipping = isset($input['shipping_cost']) ? round((float) $input['shipping_cost'], 2) : 0.0;
+        $zoneName = trim((string) ($input['shipping_zone'] ?? '')) ?: null;
+        if ($shipping > 0 && !self::verifiedShippingFee($tenantId, $shipping, $input)) {
+            throw new InvalidArgumentException('Shipping cost does not match verified tenant delivery information');
+        }
+        $shippingInput = array_intersect_key($input, array_flip(['shipping_cost', 'shipping_zone', 'shipping_policy_source_id', 'shipping_policy_quote']));
+        if (array_key_exists('shipping_cost', $shippingInput)) $shippingInput['shipping_cost'] = $shipping;
 
         $profile = Database::fetchOne('SELECT time_zone FROM business_profiles WHERE tenant_id = :t', ['t' => $tenantId]);
         $timezone = trim((string) ($profile['time_zone'] ?? '')) ?: (string) (Database::scalar('SELECT timezone FROM tenants WHERE id = :t', ['t' => $tenantId]) ?: 'UTC');
@@ -874,7 +932,7 @@ final class AgentToolExecutor
             'channel' => (string) ($input['channel'] ?? ''), 'language' => (string) ($input['language'] ?? ''),
         ];
         if (array_key_exists('city', $input)) $customerInput['city'] = (string) $input['city'];
-        $order = Database::transaction(static function () use ($tenantId, $customerInput, $items, $subtotal, $shipping, $zoneName, $orderedAt, $timezone, $key, $dryRun): array {
+        $order = Database::transaction(static function () use ($tenantId, $customerInput, $items, $subtotal, $shipping, $zoneName, $orderedAt, $timezone, $key, $dryRun, $shippingInput, $input): array {
             $customer = self::upsertCustomer($tenantId, $customerInput, $dryRun, false);
             if (!empty($customer['clarification_needed']) || !is_string($customer['customer_id'] ?? null) || $customer['customer_id'] === '') {
                 return ['customer' => $customer, 'order' => null];
@@ -886,8 +944,16 @@ final class AgentToolExecutor
                     'order' => ['order_id' => null, 'created' => false, 'missing_information' => ['delivery_address'], 'clarification_needed' => true],
                 ];
             }
-            $appended = self::appendToExistingOrder($tenantId, (string) $customer['customer_id'], $items, $key, $dryRun);
-            if ($appended !== null) return ['customer' => $customer, 'order' => $appended, 'updated' => true];
+            $edited = self::editExistingOrder(
+                $tenantId,
+                (string) $customer['customer_id'],
+                $items,
+                $key,
+                $dryRun,
+                $shippingInput,
+                trim((string) ($input['order_reference'] ?? '')) ?: null
+            );
+            if ($edited !== null) return ['customer' => $customer, 'order' => $edited, 'updated' => true];
             $created = self::createOrder($tenantId, [
                 'customer_id' => (string) $customer['customer_id'],
                 'items' => $items,
@@ -898,6 +964,8 @@ final class AgentToolExecutor
                 'ordered_at' => $orderedAt,
                 'timezone' => $timezone,
                 'shipping_zone' => $zoneName,
+                'shipping_policy_source_id' => $input['shipping_policy_source_id'] ?? null,
+                'shipping_policy_quote' => $input['shipping_policy_quote'] ?? null,
                 'idempotency_key' => $key,
             ], $dryRun, false);
             return ['customer' => $customer, 'order' => $created];
@@ -912,6 +980,8 @@ final class AgentToolExecutor
             'missing_information' => (array) ($created['missing_information'] ?? []),
         ];
         if (!empty($order['updated'])) {
+            $replayed = (bool) ($created['replayed'] ?? false);
+            $simulated = (bool) ($created['simulated'] ?? false);
             return [
                 'order_id' => $created['order_id'] ?? null,
                 'external_order_id' => $created['external_order_id'] ?? null,
@@ -919,8 +989,15 @@ final class AgentToolExecutor
                 'mamepilot_order_id' => $created['mamepilot_order_id'] ?? null,
                 'customer_created' => (bool) ($order['customer']['created'] ?? false),
                 'created' => false,
-                'updated' => true,
-                'replayed' => (bool) ($created['replayed'] ?? false),
+                'updated' => !$replayed && !$simulated,
+                'replayed' => $replayed,
+                'action' => $replayed ? 'replayed' : ($simulated ? 'simulated' : 'updated'),
+                'message' => $replayed
+                    ? 'This order update was already recorded; no duplicate change was applied.'
+                    : ($simulated ? 'Order edit preview completed without writing data.' : 'The existing order was updated with the requested items and delivery charge.'),
+                'subtotal' => (float) ($created['subtotal'] ?? $subtotal),
+                'shipping_cost' => (float) ($created['shipping_cost'] ?? $shipping),
+                'shipping_zone' => $created['shipping_zone'] ?? $zoneName,
                 'total_amount' => (float) ($created['total_amount'] ?? 0),
                 'currency_code' => $created['currency_code'] ?? $currency,
                 'missing_information' => [],
@@ -930,11 +1007,20 @@ final class AgentToolExecutor
         if (empty($created['order_id'])) throw new RuntimeException('The backend did not return a valid order result');
         $mamePilotOrderId = null;
         if (!$dryRun && empty($created['simulated'])) $mamePilotOrderId = MamePilotService::syncOrder($tenantId, (string) $created['order_id']);
+        $replayed = (bool) ($created['replayed'] ?? false);
+        $action = !empty($created['simulated']) ? 'simulated' : ($replayed ? 'replayed' : (!empty($created['created']) ? 'created' : 'updated'));
         return [
             'order_id' => $created['order_id'], 'external_order_id' => $created['external_order_id'] ?? null,
             'customer_id' => $order['customer']['customer_id'], 'mamepilot_order_id' => $mamePilotOrderId,
             'customer_created' => (bool) ($order['customer']['created'] ?? false),
-            'created' => (bool) ($created['created'] ?? false), 'replayed' => (bool) ($created['replayed'] ?? false),
+            'created' => (bool) ($created['created'] ?? false), 'updated' => $action === 'updated', 'replayed' => $replayed,
+            'action' => $action,
+            'message' => match ($action) {
+                'created' => 'A new order was created successfully.',
+                'updated' => 'The existing order was updated successfully.',
+                'replayed' => 'This order was already recorded; no duplicate order was created.',
+                default => 'Order preview completed without writing data.',
+            },
             'subtotal' => $subtotal, 'shipping_cost' => $shipping, 'shipping_zone' => $zoneName,
             'delivery_location' => $location, 'total_amount' => (float) ($created['total_amount'] ?? round($subtotal + $shipping, 2)),
             'currency_code' => $created['currency_code'] ?? $currency,
@@ -985,7 +1071,7 @@ final class AgentToolExecutor
 
     private static function validateOrderUpdateInput(array $input): array
     {
-        $allowed = ['order_reference', 'customer_name', 'customer_phone', 'customer_email', 'delivery_address', 'items_to_add', 'shipping_cost', 'shipping_zone', 'shipping_policy_source_id', 'shipping_policy_quote', 'idempotency_key'];
+        $allowed = ['order_reference', 'customer_name', 'customer_phone', 'customer_email', 'delivery_address', 'items', 'items_to_add', 'shipping_cost', 'shipping_zone', 'shipping_policy_source_id', 'shipping_policy_quote', 'idempotency_key'];
         $out = array_intersect_key($input, array_fill_keys($allowed, true));
         foreach (['order_reference' => 100, 'customer_name' => 160, 'customer_phone' => 32, 'customer_email' => 160, 'delivery_address' => 1000, 'idempotency_key' => 96, 'shipping_zone' => 120, 'shipping_policy_source_id' => 100, 'shipping_policy_quote' => 500] as $field => $max) {
             if (isset($out[$field]) && (!is_string($out[$field]) || trim($out[$field]) === '' || mb_strlen(trim($out[$field])) > $max)) throw new InvalidArgumentException("{$field} is invalid");
@@ -994,13 +1080,19 @@ final class AgentToolExecutor
         if (!isset($out['order_reference'], $out['idempotency_key'])) throw new InvalidArgumentException('order_reference and idempotency_key are required');
         if (isset($out['customer_email']) && !filter_var($out['customer_email'], FILTER_VALIDATE_EMAIL)) throw new InvalidArgumentException('customer_email is invalid');
         if (isset($out['customer_phone'])) { $digits = self::normalizePhoneDigits($out['customer_phone']); if (strlen($digits) < 7 || strlen($digits) > 15) throw new InvalidArgumentException('customer_phone is invalid'); }
+        if (isset($out['items']) && isset($out['items_to_add'])) throw new InvalidArgumentException('items and items_to_add cannot be used together');
+        if (isset($out['items'])) {
+            if (!is_array($out['items']) || !array_is_list($out['items']) || $out['items'] === [] || count($out['items']) > 20) throw new InvalidArgumentException('items must contain between 1 and 20 products');
+            foreach ($out['items'] as &$line) if (!is_array($line) || !is_string($line['product_id'] ?? null) || trim($line['product_id']) === '' || !is_int($line['quantity'] ?? null) || $line['quantity'] < 1 || $line['quantity'] > 1000) throw new InvalidArgumentException('Each item requires a product ID and quantity from 1 to 1000');
+            unset($line);
+        }
         if (isset($out['items_to_add'])) {
             if (!is_array($out['items_to_add']) || !array_is_list($out['items_to_add']) || count($out['items_to_add']) > 20) throw new InvalidArgumentException('items_to_add must be a bounded list');
             foreach ($out['items_to_add'] as &$line) if (!is_array($line) || !is_string($line['product_id'] ?? null) || trim($line['product_id']) === '' || !is_int($line['quantity'] ?? null) || $line['quantity'] < 1 || $line['quantity'] > 1000) throw new InvalidArgumentException('Each added item requires a product ID and quantity from 1 to 1000');
             unset($line);
         }
         if (isset($out['shipping_cost']) && (!is_numeric($out['shipping_cost']) || (float) $out['shipping_cost'] < 0)) throw new InvalidArgumentException('shipping_cost must be non-negative');
-        if (!array_intersect(array_keys($out), ['customer_name', 'customer_phone', 'customer_email', 'delivery_address', 'items_to_add', 'shipping_cost'])) throw new InvalidArgumentException('At least one explicit change is required');
+        if (!array_intersect(array_keys($out), ['customer_name', 'customer_phone', 'customer_email', 'delivery_address', 'items', 'items_to_add', 'shipping_cost'])) throw new InvalidArgumentException('At least one explicit change is required');
         return $out;
     }
 
@@ -1016,13 +1108,14 @@ final class AgentToolExecutor
         $key = substr(preg_replace('/[^A-Za-z0-9_.:-]/', '', (string) $input['idempotency_key']) ?? '', 0, 96);
         $prior = Database::fetchOne('SELECT changes FROM customer_order_updates WHERE tenant_id = :t AND idempotency_key = :k', ['t' => $tenantId, 'k' => $key]);
         if ($prior) {
-            if ($dryRun) return ['order_id' => $order['id'], 'external_order_id' => $order['order_number'] ?: $order['external_order_id'], 'updated' => false, 'replayed' => true, 'simulated' => true, 'changes' => Database::decodeJson($prior['changes']) ?? [], 'total_amount' => (float) ($order['total_amount'] ?? $order['amount']), 'currency_code' => $order['currency_code'], 'missing_information' => [], 'clarification_needed' => false];
+            if ($dryRun) return ['order_id' => $order['id'], 'external_order_id' => $order['order_number'] ?: $order['external_order_id'], 'updated' => false, 'replayed' => true, 'simulated' => true, 'action' => 'replayed', 'changes' => Database::decodeJson($prior['changes']) ?? [], 'subtotal' => (float) ($order['subtotal'] ?? 0), 'shipping_cost' => (float) ($order['shipping_cost'] ?? 0), 'total_amount' => (float) ($order['total_amount'] ?? $order['amount']), 'currency_code' => $order['currency_code'], 'missing_information' => [], 'clarification_needed' => false];
             MamePilotService::syncCustomer($tenantId, $customerId);
             $mamePilotOrderId = MamePilotService::syncOrder($tenantId, (string) $order['id']);
-            return ['order_id' => $order['id'], 'external_order_id' => $order['order_number'] ?: $order['external_order_id'], 'mamepilot_order_id' => $mamePilotOrderId, 'updated' => true, 'replayed' => true, 'changes' => Database::decodeJson($prior['changes']) ?? [], 'total_amount' => (float) ($order['total_amount'] ?? $order['amount']), 'currency_code' => $order['currency_code'], 'missing_information' => [], 'clarification_needed' => false];
+            return ['order_id' => $order['id'], 'external_order_id' => $order['order_number'] ?: $order['external_order_id'], 'mamepilot_order_id' => $mamePilotOrderId, 'updated' => true, 'replayed' => true, 'action' => 'replayed', 'changes' => Database::decodeJson($prior['changes']) ?? [], 'subtotal' => (float) ($order['subtotal'] ?? 0), 'shipping_cost' => (float) ($order['shipping_cost'] ?? 0), 'total_amount' => (float) ($order['total_amount'] ?? $order['amount']), 'currency_code' => $order['currency_code'], 'missing_information' => [], 'clarification_needed' => false];
         }
         if (!in_array(strtolower((string) $order['status']), ['confirmed', 'pending', 'processing'], true)) throw new RuntimeException('This order cannot be changed in its current status');
-        if ($dryRun) return ['order_id' => $order['id'], 'external_order_id' => $order['order_number'] ?: $order['external_order_id'], 'updated' => false, 'simulated' => true, 'total_amount' => (float) ($order['total_amount'] ?? $order['amount']), 'currency_code' => $order['currency_code'], 'missing_information' => [], 'clarification_needed' => false];
+        if ($dryRun) return ['order_id' => $order['id'], 'external_order_id' => $order['order_number'] ?: $order['external_order_id'], 'updated' => false, 'simulated' => true, 'action' => 'simulated', 'subtotal' => (float) ($order['subtotal'] ?? 0), 'shipping_cost' => (float) ($order['shipping_cost'] ?? 0), 'total_amount' => (float) ($order['total_amount'] ?? $order['amount']), 'currency_code' => $order['currency_code'], 'missing_information' => [], 'clarification_needed' => false];
+        $replaceItems = array_key_exists('items', $input);
         $items = Database::fetchAll('SELECT product_id, product_name_snapshot AS name, quantity, unit_price, currency_code FROM customer_order_items WHERE tenant_id = :t AND order_id = :o', ['t' => $tenantId, 'o' => $order['id']]);
         $legacyLine = null;
         if (!$items && !empty($order['product_id']) && (int) ($order['quantity'] ?? 0) > 0) {
@@ -1030,29 +1123,64 @@ final class AgentToolExecutor
             if ($legacy) { $legacySubtotal = isset($order['subtotal']) ? (float) $order['subtotal'] : max(0, (float) $order['amount'] - (float) ($order['shipping_cost'] ?? 0)); $legacyLine = ['product_id' => $legacy['id'], 'name' => $legacy['name'], 'quantity' => (int) $order['quantity'], 'unit_price' => $legacySubtotal / max(1, (int) $order['quantity']), 'currency_code' => $order['currency_code'] ?: $legacy['currency']]; $items[] = $legacyLine; }
         }
         $added = [];
-        foreach ((array) ($input['items_to_add'] ?? []) as $line) {
-            $product = MamePilotService::catalogueProducts($tenantId, [(string) $line['product_id']])[0] ?? null;
-            if (!$product) throw new RuntimeException('An added product is not active in this tenant catalog');
-            if (!empty($order['currency_code']) && strcasecmp((string) $order['currency_code'], (string) $product['currency']) !== 0) throw new RuntimeException('Added product currency does not match the order currency');
-            $unit = !empty($product['mamepilot_product_id']) ? (float) $product['price'] : ($product['discounted_price'] !== null && (float) $product['discounted_price'] > 0 ? (float) $product['discounted_price'] : (float) $product['price']);
-            if ($unit <= 0) throw new RuntimeException('Added product has no verified current price');
-            $newLine = ['product_id' => $product['id'], 'name' => $product['name'], 'quantity' => $line['quantity'], 'unit_price' => $unit, 'currency_code' => $product['currency']];
-            $items[] = $newLine; $added[] = $newLine;
+        if ($replaceItems) {
+            $quantities = [];
+            foreach ((array) $input['items'] as $line) {
+                $id = (string) $line['product_id'];
+                $quantities[$id] = ($quantities[$id] ?? 0) + (int) $line['quantity'];
+                if ($quantities[$id] > 1000) throw new InvalidArgumentException('Combined product quantity exceeds 1000');
+            }
+            $products = [];
+            foreach ($quantities as $productId => $quantity) {
+                $product = MamePilotService::catalogueProducts($tenantId, [$productId])[0] ?? null;
+                if (!$product || empty($product['is_active'])) throw new RuntimeException('An order product is not available in this tenant catalog');
+                if (!is_numeric($product['stock_count'] ?? null) || (int) $product['stock_count'] < $quantity) throw new RuntimeException('Insufficient stock for ' . (string) $product['name']);
+                if (!empty($order['currency_code']) && strcasecmp((string) $order['currency_code'], (string) $product['currency']) !== 0) throw new RuntimeException('Order product currency does not match the order currency');
+                $products[$productId] = $product;
+            }
+            $pricing = self::calculatePlaceOrderAmounts($products, $quantities);
+            $items = [];
+            foreach ($quantities as $productId => $quantity) {
+                $product = $products[$productId];
+                $unit = !empty($product['mamepilot_product_id'])
+                    ? (float) $product['price']
+                    : ((float) ($product['discounted_price'] ?? 0) > 0 ? (float) $product['discounted_price'] : (float) $product['price']);
+                $items[] = ['product_id' => $product['id'], 'name' => $product['name'], 'quantity' => $quantity, 'unit_price' => $unit, 'currency_code' => $product['currency']];
+            }
+            $subtotal = (float) $pricing['subtotal'];
+        } else {
+            foreach ((array) ($input['items_to_add'] ?? []) as $line) {
+                $product = MamePilotService::catalogueProducts($tenantId, [(string) $line['product_id']])[0] ?? null;
+                if (!$product) throw new RuntimeException('An added product is not active in this tenant catalog');
+                if (!empty($order['currency_code']) && strcasecmp((string) $order['currency_code'], (string) $product['currency']) !== 0) throw new RuntimeException('Added product currency does not match the order currency');
+                $unit = !empty($product['mamepilot_product_id']) ? (float) $product['price'] : ($product['discounted_price'] !== null && (float) $product['discounted_price'] > 0 ? (float) $product['discounted_price'] : (float) $product['price']);
+                if ($unit <= 0) throw new RuntimeException('Added product has no verified current price');
+                $newLine = ['product_id' => $product['id'], 'name' => $product['name'], 'quantity' => $line['quantity'], 'unit_price' => $unit, 'currency_code' => $product['currency']];
+                $items[] = $newLine; $added[] = $newLine;
+            }
+            if (!$items) throw new RuntimeException('Existing order has no verifiable items');
+            $subtotal = 0.0;
+            foreach ($items as $line) $subtotal += (float) $line['unit_price'] * (int) $line['quantity'];
+            $subtotal = round($subtotal, 2);
         }
-        if (!$items) throw new RuntimeException('Existing order has no verifiable items');
-        $subtotal = 0.0; foreach ($items as $line) $subtotal += (float) $line['unit_price'] * (int) $line['quantity'];
-        $subtotal = round($subtotal, 2); $shipping = isset($input['shipping_cost']) ? round((float) $input['shipping_cost'], 2) : round((float) ($order['shipping_cost'] ?? 0), 2);
+        $shipping = isset($input['shipping_cost']) ? round((float) $input['shipping_cost'], 2) : round((float) ($order['shipping_cost'] ?? 0), 2);
         if (isset($input['shipping_cost']) && !self::verifiedShippingFee($tenantId, $shipping, $input)) throw new RuntimeException('Shipping cost does not match verified tenant delivery information');
         $total = round($subtotal + $shipping, 2); $auditChanges = [];
         if (isset($input['customer_name'])) $auditChanges['customer_name'] = $input['customer_name'];
         if (isset($input['customer_phone'])) $auditChanges['customer_phone'] = self::maskPhone($input['customer_phone']);
         if (isset($input['customer_email'])) $auditChanges['customer_email'] = '[email redacted]';
         if (isset($input['delivery_address'])) $auditChanges['delivery_address'] = '[address updated]';
+        if ($replaceItems) $auditChanges['items_replaced'] = array_map(static fn($line) => ['product_id' => $line['product_id'], 'quantity' => $line['quantity']], $items);
         if ($added) $auditChanges['items_added'] = array_map(static fn($line) => ['product_id' => $line['product_id'], 'quantity' => $line['quantity']], $added);
         if (isset($input['shipping_cost'])) $auditChanges['shipping_cost'] = $shipping;
-        Database::transaction(static function () use ($tenantId, $customerId, $order, $input, $items, $legacyLine, $added, $subtotal, $shipping, $total, $key, $auditChanges): void {
-            if ($legacyLine) self::insertOrderLine($tenantId, (string) $order['id'], ['id' => $legacyLine['product_id'], 'name' => $legacyLine['name'], 'currency' => $legacyLine['currency_code']], (int) $legacyLine['quantity'], (float) $legacyLine['unit_price']);
-            foreach ($added as $line) self::insertOrderLine($tenantId, (string) $order['id'], ['id' => $line['product_id'], 'name' => $line['name'], 'currency' => $line['currency_code']], (int) $line['quantity'], (float) $line['unit_price']);
+        Database::transaction(static function () use ($tenantId, $customerId, $order, $input, $items, $legacyLine, $added, $replaceItems, $subtotal, $shipping, $total, $key, $auditChanges): void {
+            if ($replaceItems) {
+                Database::delete('customer_order_items', 'tenant_id = :t AND order_id = :o', ['t' => $tenantId, 'o' => $order['id']]);
+                foreach ($items as $line) self::insertOrderLine($tenantId, (string) $order['id'], ['id' => $line['product_id'], 'name' => $line['name'], 'currency' => $line['currency_code']], (int) $line['quantity'], (float) $line['unit_price']);
+            } else {
+                if ($legacyLine) self::insertOrderLine($tenantId, (string) $order['id'], ['id' => $legacyLine['product_id'], 'name' => $legacyLine['name'], 'currency' => $legacyLine['currency_code']], (int) $legacyLine['quantity'], (float) $legacyLine['unit_price']);
+                foreach ($added as $line) self::insertOrderLine($tenantId, (string) $order['id'], ['id' => $line['product_id'], 'name' => $line['name'], 'currency' => $line['currency_code']], (int) $line['quantity'], (float) $line['unit_price']);
+            }
             $customerPatch = [];
             if (isset($input['customer_name'])) $customerPatch['name'] = $input['customer_name'];
             if (isset($input['customer_email'])) $customerPatch['email'] = $input['customer_email'];
@@ -1062,12 +1190,14 @@ final class AgentToolExecutor
             Database::run('UPDATE customers SET total_spent = total_spent + :delta WHERE tenant_id = :t AND id = :c', ['delta' => $total - (float) ($order['total_amount'] ?? $order['amount']), 't' => $tenantId, 'c' => $customerId]);
             $address = $input['delivery_address'] ?? $order['delivery_address'];
             $description = implode(', ', array_map(static fn($line) => (int) $line['quantity'] . ' x ' . $line['name'], $items));
-            Database::update('customer_orders', ['items' => mb_substr($description, 0, 255), 'quantity' => array_sum(array_map(static fn($line) => (int) $line['quantity'], $items)), 'subtotal' => $subtotal, 'shipping_cost' => $shipping, 'total_amount' => $total, 'amount' => $total, 'delivery_address' => $address], 'id = :o AND tenant_id = :t AND customer_id = :c', ['o' => $order['id'], 't' => $tenantId, 'c' => $customerId]);
+            $orderPatch = ['items' => mb_substr($description, 0, 255), 'quantity' => array_sum(array_map(static fn($line) => (int) $line['quantity'], $items)), 'subtotal' => $subtotal, 'shipping_cost' => $shipping, 'total_amount' => $total, 'amount' => $total, 'delivery_address' => $address];
+            if ($replaceItems) $orderPatch['product_id'] = $items[0]['product_id'];
+            Database::update('customer_orders', $orderPatch, 'id = :o AND tenant_id = :t AND customer_id = :c', ['o' => $order['id'], 't' => $tenantId, 'c' => $customerId]);
             Database::insert('customer_order_updates', ['id' => Util::id('ou'), 'tenant_id' => $tenantId, 'order_id' => $order['id'], 'idempotency_key' => $key, 'changes' => Database::json($auditChanges), 'created_at' => Database::now()]);
         });
         MamePilotService::syncCustomer($tenantId, $customerId);
         $mamePilotOrderId = MamePilotService::syncOrder($tenantId, (string) $order['id']);
-        return ['order_id' => $order['id'], 'external_order_id' => $order['order_number'] ?: $order['external_order_id'], 'mamepilot_order_id' => $mamePilotOrderId, 'updated' => true, 'changes' => $auditChanges, 'total_amount' => $total, 'currency_code' => $order['currency_code'], 'missing_information' => [], 'clarification_needed' => false];
+        return ['order_id' => $order['id'], 'external_order_id' => $order['order_number'] ?: $order['external_order_id'], 'mamepilot_order_id' => $mamePilotOrderId, 'updated' => true, 'action' => 'updated', 'changes' => $auditChanges, 'subtotal' => $subtotal, 'shipping_cost' => $shipping, 'total_amount' => $total, 'currency_code' => $order['currency_code'], 'missing_information' => [], 'clarification_needed' => false];
     }
 
     private static function lockTenantNumbering(string $tenantId): void
@@ -1356,7 +1486,7 @@ final class AgentToolExecutor
         return ['options' => $options, 'policyEvidence' => $policyEvidence, 'location' => mb_substr($location, 0, 120), 'lookupMode' => $exactRows ? 'direct_zone_match' : 'policy_zone_candidates', 'source' => ['tables' => ['delivery_zones', 'business_policies', 'faqs']]];
     }
 
-    private static function attachments(string $tenantId, string $conversationId, array $attachmentIds = []): array
+    public static function attachmentMetadata(string $tenantId, string $conversationId, array $attachmentIds = []): array
     {
         $limit = max(1, min(20, (int) (AgentRegistry::get('attachment_understanding')['settings']['maxAttachments'] ?? 10)));
         $attachmentIds = array_slice(array_values(array_unique(array_filter($attachmentIds, 'is_string'))), 0, $limit);
@@ -1382,7 +1512,7 @@ final class AgentToolExecutor
     /** Resolve only explicitly selected, tenant/conversation-owned files for the specialist model call. */
     public static function attachmentMedia(string $tenantId, string $conversationId, array $attachmentIds): array
     {
-        $metadata = self::attachments($tenantId, $conversationId, $attachmentIds)['attachments'];
+        $metadata = self::attachmentMetadata($tenantId, $conversationId, $attachmentIds)['attachments'];
         $out = [];
         foreach ($metadata as $item) {
             $row = Database::fetchOne('SELECT url, name, size FROM message_attachments WHERE id = :id AND tenant_id = :t', ['id' => $item['id'], 't' => $tenantId]);

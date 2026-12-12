@@ -151,18 +151,8 @@ final class AgentPlaygroundJobService
                 $questionParts = [];
                 foreach ($turns as $index => $turn) $questionParts[] = 'Customer message ' . ($index + 1) . ":\n" . trim((string) ($turn['text'] ?? ''));
                 $question = mb_substr(implode("\n\n", $questionParts), 0, 16000);
-                $history = [];
                 $firstId = (string) ($turns[0]['id'] ?? '');
-                foreach ($state['messages'] as $message) {
-                    if (($message['id'] ?? '') === $firstId) break;
-                    if (
-                        ($message['role'] ?? '') === 'assistant'
-                        && is_array($message['result'] ?? null)
-                        && (isset($message['result']['orchestration']) || isset($message['result']['specialistOutputs']))
-                    ) continue;
-                    if (in_array($message['role'] ?? '', ['user', 'assistant'], true) && trim((string) ($message['text'] ?? '')) !== '') $history[] = ['role' => ($message['role'] ?? '') === 'assistant' ? 'assistant' : 'user', 'text' => (string) $message['text']];
-                }
-                $history = array_slice($history, -5);
+                $history = self::priorTurnHistory((array) $state['messages'], $firstId);
                 $attachmentIds = [];
                 foreach ($turns as $turn) foreach ((array) ($turn['attachments'] ?? []) as $attachment) if (is_string($attachment['id'] ?? null)) $attachmentIds[] = $attachment['id'];
                 $attachmentIds = array_values(array_unique($attachmentIds));
@@ -386,6 +376,20 @@ final class AgentPlaygroundJobService
             'reportedCacheWriteInputTokens' => 0, 'estimatedCacheWriteInputTokens' => 0,
             'cacheWriteUnknownCalls' => 0, 'estimatedReusablePrefixTokens' => 0,
         ];
+    }
+
+    /** Preserve rendered dialogue while excluding orchestration metadata and tool traces. */
+    private static function priorTurnHistory(array $messages, string $firstMessageId): array
+    {
+        $history = [];
+        foreach ($messages as $message) {
+            if (($message['id'] ?? '') === $firstMessageId) break;
+            if (!in_array($message['role'] ?? '', ['user', 'assistant'], true)) continue;
+            $text = trim((string) ($message['text'] ?? ''));
+            if ($text === '') continue;
+            $history[] = ['role' => ($message['role'] ?? '') === 'assistant' ? 'assistant' : 'user', 'text' => $text];
+        }
+        return array_slice($history, -5);
     }
 
     private static function accumulateTokenUsage(array &$totals, array $event): void

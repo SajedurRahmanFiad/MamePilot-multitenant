@@ -63,6 +63,42 @@ function isLegacyPlaygroundReply(message: ChatMessage): boolean {
     && message.result.specialistOutputs.length > 0;
 }
 
+interface ModelCallOutputView { text: string; toolCalls: Array<{ name: string; arguments: unknown; argumentsError: boolean }> }
+
+function modelCallOutput(event: ActivityEvent): ModelCallOutputView | null {
+  if (event.stage !== 'model_call' || !event.output || typeof event.output !== 'object' || Array.isArray(event.output)) return null;
+  const output = event.output as { text?: unknown; toolCalls?: unknown };
+  const text = typeof output.text === 'string' ? output.text.trim() : '';
+  const toolCalls: ModelCallOutputView['toolCalls'] = [];
+  if (Array.isArray(output.toolCalls)) {
+    for (const raw of output.toolCalls) {
+      if (!raw || typeof raw !== 'object') continue;
+      const call = raw as { name?: unknown; arguments?: unknown; argumentsError?: unknown };
+      const name = typeof call.name === 'string' ? call.name : '';
+      if (name) toolCalls.push({ name, arguments: call.arguments, argumentsError: Boolean(call.argumentsError) });
+    }
+  }
+  return text || toolCalls.length ? { text, toolCalls } : null;
+}
+
+const ModelCallOutput: React.FC<{ event: ActivityEvent }> = ({ event }) => {
+  const output = modelCallOutput(event);
+  if (!output) return null;
+  return (
+    <div className="mt-1 rounded-lg border border-violet-100 bg-white px-2 py-1.5 text-slate-700">
+      <div className="text-[9px] font-semibold uppercase tracking-wide text-violet-700">Model output</div>
+      {output.text && <p className="mt-0.5 whitespace-pre-wrap break-words">{output.text}</p>}
+      {output.toolCalls.length > 0 && <div className="mt-1 space-y-1">
+        {output.toolCalls.map((call, index) => <div key={`${call.name}-${index}`} className="rounded bg-violet-50 px-1.5 py-1 text-violet-900">
+          <span className="font-semibold">Requested {call.name}</span>
+          {call.argumentsError && <span className="ml-1 text-rose-700">invalid arguments</span>}
+          <pre className="mt-0.5 max-h-40 overflow-auto whitespace-pre-wrap break-words text-[9px]">{JSON.stringify(call.arguments ?? {}, null, 2)}</pre>
+        </div>)}
+      </div>}
+    </div>
+  );
+};
+
 function savedConversationId(): string {
   try { return window.localStorage.getItem(PLAYGROUND_CONVERSATION_KEY) ?? ''; } catch { return ''; }
 }
@@ -343,6 +379,7 @@ export const AgentPlaygroundPage: React.FC = () => {
                     <span className="absolute -left-[17px] top-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-white text-indigo-600">{event.status === 'failed' || event.status === 'fallback' ? <CircleAlert className="h-3 w-3 text-rose-600" /> : event.status === 'completed' ? <Check className="h-3 w-3" /> : <LoaderCircle className="h-3 w-3 animate-spin" />}</span>
                     <div className="flex flex-wrap items-center gap-1.5"><strong>{activityAgentLabel(event)}</strong>{(event.toolName || event.tool) && <><ChevronRight className="h-3 w-3 text-slate-400" /><span>{event.toolName || event.tool}</span></>}{event.modelId && <span className="rounded bg-white/80 px-1.5 py-0.5 text-slate-500">{event.modelId}</span>}{event.iteration && <span className="rounded bg-violet-100 px-1.5 py-0.5 text-violet-700">step {event.iteration}</span>}{event.attempt && <span className="rounded bg-violet-100 px-1.5 py-0.5 text-violet-700">attempt {event.attempt}/{event.maxAttempts ?? 3}</span>}{event.tokenUsage && <span className="rounded bg-sky-100 px-1.5 py-0.5 text-sky-800">In: {event.tokenUsage.inputTokens ?? 'unavailable'} ({event.tokenUsage.inputSource}) · Out: {event.tokenUsage.outputTokens ?? 'unavailable'} ({event.tokenUsage.outputSource}) · Cache read: {event.tokenUsage.cachedInputTokens ?? 'not reported'} ({event.tokenUsage.cachedInputSource ?? 'unavailable'}) · Cache write: {event.tokenUsage.cacheWriteInputTokens ?? 'not reported'} ({event.tokenUsage.cacheWriteInputSource ?? 'unavailable'}){event.tokenUsage.estimatedReusablePrefixTokens != null ? ` · Reusable prefix estimate: ~${event.tokenUsage.estimatedReusablePrefixTokens.toLocaleString()} (${event.tokenUsage.cacheEstimateConfidence ?? 'estimate'})` : ''}{event.tokenUsage.cachedInputTokens != null && event.tokenUsage.inputTokens != null && event.tokenUsage.inputTokens > 0 ? ` · reported read share ${((event.tokenUsage.cachedInputTokens / event.tokenUsage.inputTokens) * 100).toFixed(1)}%` : ''}</span>}{(event.stage === 'tool' || event.stage === 'tool_execution') && !event.tokenUsage && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-500">No model tokens</span>}<span className={`rounded px-1.5 py-0.5 ${event.status === 'failed' ? 'bg-rose-100 text-rose-700' : event.status === 'completed' ? 'bg-emerald-100 text-emerald-700' : event.status === 'fallback' ? 'bg-orange-100 text-orange-700' : 'bg-amber-100 text-amber-700'}`}>{event.status ?? 'info'}</span></div>
                     <p className="mt-0.5">{event.message ?? 'Processing.'}{event.availableTools?.length ? ` Tools offered: ${event.availableTools.join(', ')}.` : ''}{event.productQuery ? ` Normalized product query: ${event.productQuery}.` : ''}{event.location ? ` Location passed: ${event.location}.` : ''}{event.toolResults !== undefined ? ` Tool results received: ${event.toolResults}.` : ''}</p>
+                    <ModelCallOutput event={event} />
                     {event.tokenUsageSummary && <div className="mt-1 flex flex-wrap gap-1.5"><span className="rounded bg-sky-100 px-1.5 py-0.5 text-sky-800">Total input: {event.tokenUsageSummary.inputTokens.toLocaleString()}</span><span className="rounded bg-sky-100 px-1.5 py-0.5 text-sky-800">Total output: {event.tokenUsageSummary.outputTokens.toLocaleString()}</span><span className="rounded bg-emerald-100 px-1.5 py-0.5 text-emerald-800">Provider cache reads: {(event.tokenUsageSummary.reportedCachedInputTokens ?? event.tokenUsageSummary.cachedInputTokens ?? 0).toLocaleString()} reported</span><span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-800">Provider cache writes: {(event.tokenUsageSummary.reportedCacheWriteInputTokens ?? 0).toLocaleString()} reported</span><span className="rounded bg-amber-100 px-1.5 py-0.5 text-amber-900">Estimated reusable prompt prefix: ~{(event.tokenUsageSummary.estimatedReusablePrefixTokens ?? event.tokenUsageSummary.estimatedCachedInputTokens ?? 0).toLocaleString()} tokens (not a provider-confirmed cache hit)</span>{(event.tokenUsageSummary.cachedInputUnknownCalls ?? 0) > 0 && <span className="rounded bg-white/80 px-1.5 py-0.5 text-slate-600">Read data omitted by {event.tokenUsageSummary.cachedInputUnknownCalls} call(s)</span>}<span className="rounded bg-white/80 px-1.5 py-0.5 text-slate-600">{event.tokenUsageSummary.apiCalls} model API attempts</span></div>}
                     {(event.input !== undefined || event.request !== undefined || event.inputKeys?.length || event.resultSummary || event.output !== undefined || event.evidenceGaps?.length || event.error) && <div className="mt-1 space-y-1.5 rounded-lg bg-white/80 px-2 py-1.5 text-slate-500">
                       {event.inputKeys?.length ? <div>Input fields: {event.inputKeys.join(', ')}</div> : null}

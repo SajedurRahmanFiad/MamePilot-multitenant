@@ -115,7 +115,6 @@ final class ConversationAgentOrchestrator
                 $plans[] = $task + ['tool' => 'list_customer_orders', 'input' => $identityInput];
             } elseif ($agent === 'delivery') $plans[] = $task + ['tool' => 'lookup_delivery_options', 'input' => ['location' => $taskInput['location'] ?? (string) ($customer['city'] ?? ''), 'orderContext' => $taskInput['orderContext'] ?? null]];
             elseif ($agent === 'business_settings') $plans[] = $task + ['tool' => 'get_business_settings', 'input' => []];
-            elseif ($agent === 'attachment_understanding' && $turnAttachments) $plans[] = $task + ['tool' => 'inspect_attachment', 'input' => ['attachmentIds' => array_values(array_intersect((array) ($taskInput['attachmentIds'] ?? []), array_column($turnAttachments, 'id')))]];
         }
 
         $toolResults = [];
@@ -189,9 +188,6 @@ final class ConversationAgentOrchestrator
                 if ($plan['tool'] === 'list_customer_orders' && !empty($data['orders'])) {
                     $title = 'Customer order history';
                     $sourceRows[] = ['id' => null, 'title' => $title, 'text' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'score' => 0.9, 'sourceType' => 'business_data'];
-                }
-                if ($plan['tool'] === 'inspect_attachment' && !empty($data['attachments'])) {
-                    $sourceRows[] = ['id' => null, 'title' => 'Attachment observations', 'text' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'score' => 0.8, 'sourceType' => 'attachment'];
                 }
                 if ($plan['tool'] === 'get_business_settings' && (!empty($data['profile']) || !empty($data['service']))) {
                     $sourceRows[] = ['id' => null, 'title' => 'Business and support settings', 'text' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'score' => 0.9, 'sourceType' => 'business_settings'];
@@ -301,7 +297,7 @@ final class ConversationAgentOrchestrator
             $media = [];
             if ($agentId === 'attachment_understanding') {
                 $selectedIds = [];
-                foreach ($agentTasks as $agentTask) if (($agentTask['tool'] ?? '') === 'inspect_attachment') $selectedIds = array_merge($selectedIds, (array) ($agentTask['input']['attachmentIds'] ?? []));
+                foreach ($agentTasks as $agentTask) $selectedIds = array_merge($selectedIds, (array) ($agentTask['input']['attachmentIds'] ?? []));
                 $media = AgentToolExecutor::attachmentMedia($tenantId, $conversation['id'], array_values(array_unique($selectedIds)));
                 $availableIds = array_fill_keys(array_column($media, 'id'), true);
                 $agentInput['mediaAvailability'] = array_map(static fn($id) => ['attachmentId' => $id, 'contentProvided' => isset($availableIds[$id])], array_values(array_unique($selectedIds)));

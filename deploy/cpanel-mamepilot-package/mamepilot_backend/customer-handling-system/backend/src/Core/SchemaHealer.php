@@ -30,7 +30,7 @@ final class SchemaHealer
             $pdo = Database::pdo();
             self::ensureStateTable($pdo);
 
-            $hash = hash('sha256', Database::driver() . '|' . self::schemaFile() . '|shared-primary-prompt-v2');
+            $hash = hash('sha256', Database::driver() . '|' . self::schemaFile());
             $state = Database::fetchOne('SELECT * FROM schema_state WHERE id = 1');
             if (
                 !$force && $state && $state['state_hash'] === $hash
@@ -40,7 +40,6 @@ final class SchemaHealer
             }
 
             $report = self::heal($pdo);
-            self::ensureSharedPrimaryPrompt($report);
             Database::run(
                 $state
                     ? 'UPDATE schema_state SET state_hash = :h, healed_at = :t, checked_at = :t2, report = :r WHERE id = 1'
@@ -50,27 +49,6 @@ final class SchemaHealer
             self::$healedThisRequest = true;
         } finally {
             self::$healingNow = false;
-        }
-    }
-
-    /** Move the old generic seed prompt into the editable shared Platform Console configuration. */
-    private static function ensureSharedPrimaryPrompt(array &$report): void
-    {
-        $defaults = RegistryData::globalLayers();
-        foreach ($defaults as $layer) {
-            if (($layer[0] ?? '') !== 'final_generation') continue;
-            $row = Database::fetchOne('SELECT system_prompt, guidance_notes FROM global_pipeline_layers WHERE layer_type = :l', ['l' => 'final_generation']);
-            if (!$row) return;
-            $oldPrompt = 'You are the brand support agent. Reply in the customer language, ground in retrieved knowledge, follow policy.';
-            $oldGuidance = 'Escalate on low confidence. Never invent prices.';
-            $changes = [];
-            if (trim((string) ($row['system_prompt'] ?? '')) === '' || trim((string) $row['system_prompt']) === $oldPrompt) $changes['system_prompt'] = $layer[9];
-            if (trim((string) ($row['guidance_notes'] ?? '')) === '' || trim((string) $row['guidance_notes']) === $oldGuidance) $changes['guidance_notes'] = $layer[10];
-            if ($changes) {
-                Database::update('global_pipeline_layers', $changes, 'layer_type = :l', ['l' => 'final_generation']);
-                $report[] = 'populated shared Primary Agent instructions in Platform Console';
-            }
-            return;
         }
     }
 

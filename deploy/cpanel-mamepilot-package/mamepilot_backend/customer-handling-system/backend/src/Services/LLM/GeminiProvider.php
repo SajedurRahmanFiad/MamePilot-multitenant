@@ -43,9 +43,16 @@ final class GeminiProvider implements ConcurrentLLMProvider
                 if (trim((string) ($m['content'] ?? '')) !== '') $parts[] = ['text' => (string) $m['content']];
                 foreach ($m['toolCalls'] as $call) {
                     if (!is_array($call)) continue;
+                    $arguments = is_array($call['arguments'] ?? null) ? $call['arguments'] : [];
+                    if ($arguments !== [] && array_is_list($arguments)) {
+                        throw new InvalidArgumentException('Gemini function-call arguments must be an object.');
+                    }
                     $functionCall = [
                         'name' => (string) ($call['name'] ?? ''),
-                        'args' => (array) ($call['arguments'] ?? []),
+                        // Gemini's FunctionCall.args is a Struct. Casting the
+                        // empty PHP array to object is essential: [] is a JSON
+                        // list and Gemini rejects it where it expects {}.
+                        'args' => (object) $arguments,
                     ];
                     $providerCallId = $call['providerCallId'] ?? null;
                     if (is_string($providerCallId) && $providerCallId !== '') $functionCall['id'] = $providerCallId;

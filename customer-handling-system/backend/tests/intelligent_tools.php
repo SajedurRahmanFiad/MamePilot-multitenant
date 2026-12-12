@@ -45,7 +45,7 @@ namespace {
     {
         public static function discoveryProductCandidates(string $tenantId, string $query): array
         {
-            return ['searchMode' => 'semantic'];
+            return $GLOBALS['intelligent_tool_retrieval'] ?? ['searchMode' => 'semantic'];
         }
 
         public static function productDetailsByIds(string $tenantId, array $ids): array
@@ -79,8 +79,11 @@ namespace {
 
     final class TenantVectorStore
     {
+        public static bool $failSearch = false;
+
         public static function syncTenantProducts(string $tenantId, array $products): void
         {
+            if (self::$failSearch) throw new RuntimeException('test semantic store unavailable');
         }
 
         public static function searchProductCatalog(string $tenantId, string $query, int $limit): array
@@ -119,6 +122,7 @@ namespace {
     {
         public static array $messages = [];
         public static array $options = [];
+        public static bool $fail = false;
 
         public static function get(string $agentId): array
         {
@@ -136,6 +140,7 @@ namespace {
         ): array {
             self::$messages = $messages;
             self::$options = $options;
+            if (self::$fail) throw new RuntimeException('test ranking provider unavailable');
             $matches = $agentId === 'product_discovery'
                 ? [['productId' => 'product-1', 'relevanceScore' => 0.96, 'reason' => 'Matches the requested grinder.']]
                 : [['candidateKey' => 'candidate_2', 'relevanceScore' => 0.94, 'reason' => 'Requested customer match.']];
@@ -193,6 +198,34 @@ namespace {
     if (str_contains($productPrompt, '+8801712345678') || str_contains($productPrompt, 'buyer@example.com')) throw new RuntimeException('Product discovery sent contact details to the ranking model.');
     if (!str_contains($productPrompt, '[phone redacted]') || !str_contains($productPrompt, '[email redacted]')) throw new RuntimeException('Product discovery did not redact contact details before ranking.');
     if (($productResult['matches'][0]['productId'] ?? '') !== 'product-1') throw new RuntimeException('Product discovery failed to rank the supplied grinder candidate.');
+    if (!str_contains((string) ($productPrompt), 'internal product candidate ranker') || !str_contains((string) ($productPrompt), 'Never omit the matches field')) throw new RuntimeException('Product ranking did not receive its dedicated strict output instructions.');
 
-    echo "Intelligent tool privacy, product discovery, and model assignment checks passed.\n";
+    AgentRegistry::$fail = true;
+    $fallbackEvents = [];
+    $customerFallback = AgentIntelligentToolService::searchCustomers(
+        'tenant-one',
+        'Find Alice Example, phone +8801712345678',
+        'customer-fallback-run',
+        static function (array $event) use (&$fallbackEvents): void { $fallbackEvents[] = $event; },
+    );
+    AgentRegistry::$fail = false;
+    if (($customerFallback['matches'][0]['customerId'] ?? '') !== 'tenant-customer-2') throw new RuntimeException('Customer search did not preserve a strong exact-contact match when its ranking model failed.');
+    if (!in_array('fallback', array_column($fallbackEvents, 'status'), true)) throw new RuntimeException('Customer search did not report its deterministic identity fallback.');
+
+    $GLOBALS['intelligent_tool_retrieval'] = [
+        'searchMode' => 'semantic',
+        'matches' => [['productId' => 'product-1', 'name' => 'Angle Grinder', 'relevanceScore' => 0.8, 'matchReason' => 'Matched catalog terms.']],
+        'product_ids' => ['product-1'],
+        'products' => [['id' => 'product-1', 'name' => 'Angle Grinder']],
+        'candidate_products' => [['productId' => 'product-1']],
+    ];
+    TenantVectorStore::$failSearch = true;
+    $catalogFallback = AgentIntelligentToolService::discoverProducts('tenant-one', 'angle grinder', 'catalog-fallback-run');
+    TenantVectorStore::$failSearch = false;
+    unset($GLOBALS['intelligent_tool_retrieval']);
+    if (($catalogFallback['matches'][0]['productId'] ?? '') !== 'product-1' || ($catalogFallback['rankedBy']['provider'] ?? '') !== 'tenant catalog search fallback') {
+        throw new RuntimeException('Product search did not fall back to tenant-scoped database catalog results when semantic retrieval failed.');
+    }
+
+    echo "Intelligent tool privacy, ranking contracts, product discovery, and tool fallback checks passed.\n";
 }

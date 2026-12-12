@@ -23,5 +23,8 @@ $check(MamePilotService::selectAppendableOrder([
     ['id' => 'courier', 'status' => 'Courier assigned'],
     ['id' => 'picked', 'status' => 'Picked'],
 ]) === null, 'Only Draft or Processing orders may be selected.');
+$check(MamePilotService::statusForExistingOrder(['status' => 'Processing']) === 'Processing', 'Updating an existing Processing order must preserve Processing.');
+$check(MamePilotService::statusForExistingOrder(['status' => 'Draft']) === 'Draft', 'Updating an existing Draft order must preserve Draft.');
+$check(MamePilotService::statusForExistingOrder(null) === 'Draft', 'A new MamePilot order must start in Draft.');
 
 echo "MamePilot order status contract passed.\n";
