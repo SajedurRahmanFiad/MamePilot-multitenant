@@ -66,8 +66,11 @@ final class MigrationManager
             $name = basename($file);
             if (isset($applied[$name])) {
                 $stored = $applied[$name];
-                $currentChecksum = hash_file('sha256', $file);
-                if ($currentChecksum !== false && $stored['checksum'] !== $currentChecksum) {
+                $contents = file_get_contents($file);
+                if ($contents === false) {
+                    throw new RuntimeException("Failed to read migration: {$file}");
+                }
+                if (!self::matchesChecksum($contents, $stored['checksum'])) {
                     throw new RuntimeException("Migration checksum mismatch for {$name}. Applied migrations must not be edited.");
                 }
                 continue;
@@ -86,6 +89,16 @@ final class MigrationManager
         }
 
         return $pending;
+    }
+
+    public static function matchesChecksum(string $contents, string $checksum): bool
+    {
+        if (hash_equals($checksum, hash('sha256', $contents))) return true;
+
+        $lineFeedContents = str_replace(["\r\n", "\r"], "\n", $contents);
+        if (hash_equals($checksum, hash('sha256', $lineFeedContents))) return true;
+
+        return hash_equals($checksum, hash('sha256', str_replace("\n", "\r\n", $lineFeedContents)));
     }
 
     /**
