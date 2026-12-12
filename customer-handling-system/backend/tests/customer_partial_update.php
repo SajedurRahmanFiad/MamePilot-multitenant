@@ -4,12 +4,12 @@ declare(strict_types=1);
 final class Database
 {
     public static array $updates = [];
-    public static int $fetchCount = 0;
+    public static array $lastFetchParams = [];
 
     public static function fetchOne(string $query, array $params = []): ?array
     {
-        self::$fetchCount++;
-        if (self::$fetchCount === 1) {
+        self::$lastFetchParams = $params;
+        if (str_contains($query, 'FROM customers WHERE tenant_id = :t AND phone = :p LIMIT 1')) {
             return [
                 'id' => 'customer-1',
                 'tenant_id' => 'tenant-1',
@@ -24,6 +24,9 @@ final class Database
                 'memory_notes' => null,
                 'tags' => null,
             ];
+        }
+        if (str_contains($query, 'phone_key = :p2')) {
+            return null;
         }
         return [
             'id' => 'customer-1',
@@ -83,14 +86,17 @@ require_once __DIR__ . '/../src/Services/AgentToolExecutor.php';
 
 $method = new ReflectionMethod(AgentToolExecutor::class, 'upsertCustomer');
 $method->setAccessible(true);
-$result = $method->invoke(null, 'tenant-1', ['phone' => '01712345678'], false, true);
+$result = $method->invoke(null, 'tenant-1', ['phone' => '01712345678', 'newPhone' => '01712345679'], false, true);
 
 if (($result['customer_id'] ?? '') !== 'customer-1') throw new RuntimeException('Phone-only customer lookup did not reuse the existing customer.');
 if (array_intersect(['name', 'delivery_address', 'channel', 'email', 'city', 'language', 'memory_notes'], array_keys(Database::$updates)) !== []) {
     throw new RuntimeException('Phone-only input changed a field that was not provided.');
 }
-if (!array_key_exists('phone', Database::$updates) || !array_key_exists('last_active_at', Database::$updates)) {
-    throw new RuntimeException('The supplied phone and activity timestamp were not updated.');
+if ((Database::$updates['phone'] ?? '') !== '01712345679'
+    || (Database::$updates['phone_key'] ?? '') !== '01712345679'
+    || (Database::$updates['external_id'] ?? '') !== 'phone_01712345679'
+    || !array_key_exists('last_active_at', Database::$updates)) {
+    throw new RuntimeException('The replacement phone and identity fields were not updated.');
 }
 
 echo "Customer partial-update contract passed.\n";

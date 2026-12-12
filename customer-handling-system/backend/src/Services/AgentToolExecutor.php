@@ -18,7 +18,7 @@ final class AgentToolExecutor
         'list_customer_orders' => ['label' => 'List customer orders', 'description' => 'Read orders belonging to the current conversation customer.'],
         'lookup_delivery_options' => ['label' => 'Lookup delivery options', 'description' => 'Read configured delivery zones, fees, carriers, and COD availability.'],
         'get_business_settings' => ['label' => 'Get business settings', 'description' => 'Read business identity, public contact, and support hours.'],
-        'upsert_customer' => ['label' => 'Resolve or save customer', 'description' => 'Resolve by tenant-scoped phone identity, then create or update the matching customer with explicitly verified fields. Prefer this for order flows and when a create-only operation reports a duplicate. The server normalizes supported Bangladesh phone formats to local 11-digit form.'],
+        'upsert_customer' => ['label' => 'Resolve or save customer', 'description' => 'Resolve by tenant-scoped phone identity, then create or update the matching customer with explicitly verified fields. Supply newPhone only when changing the existing customer phone; phone remains the identity used to find the customer. Prefer this for order flows and when a create-only operation reports a duplicate. The server normalizes supported Bangladesh phone formats to local 11-digit form.'],
         'create_customer' => ['label' => 'Create customer', 'description' => 'Create-only compatibility tool. If the phone already exists, returns the existing customer ID without changing it; continue with upsert_customer to save explicitly provided fields. Prefer upsert_customer for customer resolution and order flows. Requires name, Bangladesh mobile number, and delivery address.'],
         'place_order' => ['label' => 'Place order', 'description' => 'Resolve or create the customer from the required name, Bangladesh mobile number, and delivery address, then create or edit an order from verified products and quantities. items is the complete desired order list: existing quantities are replaced and omitted products are removed. Use order_reference to target a specific order, or omit it to edit the current appendable order. Set status to cancelled with order_reference and phone to cancel an order; courier-assigned or later stages return a human-handoff result instead. Add optional notes to save customer instructions or order details. Accept a verified shipping_cost with an optional shipping_zone or published policy quote; use lookup_delivery_options first when a delivery charge applies. The server normalizes supported phone formats, calculates current prices and totals, and returns action created, updated, cancelled, replayed, or handoff.'],
         'create_order' => ['label' => 'Create order', 'description' => 'Create an order for an existing tenant customer from verified product IDs and quantities. The server validates current stock and prices and calculates totals. Delivery coverage and fees are checked separately against tenant delivery policies; a configured zone is not required to persist the order.'],
@@ -141,7 +141,7 @@ final class AgentToolExecutor
             'get_conversation_profile' => ['type' => 'object', 'properties' => [], 'required' => []],
             'update_conversation_profile' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'maxLength' => 160], 'phone' => ['type' => 'string', 'maxLength' => 32], 'address' => ['type' => 'string', 'maxLength' => 1000], 'interested_products' => ['type' => 'array', 'items' => ['type' => 'string'], 'maxItems' => 30], 'profile_summary' => ['type' => 'string', 'maxLength' => 2000]], 'required' => []],
             'lookup_delivery_options' => ['type' => 'object', 'properties' => ['location' => ['type' => 'string']], 'required' => []],
-            'upsert_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string'], 'phone' => ['type' => 'string'], 'email' => ['type' => 'string'], 'city' => ['type' => 'string'], 'delivery_address' => ['type' => 'string'], 'channel' => ['type' => 'string'], 'language' => ['type' => 'string'], 'memory_notes' => ['type' => 'string'], 'tags' => ['type' => 'array', 'items' => ['type' => 'string']]], 'required' => []],
+            'upsert_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string'], 'phone' => ['type' => 'string', 'description' => 'Current phone number used to identify the customer'], 'newPhone' => ['type' => 'string', 'description' => 'Optional replacement phone number; phone remains the identity used to find the customer'], 'email' => ['type' => 'string'], 'city' => ['type' => 'string'], 'delivery_address' => ['type' => 'string'], 'channel' => ['type' => 'string'], 'language' => ['type' => 'string'], 'memory_notes' => ['type' => 'string'], 'tags' => ['type' => 'array', 'items' => ['type' => 'string']]], 'required' => []],
             'create_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer name'], 'phone' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required Bangladesh mobile number; the server normalizes supported formats to local 11-digit form'], 'address' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer delivery address']], 'required' => ['name', 'phone', 'address']],
             'place_order' => ['type' => 'object', 'properties' => ['order_reference' => ['type' => 'string', 'maxLength' => 100, 'description' => 'Existing order ID or order number. Required for cancellation; optional for item edits'], 'status' => ['type' => 'string', 'enum' => ['cancelled'], 'description' => 'Set to cancelled to cancel an existing order. Courier-assigned or later stages require human handoff.'], 'name' => ['type' => 'string', 'description' => 'Customer name, omitted when available in the conversation profile'], 'phone' => ['type' => 'string', 'description' => 'Bangladesh mobile number, omitted when available in the conversation profile'], 'delivery_address' => ['type' => 'string', 'description' => 'Delivery address, omitted when available in the conversation profile'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or locality for separate delivery-policy validation'], 'notes' => ['type' => 'string', 'maxLength' => 2000, 'description' => 'Optional order note for customer instructions or important delivery details'], 'shipping_cost' => ['type' => 'number', 'minimum' => 0, 'description' => 'Verified delivery fee from lookup_delivery_options or published delivery policy; omit or use 0 when no fee applies'], 'shipping_zone' => ['type' => 'string', 'maxLength' => 120, 'description' => 'Configured delivery zone matching the shipping fee, when available'], 'shipping_policy_source_id' => ['type' => 'string', 'maxLength' => 100, 'description' => 'Published policy or FAQ ID supporting a non-standard shipping fee'], 'shipping_policy_quote' => ['type' => 'string', 'maxLength' => 500, 'description' => 'Exact published quote containing the shipping fee'], 'items' => ['type' => 'array', 'description' => 'Complete desired order item list for create/edit calls. Existing quantities are replaced and products omitted from this list are removed. Omit for cancellation.', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity']], 'maxItems' => 20]], 'required' => ['phone']],
             'create_order' => ['type' => 'object', 'properties' => ['customer_id' => ['type' => 'string', 'description' => 'Existing tenant customer ID'], 'items' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity'], 'maxItems' => 20], 'description' => 'Products and quantities only. Current prices and totals are calculated by the backend.'], 'delivery_address' => ['type' => 'string', 'description' => 'Optional new delivery address; existing customer address is used when omitted'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or delivery zone; profile location/address is used when available']], 'required' => ['customer_id', 'items']],
@@ -170,7 +170,7 @@ final class AgentToolExecutor
             $value = preg_replace('/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i', '[email]', $value) ?? $value;
             $input[$key] = preg_replace('/(?:\+?\d[\d\s().-]{7,}\d)/', '[phone]', $value) ?? $value;
         }
-        foreach (['phone', 'customer_phone', 'email', 'customer_email', 'name', 'customer_name', 'delivery_address', 'address', 'memory_notes', 'notes', 'profile_summary', 'interested_products'] as $key) if (array_key_exists($key, $input)) $input[$key] = str_contains($key, 'phone') ? self::maskPhone((string) $input[$key]) : '[' . $key . ' redacted]';
+        foreach (['phone', 'newPhone', 'customer_phone', 'email', 'customer_email', 'name', 'customer_name', 'delivery_address', 'address', 'memory_notes', 'notes', 'profile_summary', 'interested_products'] as $key) if (array_key_exists($key, $input)) $input[$key] = str_contains($key, 'phone') ? self::maskPhone((string) $input[$key]) : '[' . $key . ' redacted]';
         return $input;
     }
 
@@ -444,10 +444,10 @@ final class AgentToolExecutor
 
     private static function validateCustomerInput(array $input): array
     {
-        $allowed = ['name', 'phone', 'email', 'city', 'delivery_address', 'channel', 'language', 'memory_notes', 'tags'];
+        $allowed = ['name', 'phone', 'newPhone', 'email', 'city', 'delivery_address', 'channel', 'language', 'memory_notes', 'tags'];
         $out = [];
         foreach ($allowed as $key) if (array_key_exists($key, $input)) $out[$key] = $input[$key];
-        foreach (['name' => 160, 'phone' => 32, 'email' => 160, 'city' => 120, 'delivery_address' => 1000, 'channel' => 24, 'language' => 24, 'memory_notes' => 2000] as $key => $max) {
+        foreach (['name' => 160, 'phone' => 32, 'newPhone' => 32, 'email' => 160, 'city' => 120, 'delivery_address' => 1000, 'channel' => 24, 'language' => 24, 'memory_notes' => 2000] as $key => $max) {
             if (isset($out[$key]) && (!is_string($out[$key]) || mb_strlen(trim($out[$key])) > $max)) throw new InvalidArgumentException("{$key} is invalid or too long");
             if (isset($out[$key])) $out[$key] = trim($out[$key]);
         }
@@ -522,6 +522,11 @@ final class AgentToolExecutor
         $phone = trim((string) ($input['phone'] ?? ''));
         $phoneKey = self::normalizePhoneDigits($phone);
         if (strlen($phoneKey) < 7 || strlen($phoneKey) > 15) return ['customer_id' => null, 'created' => false, 'customer' => null, 'missing_information' => ['phone'], 'clarification_needed' => true];
+        $newPhoneKey = '';
+        if (array_key_exists('newPhone', $input)) {
+            $newPhoneKey = self::normalizePhoneDigits((string) $input['newPhone']);
+            if (strlen($newPhoneKey) < 7 || strlen($newPhoneKey) > 15) return ['customer_id' => null, 'created' => false, 'customer' => null, 'missing_information' => ['newPhone'], 'clarification_needed' => true];
+        }
 
         // Canonical phone is the lookup key; phone_key remains only for legacy rows.
         $existing = Database::fetchOne('SELECT * FROM customers WHERE tenant_id = :t AND phone = :p LIMIT 1', ['t' => $tenantId, 'p' => $phoneKey]);
@@ -547,11 +552,20 @@ final class AgentToolExecutor
         if (isset($input['tags'])) $safeFields['tags'] = Database::json(array_values(array_unique($input['tags'])));
         if ($existing) {
             if ($dryRun) return ['customer_id' => $existing['id'], 'created' => false, 'simulated' => true, 'customer' => ['id' => $existing['id'], 'name' => $existing['name']], 'missing_information' => [], 'clarification_needed' => false];
-            $updates = $safeFields + ['phone' => $phoneKey, 'last_active_at' => Database::now()];
+            $updatedPhoneKey = $newPhoneKey !== '' ? $newPhoneKey : $phoneKey;
+            $updates = $safeFields + [
+                'phone' => $updatedPhoneKey,
+                'phone_key' => $updatedPhoneKey,
+                'external_id' => 'phone_' . $updatedPhoneKey,
+                'last_active_at' => Database::now(),
+            ];
             if (isset($input['channel']) && trim((string) $input['channel']) !== '') $updates['channel'] = $channel;
             try { Database::update('customers', $updates, 'id = :id AND tenant_id = :t', ['id' => $existing['id'], 't' => $tenantId]); }
             catch (Throwable $e) {
-                $collision = Database::fetchOne('SELECT id FROM customers WHERE tenant_id = :t AND phone = :p LIMIT 1', ['t' => $tenantId, 'p' => $phoneKey]);
+                $collision = Database::fetchOne(
+                    'SELECT id FROM customers WHERE tenant_id = :t AND (phone = :p OR phone_key = :p2 OR external_id = :e) LIMIT 1',
+                    ['t' => $tenantId, 'p' => $updatedPhoneKey, 'p2' => $updatedPhoneKey, 'e' => 'phone_' . $updatedPhoneKey]
+                );
                 if (!$collision || $collision['id'] !== $existing['id']) throw $e;
                 Database::update('customers', $safeFields, 'id = :id AND tenant_id = :t', ['id' => $existing['id'], 't' => $tenantId]);
             }

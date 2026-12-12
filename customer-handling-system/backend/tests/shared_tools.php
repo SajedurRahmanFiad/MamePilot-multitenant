@@ -114,6 +114,11 @@ $negativeShippingRejected = false;
 try { $placeOrderInputValidator->invoke(null, ['shipping_cost' => -1]); }
 catch (InvalidArgumentException) { $negativeShippingRejected = true; }
 check($negativeShippingRejected, 'Negative shipping costs must be rejected before order execution.');
+$customerInputValidator = new ReflectionMethod(AgentToolExecutor::class, 'validateCustomerInput');
+$customerInputValidator->setAccessible(true);
+check($customerInputValidator->invoke(null, ['phone' => '01712345678', 'newPhone' => '01712345679']) === ['phone' => '01712345678', 'newPhone' => '01712345679'], 'upsert_customer must accept a replacement phone while retaining the identity phone.');
+$customerSchema = array_values(array_filter($catalog, static fn(array $tool): bool => $tool['name'] === 'upsert_customer'))[0] ?? null;
+check(is_array($customerSchema) && isset($customerSchema['inputSchema']['properties']['newPhone']), 'upsert_customer must expose newPhone.');
 $searchInputValidator = new ReflectionMethod(AgentToolExecutor::class, 'validateInput');
 $searchInputValidator->setAccessible(true);
 $emptySearchRejected = false;
