@@ -301,7 +301,7 @@ final class MessengerApi extends BaseService
             foreach ([':name', ':first', ':last', ':psid', ':preview'] as $key) $bindings[$key] = '%' . $search . '%';
         }
         if ($filter === 'unread') $where[] = "EXISTS (SELECT 1 FROM messenger_messages WHERE messenger_messages.contact_id = messenger_contacts.id AND messenger_messages.direction = 'inbound' AND messenger_messages.status <> 'read')";
-        if ($filter === 'handoff') $where[] = "EXISTS (SELECT 1 FROM ch_customers ch_customer JOIN ch_conversations ch_conversation ON ch_conversation.customer_id = ch_customer.id AND ch_conversation.channel = 'messenger' WHERE ch_customer.external_id = CONCAT('fb_', messenger_contacts.psid) AND (ch_conversation.status = 'needs_human' OR ch_conversation.ai_status = 'human_controlled'))";
+        if ($filter === 'handoff') $where[] = "EXISTS (SELECT 1 FROM ch_customers ch_customer JOIN ch_conversations ch_conversation ON ch_conversation.customer_id = ch_customer.id AND ch_conversation.channel = 'messenger' WHERE ch_customer.external_id = CONCAT('fb_', messenger_contacts.psid) AND (ch_conversation.handoff = 1 OR ch_conversation.status = 'needs_human' OR ch_conversation.ai_status = 'human_controlled'))";
         $whereSql = $where === [] ? '' : 'WHERE ' . implode(' AND ', $where);
         $count = $this->database->fetchOne('SELECT COUNT(*) AS total FROM messenger_contacts ' . $whereSql, $bindings);
         $offset = ($page - 1) * $pageSize;
@@ -1594,7 +1594,7 @@ final class MessengerApi extends BaseService
         $psid = (string) ($row['psid'] ?? '');
         if ($psid !== '') {
             $handoffRow = $this->database->fetchOne(
-                "SELECT 1 AS matched FROM ch_customers c JOIN ch_conversations v ON v.customer_id = c.id AND v.channel = 'messenger' WHERE c.external_id = :external_id AND (v.status = 'needs_human' OR v.ai_status = 'human_controlled') LIMIT 1",
+                "SELECT 1 AS matched FROM ch_customers c JOIN ch_conversations v ON v.customer_id = c.id AND v.channel = 'messenger' WHERE c.external_id = :external_id AND (v.handoff = 1 OR v.status = 'needs_human' OR v.ai_status = 'human_controlled') LIMIT 1",
                 ['external_id' => 'fb_' . $psid]
             );
             $handoff = $handoffRow !== null;
