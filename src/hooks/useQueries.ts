@@ -1431,7 +1431,9 @@ export function useCourierSettings(): UseQueryResult<CourierSettings, Error> {
   return useQuery({
     queryKey: ['settings', 'courier'],
     queryFn: fetchCourierSettings,
-    staleTime: 60 * 60 * 1000,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
   });
 }
 
