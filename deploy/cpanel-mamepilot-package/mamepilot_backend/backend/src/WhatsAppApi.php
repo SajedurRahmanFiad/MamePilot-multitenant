@@ -404,6 +404,7 @@ final class WhatsAppApi extends BaseService
             $bindings[':search_wa'] = '%' . $search . '%';
             $bindings[':search_preview'] = '%' . $search . '%';
         }
+        if ($filter === 'handoff') $where[] = "EXISTS (SELECT 1 FROM customers ch_customer JOIN conversations ch_conversation ON ch_conversation.customer_id = ch_customer.id AND ch_conversation.channel = 'whatsapp' WHERE ch_customer.external_id = CONCAT('wa_', whatsapp_contacts.wa_id) AND ch_conversation.handoff = 1)";
         if ($filter === 'unread') {
             $where[] = "EXISTS (SELECT 1 FROM whatsapp_messages WHERE whatsapp_messages.contact_id = whatsapp_contacts.id AND whatsapp_messages.direction = 'inbound' AND whatsapp_messages.status <> 'read')";
         }
@@ -1497,6 +1498,15 @@ final class WhatsAppApi extends BaseService
         $name = trim((string) ($row['name'] ?? '')) ?: trim((string) ($row['profile_name'] ?? '')) ?: (string) ($row['wa_id'] ?? 'Unknown contact');
         $preview = (string) ($row['last_message_preview'] ?? '');
         if (($row['last_message_direction'] ?? '') === 'outbound' && $preview !== '') $preview = 'You: ' . $preview;
+        $handoff = false;
+        $waId = (string) ($row['wa_id'] ?? '');
+        if ($waId !== '') {
+            $handoffRow = $this->database->fetchOne(
+                "SELECT 1 AS matched FROM customers c JOIN conversations v ON v.customer_id = c.id AND v.channel = 'whatsapp' WHERE c.external_id = :external_id AND v.handoff = 1 LIMIT 1",
+                ['external_id' => 'wa_' . $waId]
+            );
+            $handoff = $handoffRow !== null;
+        }
         return ['id' => (string) ($row['id'] ?? ''), 'waId' => (string) ($row['wa_id'] ?? ''), 'phoneNumber' => (string) ($row['phone_number'] ?? $row['wa_id'] ?? ''), 'name' => $name, 'profileName' => (string) ($row['profile_name'] ?? ''), 'unreadCount' => (int) ($row['unread_count'] ?? 0), 'lastMessagePreview' => $preview, 'lastMessageType' => (string) ($row['last_message_type'] ?? ''), 'lastMessageDirection' => (string) ($row['last_message_direction'] ?? ''), 'lastMessageAt' => $this->toIso($row['last_message_at'] ?? null), 'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null)];
     }
 

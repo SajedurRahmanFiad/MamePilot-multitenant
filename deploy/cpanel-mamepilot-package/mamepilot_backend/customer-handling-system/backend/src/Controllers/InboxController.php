@@ -80,6 +80,14 @@ final class InboxController
     {
         $ctx = $req->auth;
         $tenantId = $ctx->requireTenantId($req);
+        $resolved = self::resolveChannelConversation($tenantId, $req);
+        if (!$resolved) Response::json(['entries' => []]);
+        Response::json(['entries' => self::conversationTrace($tenantId, (string) $resolved['conversation']['id'])]);
+    }
+
+    /** Resolve the inbox contact query (channel + external contact id) to its rows. */
+    private static function resolveChannelConversation(string $tenantId, Request $req): ?array
+    {
         $channel = (string) $req->q('channel', '');
         $externalContactId = trim((string) $req->q('externalContactId', ''));
         if (!in_array($channel, ['messenger', 'whatsapp'], true) || $externalContactId === '') {
@@ -90,88 +98,77 @@ final class InboxController
             'SELECT id FROM customers WHERE tenant_id = :t AND external_id = :e LIMIT 1',
             ['t' => $tenantId, 'e' => $externalId]
         );
-        if (!$customer) {
-            Response::json(['entries' => []]);
-        }
+        if (!$customer) return null;
         $conversation = Database::fetchOne(
             'SELECT id FROM conversations WHERE tenant_id = :t AND customer_id = :c AND channel = :ch ORDER BY last_message_at DESC LIMIT 1',
             ['t' => $tenantId, 'c' => $customer['id'], 'ch' => $channel]
         );
-        if (!$conversation) {
-            Response::json(['entries' => []]);
-        }
+        if (!$conversation) return null;
+        return ['customer' => $customer, 'conversation' => $conversation];
+    }
 
-        $runs = Database::fetchAll(
-            'SELECT id, status, decision, confidence, latency_ms, error_message, plan, created_at
-             FROM orchestration_runs
-             WHERE tenant_id = :t AND conversation_id = :c
-             ORDER BY created_at DESC LIMIT 25',
-            ['t' => $tenantId, 'c' => $conversation['id']]
-        );
-        $entries = [];
-        foreach ($runs as $run) {
-            $entries[] = [
-                '_sortAt' => (string) $run['created_at'],
-                'at' => Util::ts($run['created_at']),
-                'stage' => 'orchestration',
-                'status' => (string) ($run['status'] ?? 'running'),
-                'message' => trim((string) ($run['error_message'] ?? '')) !== ''
-                    ? 'Orchestration failed.'
-                    : 'Orchestration run.',
-                'error' => (string) ($run['error_message'] ?? ''),
-                'latencyMs' => (int) ($run['latency_ms'] ?? 0),
-            ];
-            $plan = Database::decodeJson($run['plan'] ?? null) ?: [];
-            foreach ((array) ($plan['toolCalls'] ?? []) as $call) {
-                if (!is_array($call)) continue;
-                $entries[] = [
-                    '_sortAt' => (string) $run['created_at'],
-                    'at' => Util::ts($run['created_at']),
-                    'stage' => 'tool_call',
-                    'status' => !empty($call['ok']) ? 'completed' : 'failed',
-                    'agentId' => 'primary_conversation_agent',
-                    'toolName' => (string) ($call['name'] ?? ''),
-                    'message' => (string) ($call['result']['message'] ?? ''),
-                    'error' => (string) ($call['result']['error'] ?? ''),
-                ];
-            }
+    /** Inbox contacts whose conversation has been handed off to a human. */
+    public static function attention(Request $req): void
+    {
+        $ctx = $req->auth;
+        $tenantId = $ctx->requireTenantId($req);
+        $contacts = [];
+        foreach (Database::fetchAll(
+            'SELECT c.channel, cu.external_id
+             FROM conversations c
+             JOIN customers cu ON cu.id = c.customer_id
+             WHERE c.tenant_id = :t AND c.handoff = 1',
+            ['t' => $tenantId]
+        ) as $row) {
+            $channel = (string) ($row['channel'] ?? '');
+            if (!in_array($channel, ['messenger', 'whatsapp'], true)) continue;
+            $externalId = (string) ($row['external_id'] ?? '');
+            if ($externalId === '') continue;
+            $prefix = $channel === 'messenger' ? 'fb_' : 'wa_';
+            $externalContactId = str_starts_with($externalId, $prefix) ? substr($externalId, strlen($prefix)) : $externalId;
+            if ($externalContactId === '') continue;
+            $contacts[] = ['channel' => $channel, 'externalContactId' => $externalContactId];
         }
+        Response::json(['contacts' => $contacts]);
+    }
 
-        $runIds = array_column($runs, 'id');
-        if ($runIds) {
+    /**
+     * Clear the agent debug trace and the conversation history so the worker
+     * treats the next inbound message as a brand-new conversation.
+     */
+    public static function clearDebug(Request $req): void
+    {
+        $ctx = $req->auth;
+        $tenantId = $ctx->requireTenantId($req);
+        $conversation = self::findConversation($tenantId, $req->params['id']);
+        $conversationId = (string) $conversation['id'];
+
+        $runIds = array_column(Database::fetchAll(
+            'SELECT id FROM orchestration_runs WHERE tenant_id = :t AND conversation_id = :c',
+            ['t' => $tenantId, 'c' => $conversationId]
+        ), 'id');
+        if ($runIds !== []) {
             $marks = [];
             $params = ['t' => $tenantId];
             foreach ($runIds as $index => $runId) {
                 $marks[] = ':run' . $index;
                 $params['run' . $index] = $runId;
             }
-            foreach (Database::fetchAll(
-                'SELECT agent_id, tool_name, status, input, output, latency_ms, created_at
-                 FROM agent_runs
-                 WHERE tenant_id = :t AND orchestration_run_id IN (' . implode(',', $marks) . ')
-                 ORDER BY created_at ASC',
-                $params
-            ) as $event) {
-                $input = Database::decodeJson($event['input'] ?? null) ?: [];
-                $output = Database::decodeJson($event['output'] ?? null) ?: [];
-                $entries[] = [
-                    '_sortAt' => (string) $event['created_at'],
-                    'at' => Util::ts($event['created_at']),
-                    'stage' => (string) ($input['stage'] ?? 'agent'),
-                    'status' => (string) ($event['status'] ?? 'completed'),
-                    'agentId' => (string) ($event['agent_id'] ?? ''),
-                    'toolName' => (string) ($event['tool_name'] ?? ''),
-                    'message' => (string) ($input['message'] ?? $output['message'] ?? ''),
-                    'error' => (string) ($output['error'] ?? ''),
-                    'latencyMs' => (int) ($event['latency_ms'] ?? 0),
-                ];
-            }
+            $in = implode(',', $marks);
+            Database::run('DELETE FROM agent_runs WHERE tenant_id = :t AND orchestration_run_id IN (' . $in . ')', $params);
+            Database::run('DELETE FROM orchestration_runs WHERE tenant_id = :t AND id IN (' . $in . ')', $params);
         }
+        Database::run('DELETE FROM messages WHERE tenant_id = :t AND conversation_id = :c', ['t' => $tenantId, 'c' => $conversationId]);
+        // Drop the rolling summary and any stale processing lock left behind by a
+        // failed or interrupted run, otherwise the next message is not "brand new".
+        Database::update('conversations', [
+            'summary' => null,
+            'ai_processing_token' => null,
+            'ai_processing_started_at' => null,
+            'ai_processing_buffer' => null,
+        ], 'tenant_id = :t AND id = :c', ['t' => $tenantId, 'c' => $conversationId]);
 
-        usort($entries, static fn(array $a, array $b): int => strcmp((string) ($a['_sortAt'] ?? ''), (string) ($b['_sortAt'] ?? '')));
-        foreach ($entries as &$entry) unset($entry['_sortAt']);
-        unset($entry);
-        Response::json(['entries' => array_values($entries)]);
+        Response::json(['cleared' => true, 'entries' => []]);
     }
 
     public static function conversationDebug(Request $req): void
@@ -179,12 +176,22 @@ final class InboxController
         $ctx = $req->auth;
         $tenantId = $ctx->requireTenantId($req);
         $conversation = self::findConversation($tenantId, $req->params['id']);
+        Response::json(['entries' => self::conversationTrace($tenantId, (string) $conversation['id'])]);
+    }
+
+    /**
+     * Per-step agent activity for a conversation: orchestration runs, the tool
+     * calls inside each plan, and every agent-run event (model calls, tool
+     * executions, token usage). This is the same detail the Playground shows.
+     */
+    private static function conversationTrace(string $tenantId, string $conversationId): array
+    {
         $runs = Database::fetchAll(
             'SELECT id, status, decision, confidence, latency_ms, error_message, plan, created_at
              FROM orchestration_runs
              WHERE tenant_id = :t AND conversation_id = :c
              ORDER BY created_at DESC LIMIT 25',
-            ['t' => $tenantId, 'c' => $conversation['id']],
+            ['t' => $tenantId, 'c' => $conversationId],
         );
 
         $entries = [];

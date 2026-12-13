@@ -301,6 +301,7 @@ final class MessengerApi extends BaseService
             foreach ([':name', ':first', ':last', ':psid', ':preview'] as $key) $bindings[$key] = '%' . $search . '%';
         }
         if ($filter === 'unread') $where[] = "EXISTS (SELECT 1 FROM messenger_messages WHERE messenger_messages.contact_id = messenger_contacts.id AND messenger_messages.direction = 'inbound' AND messenger_messages.status <> 'read')";
+        if ($filter === 'handoff') $where[] = "EXISTS (SELECT 1 FROM customers ch_customer JOIN conversations ch_conversation ON ch_conversation.customer_id = ch_customer.id AND ch_conversation.channel = 'messenger' WHERE ch_customer.external_id = CONCAT('fb_', messenger_contacts.psid) AND ch_conversation.handoff = 1)";
         $whereSql = $where === [] ? '' : 'WHERE ' . implode(' AND ', $where);
         $count = $this->database->fetchOne('SELECT COUNT(*) AS total FROM messenger_contacts ' . $whereSql, $bindings);
         $offset = ($page - 1) * $pageSize;
@@ -1588,13 +1589,22 @@ final class MessengerApi extends BaseService
         $name = trim((string) ($row['name'] ?? '')) ?: trim((string) (($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''))) ?: 'Messenger customer';
         $preview = (string) ($row['last_message_preview'] ?? '');
         if (($row['last_message_direction'] ?? '') === 'outbound' && $preview !== '') $preview = 'You: ' . $preview;
+        $handoff = false;
+        $psid = (string) ($row['psid'] ?? '');
+        if ($psid !== '') {
+            $handoffRow = $this->database->fetchOne(
+                "SELECT 1 AS matched FROM customers c JOIN conversations v ON v.customer_id = c.id AND v.channel = 'messenger' WHERE c.external_id = :external_id AND v.handoff = 1 LIMIT 1",
+                ['external_id' => 'fb_' . $psid]
+            );
+            $handoff = $handoffRow !== null;
+        }
         return [
-            'id' => (string) ($row['id'] ?? ''), 'psid' => (string) ($row['psid'] ?? ''), 'name' => $name,
+            'id' => (string) ($row['id'] ?? ''), 'psid' => $psid, 'name' => $name,
             'firstName' => (string) ($row['first_name'] ?? ''), 'lastName' => (string) ($row['last_name'] ?? ''),
             'profilePictureUrl' => (string) ($row['profile_picture_url'] ?? ''), 'locale' => (string) ($row['locale'] ?? ''),
             'unreadCount' => (int) ($row['unread_count'] ?? 0), 'lastMessagePreview' => $preview,
             'lastMessageType' => (string) ($row['last_message_type'] ?? ''), 'lastMessageDirection' => ((int) ($row['unread_count'] ?? 0) > 0 && ($row['last_message_direction'] ?? '') === 'inbound') ? 'inbound' : '',
-            'lastMessageAt' => $this->toIso($row['last_message_at'] ?? null),
+            'lastMessageAt' => $this->toIso($row['last_message_at'] ?? null), 'handoff' => $handoff,
             'lastUserMessageAt' => $this->toIso($lastResolved), 'canReply' => $window !== 'closed', 'replyWindow' => $window,
             'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null),
         ];

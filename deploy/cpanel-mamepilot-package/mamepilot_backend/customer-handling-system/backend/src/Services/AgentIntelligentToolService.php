@@ -320,6 +320,71 @@ final class AgentIntelligentToolService
         throw new InvalidArgumentException('No ranking contract is registered for this tool.');
     }
 
+    public static function summarizeConversation(string $tenantId, string $conversationId, string $focus, string $runId, ?callable $onActivity = null): array
+    {
+        $conversation = Database::fetchOne('SELECT id, summary FROM conversations WHERE tenant_id = :t AND id = :c LIMIT 1', ['t' => $tenantId, 'c' => $conversationId]);
+        if (!$conversation) throw new RuntimeException('Conversation not found.');
+
+        $messages = Database::fetchAll(
+            'SELECT sender, text, created_at FROM messages WHERE tenant_id = :t AND conversation_id = :c ORDER BY created_at ASC, id ASC LIMIT 500',
+            ['t' => $tenantId, 'c' => $conversationId]
+        );
+        $history = [];
+        foreach ($messages as $message) {
+            $text = trim((string) ($message['text'] ?? ''));
+            if ($text === '') continue;
+            $role = in_array((string) ($message['sender'] ?? ''), ['assistant', 'ai', 'staff'], true) ? 'assistant' : 'customer';
+            $history[] = ['role' => $role, 'text' => mb_substr($text, 0, 4000)];
+        }
+
+        [$providers] = self::providersFor('summarize_conversation');
+        $schema = [
+            'type' => 'object',
+            'properties' => ['summary' => ['type' => 'string']],
+            'required' => ['summary'],
+            'additionalProperties' => false,
+        ];
+        $instruction = 'Summarize the entire conversation for customer-handling staff. Preserve key facts, requests, decisions, unresolved issues, customer profile details, order intent, and handoff needs. Use concise plain text and do not invent facts.';
+        if (trim($focus) !== '') $instruction .= ' Special focus: ' . mb_substr(trim($focus), 0, 300);
+        $request = [
+            ['role' => 'system', 'content' => $instruction],
+            ['role' => 'user', 'content' => json_encode([
+                'existingSummary' => (string) ($conversation['summary'] ?? ''),
+                'messages' => $history,
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)],
+        ];
+
+        $lastError = null;
+        foreach ($providers as $candidate) {
+            try {
+                $result = AgentRegistry::completeStructuredWithRetry(
+                    'summarize_conversation',
+                    $candidate['provider'],
+                    $request,
+                    [
+                        'model' => $candidate['modelId'],
+                        'temperature' => 0,
+                        'timeoutSeconds' => 30,
+                        'cacheSessionId' => LLMFactory::cacheSessionId($tenantId, $conversationId),
+                    ],
+                    $onActivity,
+                    1,
+                    $schema,
+                );
+                $summary = trim((string) ($result['output']['summary'] ?? ''));
+                if ($summary === '') throw new RuntimeException('Summarization model returned an empty summary.');
+                return [
+                    'summary' => mb_substr($summary, 0, 6000),
+                    'model' => (string) ($result['completion']['model'] ?? $candidate['modelId']),
+                    'provider' => (string) ($result['completion']['provider'] ?? $candidate['provider']->name()),
+                ];
+            } catch (Throwable $error) {
+                $lastError = $error;
+            }
+        }
+        throw new RuntimeException('The assigned summarize_conversation model could not summarize the conversation.', 0, $lastError);
+    }
+
     public static function providersFor(string $toolName): array
     {
         $config = $GLOBALS['mamepilot_config'] ?? null;

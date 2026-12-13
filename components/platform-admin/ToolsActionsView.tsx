@@ -136,7 +136,7 @@ const ToolModelAssignment: React.FC<ToolModelAssignmentProps> = ({ tool, assignm
   const available = models.filter((model) => model.status === 'active' || model.status === 'degraded');
   const selectedModel = available.find((model) => model.modelId === modelId);
   const selectedFallback = available.find((model) => model.modelId === fallbackModelId);
-  const label = tool.name === 'search_products' ? 'Product discovery' : 'Customer search';
+  const label = tool.label || tool.name.replace(/_/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase());
 
   const submit = async () => {
     if (savingRef.current) return;

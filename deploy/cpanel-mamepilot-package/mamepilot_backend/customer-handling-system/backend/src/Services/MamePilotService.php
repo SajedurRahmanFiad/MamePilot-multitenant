@@ -327,17 +327,46 @@ final class MamePilotService
         if (trim((string) ($customer['phone'] ?? '')) !== '') $params['phone'] = (string) $customer['phone'];
         if (trim((string) ($customer['delivery_address'] ?? '')) !== '') $params['address'] = (string) $customer['delivery_address'];
         $rootCustomerId = 'chcus_' . substr(hash('sha256', $tenantId . ':customer:' . $customerId), 0, 56);
-        $rootCustomerExists = self::rootDatabase()->fetchOne(
-            'SELECT id FROM customers WHERE id = :id AND deleted_at IS NULL LIMIT 1',
-            [':id' => $rootCustomerId]
-        );
+        $rootDatabase = self::rootDatabase();
+        // A stored record link can outlive the MamePilot row it points at: the
+        // customer may be soft-deleted in MamePilot, or the tenant database may
+        // have been re-provisioned. MasterDataApi::updateCustomer() throws
+        // "Customer not found." for a missing/deleted row, which failed both
+        // upsert_customer and place_order. Only trust a target that still exists.
+        $liveRootId = static function (string $id) use ($rootDatabase): ?string {
+            $id = trim($id);
+            if ($id === '' || str_starts_with($id, 'temp-')) return null;
+            $row = $rootDatabase->fetchOne(
+                'SELECT id FROM customers WHERE id = :id AND deleted_at IS NULL LIMIT 1',
+                [':id' => $id]
+            );
+            return $row ? (string) $row['id'] : null;
+        };
+        $linkId = $link !== null ? $liveRootId($link) : null;
+        $deterministicId = $liveRootId($rootCustomerId);
         $api = self::masterDataApi();
-        if ($link !== null) {
-            $result = $api->updateCustomer(['id' => $link, 'updates' => $params]);
-        } elseif ($rootCustomerExists !== null) {
-            $result = $api->updateCustomer(['id' => $rootCustomerId, 'updates' => $params]);
-        } else {
-            $result = $api->createCustomer($params + ['id' => $rootCustomerId]);
+
+        $result = null;
+        $updateId = $linkId ?? $deterministicId;
+        if ($updateId !== null) {
+            try {
+                $result = $api->updateCustomer(['id' => $updateId, 'updates' => $params]);
+            } catch (Throwable $error) {
+                // The row vanished between the existence check and the write.
+                if (!str_contains($error->getMessage(), 'Customer not found.')) throw $error;
+            }
+        }
+        if ($result === null) {
+            // A soft-deleted row can still occupy the deterministic ID, so only
+            // reuse it when it is genuinely free; otherwise let MamePilot mint one.
+            $createId = $rootCustomerId;
+            if ($deterministicId === null && $rootDatabase->fetchOne(
+                'SELECT id FROM customers WHERE id = :id LIMIT 1',
+                [':id' => $rootCustomerId]
+            ) !== null) {
+                $createId = null;
+            }
+            $result = $api->createCustomer($params + ['id' => $createId]);
         }
         $rootId = trim((string) ($result['id'] ?? ''));
         if ($rootId === '') {

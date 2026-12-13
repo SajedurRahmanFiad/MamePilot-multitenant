@@ -2040,6 +2040,7 @@ export interface WhatsAppSettings {
 
 export interface WhatsAppContact {
   id: string;
+  handoff?: boolean;
   waId: string;
   phoneNumber: string;
   name: string;
@@ -2113,6 +2114,7 @@ export interface MessengerProfileSettings {
 
 export interface MessengerContact {
   id: string;
+  handoff?: boolean;
   psid: string;
   name: string;
   firstName: string;

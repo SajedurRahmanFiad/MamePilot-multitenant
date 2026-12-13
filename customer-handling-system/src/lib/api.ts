@@ -124,6 +124,7 @@ async function request<T>(
 export const api = {
   get: <T>(path: string, params?: Record<string, unknown>) => request<T>('GET', path, undefined, params),
   post: <T>(path: string, body?: unknown, params?: Record<string, unknown>) => request<T>('POST', path, body, params),
+  delete: <T>(path: string, params?: Record<string, unknown>) => request<T>('DELETE', path, undefined, params),
   streamPost: async (path: string, body: unknown, onEvent: (event: Record<string, unknown>) => void): Promise<void> => {
     const headers: Record<string, string> = { Accept: 'text/event-stream', 'Content-Type': 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;

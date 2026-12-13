@@ -13,6 +13,7 @@ final class AgentPlaygroundToolAgent
         'search_business_knowledge',
         'get_customer_context',
         'get_conversation_profile',
+        'summarize_conversation',
         'list_customer_orders',
         'lookup_delivery_options',
         'get_business_settings',

@@ -113,17 +113,16 @@ export const AgentDebugLogPanel: React.FC<AgentDebugLogPanelProps> = ({ conversa
   ), [conversationId, dismissedIds, entries, loadedConversationId]);
   const newestFirstEntries = useMemo(() => [...visibleEntries].reverse(), [visibleEntries]);
 
-  const clearVisibleEntries = () => {
-    const next = Array.from(new Set([...dismissedIds, ...entries.map((entry) => entry.id)]));
+  const clearVisibleEntries = async () => {
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify(next));
-      setDismissedIds(next);
+      await api.delete<{ cleared: boolean }>(`/inbox/conversations/${conversationId}/debug`);
+      setEntries([]);
+      setDismissedIds([]);
+      window.localStorage.removeItem(storageKey);
       setStorageError(null);
-      setStatusMessage(entries.length > 0
-        ? 'Agent activity cleared from this view. Saved history is unchanged.'
-        : 'No agent activity to clear.');
-    } catch {
-      setStorageError('Could not save the cleared-log view. The saved agent history is unchanged.');
+      setStatusMessage('Agent activity and saved conversation history cleared. The next message will start a new conversation.');
+    } catch (error) {
+      setStorageError(error instanceof Error ? error.message : 'Could not clear agent history.');
     }
   };
 
@@ -140,11 +139,11 @@ export const AgentDebugLogPanel: React.FC<AgentDebugLogPanelProps> = ({ conversa
           type="button"
           onClick={clearVisibleEntries}
           className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-ui-border-default bg-ui-card px-2.5 py-1.5 text-xs font-semibold text-ui-primary transition-colors hover:bg-ui-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-          aria-label="Clear agent activity from this view"
-          title="Clears this view only. Saved agent history is unchanged."
+          aria-label="Clear agent activity and conversation history"
+          title="Clears the agent trace and saved conversation history."
         >
           <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
-          Clear logs
+          Clear
         </button>
       </div>
 

@@ -14,6 +14,7 @@ final class AgentToolExecutor
         'search_business_knowledge' => ['label' => 'Search business knowledge', 'description' => 'Retrieve relevant published policies, FAQs, indexed sources, business details, and brand guidance.'],
         'get_customer_context' => ['label' => 'Get customer context', 'description' => 'Read the current customer profile and stored order history.'],
         'get_conversation_profile' => ['label' => 'Get conversation profile', 'description' => 'Read the name, phone, delivery address, interested products, and customer preferences saved for this conversation. Use this before asking for customer details or placing an order.'],
+        'summarize_conversation' => ['label' => 'Summarize conversation', 'description' => 'Summarize the whole customer conversation with the configured shared summarization model. Use for conversation recaps, handoff context, or staff review.', 'requiresModel' => true],
         'list_customer_orders' => ['label' => 'List customer orders', 'description' => 'Read orders belonging to the current conversation customer.'],
         'lookup_delivery_options' => ['label' => 'Lookup delivery options', 'description' => 'Read configured delivery zones, fees, carriers, and COD availability.'],
         'get_business_settings' => ['label' => 'Get business settings', 'description' => 'Read business identity, public contact, and support hours.'],
@@ -37,10 +38,10 @@ final class AgentToolExecutor
             $exists = Database::fetchOne('SELECT id, input_schema FROM agent_tools WHERE tenant_id = :t AND name = :n', ['t' => $tenantId, 'n' => $name]);
             if ($exists) {
                 $updates = [];
-                if (in_array($name, ['search_products', 'search_customers', 'search_business_knowledge', 'get_customer_context', 'upsert_customer', 'create_customer', 'place_order', 'create_order'], true)) {
+                if (in_array($name, ['search_products', 'search_customers', 'summarize_conversation', 'search_business_knowledge', 'get_customer_context', 'upsert_customer', 'create_customer', 'place_order', 'create_order'], true)) {
                     $updates['description'] = $tool['description'];
                 }
-                if (in_array($name, ['search_products', 'search_customers'], true)) $updates['label'] = $tool['label'];
+                if (in_array($name, ['search_products', 'search_customers', 'summarize_conversation'], true)) $updates['label'] = $tool['label'];
                 if (in_array($name, ['create_customer', 'place_order', 'create_order'], true)) $updates['input_schema'] = Database::json(self::inputSchema($name));
 
                 if ($name === 'search_products') {
@@ -138,6 +139,7 @@ final class AgentToolExecutor
             'get_product_details' => ['type' => 'object', 'properties' => ['productIds' => ['type' => 'array', 'items' => ['type' => 'string'], 'maxItems' => 5, 'description' => 'Verified product IDs from this tenant catalog'], 'requestedFields' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['description', 'image_urls', 'image_description', 'specifications', 'variants', 'compatibility', 'price', 'discounted_price', 'currency', 'inventory_status', 'stock_count', 'warranty_info', 'shipping_restrictions', 'product_url', 'sku', 'category']], 'description' => 'Product description and gallery URLs are available. Ask for inventory_status and stock_count when the customer asks about availability.']], 'required' => ['productIds']],
             'get_customer_context', 'list_customer_orders' => ['type' => 'object', 'properties' => ['phone' => ['type' => 'string', 'description' => 'Optional tenant-scoped customer lookup phone explicitly supplied for this request.']], 'required' => []],
             'get_conversation_profile' => ['type' => 'object', 'properties' => [], 'required' => []],
+            'summarize_conversation' => ['type' => 'object', 'properties' => ['focus' => ['type' => 'string', 'maxLength' => 300, 'description' => 'Optional staff or agent focus for the summary']], 'required' => []],
             'lookup_delivery_options' => ['type' => 'object', 'properties' => ['location' => ['type' => 'string']], 'required' => []],
             'upsert_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'description' => 'Verified customer name; also updates this conversation sidebar'], 'phone' => ['type' => 'string', 'description' => 'Current phone number used to identify the customer'], 'newPhone' => ['type' => 'string', 'description' => 'Optional replacement phone number; phone remains the identity used to find the customer'], 'email' => ['type' => 'string'], 'city' => ['type' => 'string'], 'delivery_address' => ['type' => 'string', 'description' => 'Verified delivery address; also updates this conversation sidebar'], 'channel' => ['type' => 'string'], 'language' => ['type' => 'string'], 'memory_notes' => ['type' => 'string', 'description' => 'Customer memory notes; also displayed as this conversation sidebar notes'], 'interested_products' => ['type' => 'array', 'items' => ['type' => 'string', 'maxLength' => 180], 'maxItems' => 30, 'description' => 'Product names the customer is interested in; saved to this conversation sidebar'], 'tags' => ['type' => 'array', 'items' => ['type' => 'string']]], 'required' => []],
             'create_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer name'], 'phone' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required Bangladesh mobile number; the server normalizes supported formats to local 11-digit form'], 'address' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer delivery address']], 'required' => ['name', 'phone', 'address']],
@@ -293,6 +295,7 @@ final class AgentToolExecutor
                     : self::searchKnowledge($tenantId, (string) ($input['query'] ?? '')),
                 'get_customer_context' => self::customerContext($tenantId, $customerId, $input),
                 'get_conversation_profile' => self::conversationProfile($tenantId, $conversationId),
+                'summarize_conversation' => AgentIntelligentToolService::summarizeConversation($tenantId, $conversationId, (string) ($input['focus'] ?? ''), $correlationId, $onModelActivity),
                 'list_customer_orders' => self::customerOrders($tenantId, $customerId, $input),
                 'lookup_delivery_options' => self::deliveryOptions($tenantId, (string) ($input['location'] ?? '')),
                 'get_business_settings' => self::businessSettings($tenantId),
@@ -428,6 +431,7 @@ final class AgentToolExecutor
             'search_business_knowledge' => self::validatedStringInput($input, 'query', true, 500),
             'get_customer_context', 'list_customer_orders' => isset($input['phone']) ? self::validatedStringInput($input, 'phone', false, 32) : [],
             'get_conversation_profile' => [],
+            'summarize_conversation' => isset($input['focus']) ? self::validatedStringInput($input, 'focus', false, 300) : [],
             'get_product_details' => self::validatedIds($input),
             'lookup_delivery_options' => self::validatedStringInput($input, 'location', false, 120),
             'upsert_customer' => self::validateCustomerInput($input),
@@ -528,6 +532,13 @@ final class AgentToolExecutor
     private static function upsertCustomer(string $tenantId, string $conversationId, array $input, bool $dryRun = false, bool $syncMamePilot = true): array
     {
         $phone = trim((string) ($input['phone'] ?? ''));
+        if ($phone === '') {
+            $conversationCustomer = Database::fetchOne(
+                'SELECT c.profile_phone, cu.phone AS customer_phone FROM conversations c JOIN customers cu ON cu.id = c.customer_id AND cu.tenant_id = c.tenant_id WHERE c.tenant_id = :t AND c.id = :c LIMIT 1',
+                ['t' => $tenantId, 'c' => $conversationId]
+            );
+            $phone = trim((string) ($conversationCustomer['profile_phone'] ?? ($conversationCustomer['customer_phone'] ?? '')));
+        }
         $phoneKey = self::normalizePhoneDigits($phone);
         if (strlen($phoneKey) < 7 || strlen($phoneKey) > 15) return ['customer_id' => null, 'created' => false, 'customer' => null, 'missing_information' => ['phone'], 'clarification_needed' => true];
         $newPhoneKey = '';

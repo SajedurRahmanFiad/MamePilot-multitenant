@@ -27,11 +27,12 @@ final class SharedToolsRecordingProvider implements ConcurrentLLMProvider
 
 $catalog = AgentToolExecutor::defaultCatalog();
 $catalogNames = array_column($catalog, 'name');
-check(count($catalogNames) === 11, 'The platform catalog must expose only the supported primary tools.');
+check(count($catalogNames) === 12, 'The platform catalog must expose only the supported primary tools.');
 check(count(array_unique($catalogNames)) === count($catalogNames), 'Tool names must be unique.');
 check(!array_intersect(['create_customer', 'create_order', 'update_order'], $catalogNames), 'Retired compatibility writes must not appear in the model-facing tool catalog.');
 check(!in_array('inspect_attachment', $catalogNames, true), 'Attachment inspection must remain an internal fallback rather than a model-facing tool.');
 check(AgentToolExecutor::isWriteTool('place_order'), 'place_order must be write-classified.');
+check(in_array('summarize_conversation', $catalogNames, true), 'summarize_conversation must be exposed to the primary agent.');
 check(AgentPlaygroundToolAgent::writeIdempotencyKey('tenant-a', 'conversation-a', 'inbound-123', 'place_order') === AgentPlaygroundToolAgent::writeIdempotencyKey('tenant-a', 'conversation-a', 'inbound-123', 'place_order'), 'Webhook retries for the same inbound message must reuse the same write idempotency key.');
 check(AgentPlaygroundToolAgent::writeIdempotencyKey('tenant-a', 'conversation-a', 'inbound-123', 'place_order') !== AgentPlaygroundToolAgent::writeIdempotencyKey('tenant-a', 'conversation-a', 'inbound-124', 'place_order'), 'Distinct inbound requests must receive distinct write idempotency keys.');
 check(AgentPlaygroundToolAgent::normalizeFinalReply('{"reply":"We are currently unable to check inventory."}') === 'We are currently unable to check inventory.', 'Legacy structured reply wrappers must be unwrapped before returning customer text.');

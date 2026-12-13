@@ -1453,7 +1453,7 @@ export function useWhatsAppSettings(enabled: boolean = true): UseQueryResult<Wha
   });
 }
 
-export function useWhatsAppContacts(params?: { search?: string; filter?: 'all' | 'unread'; page?: number; pageSize?: number }, enabled: boolean = true): UseQueryResult<{ data: WhatsAppContact[]; count: number; configured: boolean }, Error> {
+export function useWhatsAppContacts(params?: { search?: string; filter?: 'all' | 'unread' | 'handoff'; page?: number; pageSize?: number }, enabled: boolean = true): UseQueryResult<{ data: WhatsAppContact[]; count: number; configured: boolean }, Error> {
   return useQuery({
     queryKey: ['whatsapp', 'contacts', params || {}],
     queryFn: ({ signal }) => fetchWhatsAppContacts(params, { signal }),
@@ -1516,7 +1516,7 @@ export function useMessengerProfile(enabled: boolean = true): UseQueryResult<Mes
   return useQuery({ queryKey: ['messenger', 'profile'], queryFn: fetchMessengerProfile, staleTime: 60 * 1000, enabled });
 }
 
-export function useMessengerContacts(params?: { search?: string; filter?: 'all' | 'unread'; page?: number; pageSize?: number }, enabled: boolean = true): UseQueryResult<{ data: MessengerContact[]; count: number; configured: boolean }, Error> {
+export function useMessengerContacts(params?: { search?: string; filter?: 'all' | 'unread' | 'handoff'; page?: number; pageSize?: number }, enabled: boolean = true): UseQueryResult<{ data: MessengerContact[]; count: number; configured: boolean }, Error> {
   return useQuery({ queryKey: ['messenger', 'contacts', params || {}], queryFn: ({ signal }) => fetchMessengerContacts(params, { signal }), staleTime: 2 * 1000, refetchInterval: enabled ? 5000 : false, enabled });
 }
 
