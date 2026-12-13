@@ -177,9 +177,7 @@ export const ConversationListPanel: React.FC<ConversationListPanelProps> = ({
 
             const isUnread = conv.unreadCount > 0;
             const statusClass =
-              conv.status === 'needs_human'
-                ? 'bg-amber-100 text-amber-800 border border-amber-200'
-                : conv.status === 'ai_handling'
+              conv.status === 'ai_handling'
                 ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                 : 'bg-slate-100 text-slate-600 border border-slate-200';
             const priorityClass =
@@ -239,13 +237,15 @@ export const ConversationListPanel: React.FC<ConversationListPanelProps> = ({
                   {/* Top line: Name, when last message was sent/received, unread count */}
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-bold text-slate-900 truncate flex items-center gap-1.5">
-                      {conv.handoff && (
+                      {(conv.handoff || conv.status === 'needs_human') && (
                         <span className="inline-flex items-center gap-1">
                           <Radio
-                            className="w-3.5 h-3.5 text-[var(--color-feedback-error-icon)] shrink-0"
+                            className="w-3.5 h-3.5 text-[var(--color-feedback-warning-icon)] shrink-0"
                             aria-hidden="true"
                           />
-                          <span className="sr-only">Human handoff active</span>
+                          <span className="sr-only">
+                            {conv.handoff ? 'Human handoff active' : 'Needs attention'}
+                          </span>
                         </span>
                       )}
                       {conv.customer.name}
@@ -274,9 +274,9 @@ export const ConversationListPanel: React.FC<ConversationListPanelProps> = ({
 
                   {/* Bottom line: status and priority pills */}
                   <div className="flex items-center gap-2 truncate pt-0.5 font-medium">
-                    {(conv.status === 'needs_human' || conv.status === 'ai_handling') && (
+                    {conv.status === 'ai_handling' && (
                       <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wide ${statusClass}`}>
-                        {conv.status === 'needs_human' ? 'Needs human' : 'AI handling'}
+                        AI handling
                       </span>
                     )}
 

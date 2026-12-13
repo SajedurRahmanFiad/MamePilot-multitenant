@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Eraser, RefreshCw } from 'lucide-react';
 import { api } from '../../lib/api';
 import { AgentDebugEntry } from '../../types/inbox';
 
 interface AgentDebugLogPanelProps {
   conversationId: string;
+  onHistoryCleared: (conversationId: string) => void;
 }
 
 function formatValue(value: unknown): string {
@@ -51,7 +52,7 @@ function DetailBlock({ label, value }: { label: string; value: unknown }) {
   );
 }
 
-export const AgentDebugLogPanel: React.FC<AgentDebugLogPanelProps> = ({ conversationId }) => {
+export const AgentDebugLogPanel: React.FC<AgentDebugLogPanelProps> = ({ conversationId, onHistoryCleared }) => {
   const [entries, setEntries] = useState<AgentDebugEntry[]>([]);
   const [loadedConversationId, setLoadedConversationId] = useState('');
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
@@ -59,17 +60,24 @@ export const AgentDebugLogPanel: React.FC<AgentDebugLogPanelProps> = ({ conversa
   const [loadError, setLoadError] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const [confirmationText, setConfirmationText] = useState('');
+  const [isClearing, setIsClearing] = useState(false);
+  const requestSequence = useRef(0);
   const storageKey = `mamepilot:inbox-debug-dismissed:${conversationId}`;
 
   useEffect(() => {
     let active = true;
-    let requestSequence = 0;
     setEntries([]);
     setLoadedConversationId('');
     setLoading(true);
     setLoadError(null);
     setStorageError(null);
     setStatusMessage('');
+    setResetError(null);
+    setConfirmingReset(false);
+    setConfirmationText('');
 
     try {
       const saved = window.localStorage.getItem(storageKey);
@@ -81,20 +89,20 @@ export const AgentDebugLogPanel: React.FC<AgentDebugLogPanelProps> = ({ conversa
     }
 
     const load = async () => {
-      const requestId = ++requestSequence;
+      const requestId = ++requestSequence.current;
       try {
         const result = await api.get<{ entries: AgentDebugEntry[] }>(`/inbox/conversations/${conversationId}/debug`);
-        if (active && requestId === requestSequence) {
+        if (active && requestId === requestSequence.current) {
           setEntries(result.entries);
           setLoadedConversationId(conversationId);
           setLoadError(null);
         }
       } catch (error) {
-        if (active && requestId === requestSequence) {
+        if (active && requestId === requestSequence.current) {
           setLoadError(error instanceof Error ? error.message : 'Could not load agent activity.');
         }
       } finally {
-        if (active && requestId === requestSequence) setLoading(false);
+        if (active && requestId === requestSequence.current) setLoading(false);
       }
     };
 
@@ -114,15 +122,28 @@ export const AgentDebugLogPanel: React.FC<AgentDebugLogPanelProps> = ({ conversa
   const newestFirstEntries = useMemo(() => [...visibleEntries].reverse(), [visibleEntries]);
 
   const clearVisibleEntries = async () => {
+    if (confirmationText !== 'CLEAR' || isClearing) return;
+    setIsClearing(true);
+    setResetError(null);
+    setStorageError(null);
     try {
       await api.delete<{ cleared: boolean }>(`/inbox/conversations/${conversationId}/debug`);
+      requestSequence.current++;
       setEntries([]);
       setDismissedIds([]);
-      window.localStorage.removeItem(storageKey);
-      setStorageError(null);
-      setStatusMessage('Agent activity and saved conversation history cleared. The next message will start a new conversation.');
+      setConfirmingReset(false);
+      setConfirmationText('');
+      onHistoryCleared(conversationId);
+      try {
+        window.localStorage.removeItem(storageKey);
+      } catch {
+        setStorageError('History was cleared, but this browser could not clear its saved log filter.');
+      }
+      setStatusMessage('Conversation history and AI context cleared. Customer profile information was kept.');
     } catch (error) {
-      setStorageError(error instanceof Error ? error.message : 'Could not clear agent history.');
+      setResetError(error instanceof Error ? error.message : 'Could not clear agent history.');
+    } finally {
+      setIsClearing(false);
     }
   };
 
@@ -135,17 +156,65 @@ export const AgentDebugLogPanel: React.FC<AgentDebugLogPanelProps> = ({ conversa
           </h4>
           <p className="mt-1 text-xs text-ui-secondary">Primary Agent trace for this conversation.</p>
         </div>
-        <button
-          type="button"
-          onClick={clearVisibleEntries}
-          className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-ui-border-default bg-ui-card px-2.5 py-1.5 text-xs font-semibold text-ui-primary transition-colors hover:bg-ui-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-          aria-label="Clear agent activity and conversation history"
-          title="Clears the agent trace and saved conversation history."
-        >
-          <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
-          Clear
-        </button>
+        {!confirmingReset ? (
+          <button
+            type="button"
+            onClick={() => { setConfirmingReset(true); setConfirmationText(''); setResetError(null); }}
+            className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-ui-border-default bg-ui-card px-2.5 py-1.5 text-xs font-semibold text-ui-primary transition-colors hover:bg-ui-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
+            aria-label="Clear agent activity, conversation history, and AI context"
+            title="Clears messages and AI context while keeping the customer profile."
+          >
+            <Eraser className="h-3.5 w-3.5" aria-hidden="true" />
+            Clear history
+          </button>
+        ) : null}
       </div>
+
+      {confirmingReset && (
+        <form
+          className="space-y-2 rounded-xl border border-ui-border-default bg-ui-sunken p-3"
+          onSubmit={(event) => { event.preventDefault(); void clearVisibleEntries(); }}
+          aria-labelledby="clear-history-confirmation"
+        >
+          <p id="clear-history-confirmation" className="text-xs font-semibold text-ui-primary">
+            This permanently removes conversation messages, agent traces, and AI context. Customer profile information will remain.
+          </p>
+          <label htmlFor="clear-history-confirmation-input" className="block text-xs text-ui-secondary">
+            Type CLEAR to confirm
+          </label>
+          <input
+            id="clear-history-confirmation-input"
+            value={confirmationText}
+            onChange={(event) => setConfirmationText(event.target.value)}
+            autoComplete="off"
+            className="block w-full min-w-0 rounded-lg border border-ui-border-strong bg-ui-card px-3 py-2 text-sm text-ui-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus"
+            aria-describedby="clear-history-confirmation"
+            disabled={isClearing}
+          />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              disabled={confirmationText !== 'CLEAR' || isClearing}
+              aria-busy={isClearing}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--color-action-destructive)] px-3 py-2 text-xs font-semibold text-[var(--color-text-on-action)] transition-colors hover:bg-[var(--color-action-destructive-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isClearing
+                ? <RefreshCw className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden="true" />
+                : <Eraser className="h-3.5 w-3.5" aria-hidden="true" />}
+              {isClearing ? 'Clearing history...' : 'Clear history & context'}
+            </button>
+            <button
+              type="button"
+              onClick={() => { setConfirmingReset(false); setConfirmationText(''); setResetError(null); }}
+              disabled={isClearing}
+              className="inline-flex min-h-11 items-center rounded-lg border border-ui-border-default bg-ui-card px-3 py-2 text-xs font-semibold text-ui-primary hover:bg-ui-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Cancel
+            </button>
+          </div>
+          {resetError && <p className="text-xs text-ui-error-text" role="alert">{resetError}</p>}
+        </form>
+      )}
 
       {statusMessage && <p className="text-xs text-ui-secondary" role="status">{statusMessage}</p>}
       {storageError && <p className="text-xs text-[var(--color-feedback-warning-text)]" role="status">{storageError}</p>}

@@ -34,6 +34,7 @@ interface ConversationThreadPanelProps {
   onSendMessage: (text: string, isInternalNote: boolean, attachment?: any) => void;
   onTakeoverFromAi: () => void;
   onReturnControlToAi: () => void;
+  isAiControlPending?: boolean;
   onOpenCorrectionModal: (message: Message) => void;
   onOpenTransferModal: () => void;
   onBackToList?: () => void;
@@ -47,6 +48,7 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
   onSendMessage,
   onTakeoverFromAi,
   onReturnControlToAi,
+  isAiControlPending = false,
   onOpenCorrectionModal,
   onOpenTransferModal,
   onBackToList,
@@ -101,7 +103,6 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
     setIsCannedDropdownOpen(false);
   };
 
-  const isHumanControlled = conversation.aiStatus === 'human_controlled' && !conversation.handoff;
   const isWhatsApp = conversation.channel === 'whatsapp';
 
   return (
@@ -138,46 +139,37 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
 
         {/* Right: Keep action buttons (search button removed) */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* Take Over / Return to AI Toggle */}
-          {conversation.handoff ? (
-            <button
-              type="button"
-              onClick={onReturnControlToAi}
-              className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-ui-card text-ui-primary border border-ui-border-strong hover:bg-ui-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 flex items-center gap-1.5 transition-colors"
-              title="Release conversation to AI"
-              aria-label="Release conversation to AI"
-            >
-              <Bot className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Release to AI</span>
-            </button>
-          ) : isHumanControlled ? (
-            <button
-              type="button"
-              onClick={onReturnControlToAi}
-              className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-ui-card text-ui-primary border border-ui-border-strong hover:bg-ui-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 flex items-center gap-1.5 transition-colors"
-              title="Return control to AI agent"
-              aria-label="Return control to AI agent"
-            >
-              <Bot className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Return to AI</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onTakeoverFromAi}
-              className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 text-white hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 flex items-center gap-1.5 transition-colors"
-              title="Take over conversation from AI"
-              aria-label="Take over conversation from AI"
-            >
-              <UserCheck className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Take Over</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={conversation.handoff ? onReturnControlToAi : onTakeoverFromAi}
+            className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-wait ${
+              conversation.handoff
+                ? 'border border-ui-border-strong bg-ui-card text-ui-primary hover:bg-ui-sunken active:bg-ui-sunken'
+                : 'bg-ui-action text-ui-on-action hover:bg-ui-action-hover active:bg-[var(--color-action-primary-active)]'
+            }`}
+            title={conversation.handoff ? 'Release conversation to AI' : 'Take over conversation from AI'}
+            aria-label={isAiControlPending
+              ? conversation.handoff ? 'Releasing conversation to AI' : 'Taking over conversation'
+              : conversation.handoff ? 'Release conversation to AI' : 'Take over conversation from AI'}
+            aria-busy={isAiControlPending}
+            disabled={isAiControlPending}
+          >
+            {isAiControlPending
+              ? <RefreshCw className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden="true" />
+              : conversation.handoff
+                ? <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+                : <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />}
+            <span className="hidden sm:inline">
+              {isAiControlPending
+                ? conversation.handoff ? 'Releasing...' : 'Taking over...'
+                : conversation.handoff ? 'Release to AI' : 'Take Over'}
+            </span>
+          </button>
 
           <button
             type="button"
             onClick={onToggleContextPanel}
-            className="p-1.5 text-slate-500 hover:text-slate-900 rounded-lg"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg text-ui-secondary hover:text-ui-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
             title="View customer profile"
             aria-label="View customer profile"
           >

@@ -140,33 +140,44 @@ final class InboxController
     {
         $ctx = $req->auth;
         $tenantId = $ctx->requireTenantId($req);
+        $ctx->require('takeover_ai');
         $conversation = self::findConversation($tenantId, $req->params['id']);
         $conversationId = (string) $conversation['id'];
 
-        $runIds = array_column(Database::fetchAll(
-            'SELECT id FROM orchestration_runs WHERE tenant_id = :t AND conversation_id = :c',
-            ['t' => $tenantId, 'c' => $conversationId]
-        ), 'id');
-        if ($runIds !== []) {
-            $marks = [];
-            $params = ['t' => $tenantId];
-            foreach ($runIds as $index => $runId) {
-                $marks[] = ':run' . $index;
-                $params['run' . $index] = $runId;
+        Database::transaction(static function () use ($tenantId, $conversationId): void {
+            $lockQuery = 'SELECT id FROM conversations WHERE tenant_id = :t AND id = :c';
+            if (Database::driver() === 'mysql') $lockQuery .= ' FOR UPDATE';
+            if (!Database::fetchOne($lockQuery, ['t' => $tenantId, 'c' => $conversationId])) {
+                throw new RuntimeException('Conversation could not be locked before clearing its history.');
             }
-            $in = implode(',', $marks);
-            Database::run('DELETE FROM agent_runs WHERE tenant_id = :t AND orchestration_run_id IN (' . $in . ')', $params);
-            Database::run('DELETE FROM orchestration_runs WHERE tenant_id = :t AND id IN (' . $in . ')', $params);
-        }
-        Database::run('DELETE FROM messages WHERE tenant_id = :t AND conversation_id = :c', ['t' => $tenantId, 'c' => $conversationId]);
-        // Drop the rolling summary and any stale processing lock left behind by a
-        // failed or interrupted run, otherwise the next message is not "brand new".
-        Database::update('conversations', [
-            'summary' => null,
-            'ai_processing_token' => null,
-            'ai_processing_started_at' => null,
-            'ai_processing_buffer' => null,
-        ], 'tenant_id = :t AND id = :c', ['t' => $tenantId, 'c' => $conversationId]);
+            $runIds = array_column(Database::fetchAll(
+                'SELECT id FROM orchestration_runs WHERE tenant_id = :t AND conversation_id = :c',
+                ['t' => $tenantId, 'c' => $conversationId]
+            ), 'id');
+            if ($runIds !== []) {
+                $marks = [];
+                $params = ['t' => $tenantId];
+                foreach ($runIds as $index => $runId) {
+                    $marks[] = ':run' . $index;
+                    $params['run' . $index] = $runId;
+                }
+                $in = implode(',', $marks);
+                Database::run('DELETE FROM agent_runs WHERE tenant_id = :t AND orchestration_run_id IN (' . $in . ')', $params);
+                Database::run('DELETE FROM orchestration_runs WHERE tenant_id = :t AND id IN (' . $in . ')', $params);
+            }
+            Database::run('DELETE FROM failed_cases WHERE tenant_id = :t AND conversation_id = :c', ['t' => $tenantId, 'c' => $conversationId]);
+            Database::run('DELETE FROM messages WHERE tenant_id = :t AND conversation_id = :c', ['t' => $tenantId, 'c' => $conversationId]);
+            Database::update('conversations', [
+                'summary' => null,
+                'ai_processing_token' => null,
+                'ai_processing_started_at' => null,
+                'ai_processing_buffer' => null,
+                'unread_count' => 0,
+                'last_message_preview' => null,
+                'last_message_at' => null,
+                'first_response_at' => null,
+            ], 'tenant_id = :t AND id = :c', ['t' => $tenantId, 'c' => $conversationId]);
+        });
 
         Response::json(['cleared' => true, 'entries' => []]);
     }

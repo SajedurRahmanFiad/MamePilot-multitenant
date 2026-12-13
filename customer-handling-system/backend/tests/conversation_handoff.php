@@ -7,6 +7,22 @@ final class HandoffTestStatement
     public function rowCount(): int { return $this->changedRows; }
 }
 
+final class UsageService
+{
+    public static function bumpHandoff(string $tenantId): void {}
+}
+
+final class NotificationsService
+{
+    public static function notifyHandoff(string $tenantId, string $conversationId, string $customerName, string $reason): void {}
+}
+
+final class Util
+{
+    private static int $id = 0;
+    public static function id(string $prefix): string { return $prefix . '-' . (++self::$id); }
+}
+
 final class Database
 {
     public static array $conversation = [
@@ -19,6 +35,7 @@ final class Database
         'status' => 'resolved',
     ];
     public static int $insertCount = 0;
+    public static array $messages = [];
 
     public static function run(string $sql, array $params = []): HandoffTestStatement
     {
@@ -46,7 +63,15 @@ final class Database
     }
 
     public static function decodeJson(mixed $value): ?array { return is_array($value) ? $value : []; }
-    public static function insert(string $table, array $data): void { self::$insertCount++; }
+    public static function insert(string $table, array $data): void
+    {
+        self::$insertCount++;
+        if ($table === 'messages') self::$messages[] = $data;
+    }
+    public static function update(string $table, array $data, string $where, array $params = []): void
+    {
+        if ($table === 'conversations') self::$conversation = array_merge(self::$conversation, $data);
+    }
     public static function now(): string { return '2026-12-12 12:00:00'; }
 }
 
@@ -130,8 +155,44 @@ if (($followUp['skipped'] ?? '') !== 'human_controlled' || Database::$insertCoun
 
 $suppress = new ReflectionMethod(Orchestrator::class, 'suppressInboundReply');
 $suppress->setAccessible(true);
+$failureReply = new ReflectionMethod(Orchestrator::class, 'failureReply');
+$failureReply->setAccessible(true);
+$configuredReply = $failureReply->invoke(
+    null,
+    ['instructions' => ['failureResponseEnglish' => 'A team member will reply shortly.']],
+    ['language' => 'English'],
+    [],
+    'Please connect me to a person.',
+);
+if ($configuredReply !== 'A team member will reply shortly.') {
+    throw new RuntimeException('Handoff replies must use the configured temporary reply.');
+}
+
+$handoffResult = $suppress->invoke(
+    null,
+    'tenant-1',
+    Database::$conversation,
+    'message-handoff',
+    'Please connect me to a person.',
+    null,
+    true,
+    true,
+    'Staff requested.',
+    'Customer',
+    1,
+    $configuredReply,
+);
+if ($handoffResult['reply'] !== $configuredReply
+    || count(Database::$messages) !== 1
+    || Database::$messages[0]['text'] !== $configuredReply
+    || Database::$conversation['last_message_preview'] !== $configuredReply) {
+    throw new RuntimeException('A newly activated handoff must persist the configured temporary reply exactly once.');
+}
+
+Database::$conversation['unread_count'] = 0;
+Database::$messages = [];
 $result = $suppress->invoke(null, 'tenant-1', Database::$conversation, 'message-1', 'New customer message', null, true, false);
-if (!array_key_exists('reply', $result) || $result['reply'] !== null || empty($result['preventedBecauseHumanControl']) || Database::$conversation['unread_count'] !== 1) {
+if (!array_key_exists('reply', $result) || $result['reply'] !== null || empty($result['preventedBecauseHumanControl']) || Database::$conversation['unread_count'] !== 1 || Database::$messages !== []) {
     throw new RuntimeException('Inbound messages in a handed-off conversation must be saved without an AI reply.');
 }
 

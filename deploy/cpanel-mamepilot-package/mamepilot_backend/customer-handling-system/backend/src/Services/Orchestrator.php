@@ -126,10 +126,7 @@ final class Orchestrator
             ] + self::attachmentStorageRecord($att));
         }
 
-        // Refresh rolling context after each inbound customer message so every
-        // downstream agent sees the latest summary plus the recent message window.
         if ($resumeInbound) $conversation['summary'] = (string) ($conversation['summary'] ?? '');
-        else $conversation['summary'] = self::refreshConversationSummary($tenantId, $conversation, $inboundId);
 
         // Human-controlled or explicitly handed off: persist the inbound message but never answer.
         if (!empty($conversation['handoff']) || $conversation['ai_status'] !== 'active') {
@@ -138,6 +135,9 @@ final class Orchestrator
             $processingFinished = true;
             return self::suppressInboundReply($tenantId, $conversation, $inboundId, $text, inboundCount: count($bufferedTurns) + 1);
         }
+
+        // Do not refresh agent context for inbound messages received during a handoff.
+        if (!$resumeInbound) $conversation['summary'] = self::refreshConversationSummary($tenantId, $conversation, $inboundId);
 
         // Wallet guard: if balance is below price, fall back to safe non-AI message.
         $agentCfg = AgentConfigService::liveConfig($tenantId);
@@ -187,7 +187,6 @@ final class Orchestrator
                     $inboundIds[] = (string) $turn['id'];
                 }
                 $lastTurn = $processingTurns[count($processingTurns) - 1];
-                $conversation['summary'] = self::refreshConversationSummary($tenantId, $conversation, (string) $lastTurn['id']);
                 $text = self::combinedInboundText($processingTurns);
                 $recentMessages = self::recentMessagesExcluding($conversation['id'], $inboundIds);
                 $attachmentIds = self::attachmentIdsForMessages($tenantId, $inboundIds);
@@ -210,8 +209,10 @@ final class Orchestrator
                         (string) ($agentWork['handover'] ?? $liveState['handover_reason'] ?? 'Staff review requested.'),
                         (string) $customer['name'],
                         count($inboundIds),
+                        self::failureReply($agentCfg, $customer, $recentMessages, $text),
                     );
                 }
+                $conversation['summary'] = self::refreshConversationSummary($tenantId, $conversation, (string) $lastTurn['id']);
                 Database::update('orchestration_runs', ['status' => 'resuming'], 'id = :id AND tenant_id = :t', ['id' => $agentWork['runId'], 't' => $tenantId]);
                 $agentContext = [
                     'summary' => (string) ($conversation['summary'] ?? ''),
@@ -247,6 +248,7 @@ final class Orchestrator
                     (string) ($agentWork['handover'] ?? $liveState['handover_reason'] ?? 'Staff review requested.'),
                     (string) $customer['name'],
                     count($inboundIds),
+                    self::failureReply($agentCfg, $customer, $recentMessages, $text),
                 );
             }
             try {
@@ -277,6 +279,7 @@ final class Orchestrator
                 (string) ($liveState['handover_reason'] ?? 'Staff review requested.'),
                 (string) $customer['name'],
                 count($inboundIds),
+                self::failureReply($agentCfg, $customer, $recentMessages, $text),
             );
         }
         $processingFinished = true;
@@ -571,6 +574,7 @@ final class Orchestrator
         string $reason = 'Staff review requested.',
         string $customerName = '',
         int $inboundCount = 1,
+        ?string $handoffReply = null,
     ): array {
         $updated = Database::run(
             "UPDATE conversations
@@ -583,8 +587,31 @@ final class Orchestrator
         );
         if ($updated->rowCount() !== 1) throw new RuntimeException('Conversation could not be updated after suppressing an AI reply.');
 
+        $reply = null;
+        $replyMessageId = null;
+        if ($handoff && $handoffActivated) {
+            $reply = trim((string) $handoffReply);
+            if ($reply === '') throw new RuntimeException('The configured handoff reply could not be generated.');
+            $replyMessageId = Util::id('msg');
+            Database::insert('messages', [
+                'id' => $replyMessageId,
+                'tenant_id' => $tenantId,
+                'conversation_id' => $conversation['id'],
+                'sender' => 'ai',
+                'sender_name' => 'AI Assistant',
+                'text' => $reply,
+                'delivery_state' => 'sent',
+                'ai_status_decision' => 'handoff',
+            ]);
+            Database::update(
+                'conversations',
+                ['last_message_preview' => mb_substr($reply, 0, 250), 'last_message_at' => Database::now()],
+                'id = :id AND tenant_id = :t',
+                ['id' => $conversation['id'], 't' => $tenantId],
+            );
+        }
         if ($runId !== null && $runId !== '') {
-            ConversationAgentOrchestrator::finish($runId, $handoff ? 'handoff' : 'suppressed', 0.0, null);
+            ConversationAgentOrchestrator::finish($runId, $handoff ? 'handoff' : 'suppressed', 0.0, $replyMessageId);
         }
         if ($handoff && $handoffActivated) {
             UsageService::bumpHandoff($tenantId);
@@ -594,7 +621,8 @@ final class Orchestrator
         return [
             'conversationId' => $conversation['id'],
             'inboundMessageId' => $inboundId,
-            'reply' => null,
+            'reply' => $reply,
+            'replyMessageId' => $replyMessageId,
             'handoff' => $handoff,
             'preventedBecauseHumanControl' => true,
         ];
@@ -788,6 +816,9 @@ final class Orchestrator
 
         $confidence = $mod['confidence'];
         $decision = $mod['decision'];   // send | clarify | handoff
+        if ($decision === 'handoff') {
+            $replyText = self::failureReply($agentCfg, $customer, $history, $text);
+        }
 
         $replyText = PromptBuilder::applyResponseLimits($replyText, $responseRules);
 

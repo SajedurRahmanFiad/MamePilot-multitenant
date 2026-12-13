@@ -179,17 +179,21 @@ final class MamePilotChannelSyncService
         $handoff = !empty($result['handoff']) || !empty($duplicate['handoff']);
         if ($handoff) {
             Database::run(
-                "UPDATE channel_message_states SET status = 'handoff', reply_message_id = :reply_id,
+                "UPDATE channel_message_states SET status = :status, reply_message_id = :reply_id,
                         reply_text = :reply_text, updated_at = UTC_TIMESTAMP()
                  WHERE channel = :channel AND source_message_id = :source_id",
                 [
+                    'status' => $reply !== '' ? 'ready' : 'handoff',
                     'reply_id' => $replyMessageId,
                     'reply_text' => $reply !== '' ? $reply : null,
                     'channel' => $channel,
                     'source_id' => $sourceId,
                 ]
             );
-            return 'done';
+            if ($reply === '') return 'done';
+            $state['status'] = 'ready';
+            $state['reply_text'] = $reply;
+            return self::publishReply($channel, $message, $state) ? 'done' : 'waiting';
         }
 
         if ($reply === '') {

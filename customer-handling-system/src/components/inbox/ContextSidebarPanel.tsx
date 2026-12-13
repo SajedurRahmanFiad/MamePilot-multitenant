@@ -14,6 +14,7 @@ import { AgentDebugLogPanel } from './AgentDebugLogPanel';
 interface ContextSidebarPanelProps {
   conversation: Conversation;
   onUpdatePriority: (p: PriorityType) => void;
+  onHistoryCleared: (conversationId: string) => void;
   onCloseMobileDrawer?: () => void;
   isMobile?: boolean;
 }
@@ -21,6 +22,7 @@ interface ContextSidebarPanelProps {
 export const ContextSidebarPanel: React.FC<ContextSidebarPanelProps> = ({
   conversation,
   onUpdatePriority,
+  onHistoryCleared,
   onCloseMobileDrawer,
   isMobile,
 }) => {
@@ -46,7 +48,7 @@ export const ContextSidebarPanel: React.FC<ContextSidebarPanelProps> = ({
       </div>
 
       <div className="p-4 sm:p-5 space-y-5 overflow-y-auto overflow-x-hidden flex-1">
-        <AgentDebugLogPanel conversationId={conversation.id} />
+        <AgentDebugLogPanel conversationId={conversation.id} onHistoryCleared={onHistoryCleared} />
         <section className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
           <div><h4 className="text-sm font-semibold text-slate-900">Conversation profile</h4><p className="mt-0.5 text-xs text-slate-500">Details the assistant can reuse for this conversation.</p></div>
           <div className="space-y-2 text-xs">
