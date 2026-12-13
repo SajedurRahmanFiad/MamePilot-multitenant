@@ -13,6 +13,7 @@ final class Orchestrator
 {
     private const MAX_BUFFERED_INBOUND_MESSAGES = 9;
     private const MAX_BUFFERED_ATTACHMENTS = 10;
+    private const CHANNEL_TYPING_REFRESH_SECONDS = 15;
 
     /** Entry: ingest payload (API or webhook-normalized). */
     public static function processInbound(string $tenantId, array $payload): array
@@ -101,6 +102,9 @@ final class Orchestrator
         }
 
         $processingFinished = false;
+        $channelContactId = trim((string) ($payload['channelContactId'] ?? ''));
+        $channelPresenceStarted = false;
+        $replyDeliveryPending = false;
         try {
 
         // Step 5: save inbound message
@@ -168,8 +172,21 @@ final class Orchestrator
             'attachmentIds' => $attachmentIds,
         ];
 
+        if ($channelContactId !== '') {
+            MamePilotChannelSyncService::notifyAgentProcessingStarted($channel, $channelContactId);
+            $channelPresenceStarted = true;
+        }
+        $lastTypingRefreshAt = microtime(true);
+        $refreshTypingIndicator = $channelPresenceStarted
+            ? static function () use (&$lastTypingRefreshAt, $channel, $channelContactId): void {
+                if (microtime(true) - $lastTypingRefreshAt < self::CHANNEL_TYPING_REFRESH_SECONDS) return;
+                MamePilotChannelSyncService::refreshAgentTypingIndicator($channel, $channelContactId);
+                $lastTypingRefreshAt = microtime(true);
+            }
+            : null;
+
         try {
-            $agentWork = AgentPlaygroundToolAgent::runLive($tenantId, $conversation, $customer, $text, $inboundId, $agentContext, $mode);
+            $agentWork = AgentPlaygroundToolAgent::runLive($tenantId, $conversation, $customer, $text, $inboundId, $agentContext, $mode, $refreshTypingIndicator);
         } catch (Throwable $e) {
             Database::update('orchestration_runs', ['status' => 'failed', 'error_message' => mb_substr($e->getMessage(), 0, 500)], 'tenant_id = :t AND conversation_id = :c AND inbound_message_id = :m AND status IN (:running,:resuming)', ['t' => $tenantId, 'c' => $conversation['id'], 'm' => $inboundId, 'running' => 'running', 'resuming' => 'resuming']);
             throw $e;
@@ -221,7 +238,7 @@ final class Orchestrator
                     'attachmentIds' => $attachmentIds,
                 ];
                 try {
-                    $agentWork = AgentPlaygroundToolAgent::runLive($tenantId, $conversation, $customer, $text, $inboundId, $agentContext, $mode);
+                    $agentWork = AgentPlaygroundToolAgent::runLive($tenantId, $conversation, $customer, $text, $inboundId, $agentContext, $mode, $refreshTypingIndicator);
                 } catch (Throwable $e) {
                     Database::update('orchestration_runs', ['status' => 'failed', 'error_message' => mb_substr($e->getMessage(), 0, 500)], 'id = :id', ['id' => $agentWork['runId']]);
                     throw $e;
@@ -332,6 +349,7 @@ final class Orchestrator
             'model' => $result['modelId'],
         ], null);
 
+        $replyDeliveryPending = empty($result['suggestionMode']) && trim((string) $result['replyText']) !== '';
         return [
             'conversationId' => $conversation['id'],
             'inboundMessageId' => $inboundId,
@@ -345,6 +363,9 @@ final class Orchestrator
             'orchestrationRunId' => $agentWork['runId'],
         ];
         } finally {
+            if ($channelPresenceStarted && !$replyDeliveryPending) {
+                MamePilotChannelSyncService::notifyAgentProcessingFinished($channel, $channelContactId);
+            }
             self::releaseProcessingLease($tenantId, (string) $conversation['id'], $processingToken, $processingFinished);
         }
     }

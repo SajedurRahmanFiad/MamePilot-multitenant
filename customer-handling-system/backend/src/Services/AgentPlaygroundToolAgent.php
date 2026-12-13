@@ -60,7 +60,7 @@ final class AgentPlaygroundToolAgent
     }
 
     /** Live channel entry point: persists a bounded run and routes every turn through the shared loop. */
-    public static function runLive(string $tenantId, array $conversation, array $customer, string $text, string $inboundId, array $context, string $mode): array
+    public static function runLive(string $tenantId, array $conversation, array $customer, string $text, string $inboundId, array $context, string $mode, ?callable $onProgress = null): array
     {
         AgentToolExecutor::ensureCatalog($tenantId);
         $resumeId = trim((string) ($context['resumeRunId'] ?? ''));
@@ -89,7 +89,7 @@ final class AgentPlaygroundToolAgent
         $started = microtime(true);
         $modelCalls = 0;
         $tokenTotals = ['inputTokens' => 0, 'outputTokens' => 0];
-        $onActivity = static function (array $event) use ($tenantId, $runId, &$modelCalls, &$tokenTotals): void {
+        $onActivity = static function (array $event) use ($tenantId, $runId, &$modelCalls, &$tokenTotals, $onProgress): void {
             $stage = (string) ($event['stage'] ?? 'activity');
             if ($stage === 'model_call') {
                 $modelCalls++;
@@ -131,6 +131,7 @@ final class AgentPlaygroundToolAgent
                 'output' => Database::json($output),
                 'latency_ms' => (int) ($event['latencyMs'] ?? 0),
             ]);
+            if ($onProgress !== null) $onProgress();
         };
         try {
             $history = array_map(static function (array $message): array {

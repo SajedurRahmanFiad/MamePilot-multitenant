@@ -68,8 +68,9 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+    const behavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+    messagesEndRef.current?.scrollIntoView({ behavior });
+  }, [messages, conversation.isAiProcessing]);
 
   useEffect(() => {
     const textarea = textareaRef.current;
@@ -407,6 +408,16 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
             </div>
           );
         })}
+        {conversation.isAiProcessing && (
+          <div className="flex w-full items-start" role="status" aria-live="polite" aria-atomic="true">
+            <span className="sr-only">AI is typing</span>
+            <div aria-hidden="true" className="inline-flex items-center gap-1.5 rounded-2xl rounded-bl-xs border border-ui-border-default bg-ui-card px-4 py-3 text-ui-secondary">
+              <span className="h-2 w-2 rounded-full bg-ui-secondary motion-safe:animate-pulse" />
+              <span className="h-2 w-2 rounded-full bg-ui-secondary motion-safe:animate-pulse" />
+              <span className="h-2 w-2 rounded-full bg-ui-secondary motion-safe:animate-pulse" />
+            </div>
+          </div>
+        )}
         <div ref={messagesEndRef} />
       </div>
 

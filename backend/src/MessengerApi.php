@@ -467,6 +467,7 @@ final class MessengerApi extends BaseService
         try {
             $this->sendSenderAction((string) $contact['psid'], 'mark_seen');
         } catch (\Throwable $exception) {
+            error_log('[MessengerApi] Could not send mark-seen action: ' . $exception->getMessage());
             // Local read state is still valuable if Meta no longer accepts an old action.
         }
         $now = $this->database->nowUtc();

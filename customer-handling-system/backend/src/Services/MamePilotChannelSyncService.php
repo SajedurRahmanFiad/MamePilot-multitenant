@@ -5,6 +5,102 @@ final class MamePilotChannelSyncService
 {
     private const CHANNELS = ['messenger', 'whatsapp'];
 
+    public static function notifyAgentProcessingStarted(string $channel, string $contactId): void
+    {
+        if ($contactId === '') return;
+
+        try {
+            $database = $GLOBALS['mamepilot_database'];
+            $config = $GLOBALS['mamepilot_config'];
+            $userId = self::systemUserId($database);
+            $auth = $GLOBALS['mamepilot_auth']->forUserId($userId);
+
+            if ($channel === 'messenger') {
+                $api = new \App\MessengerApi($database, $auth, $config);
+                try {
+                    $api->markMessengerConversationRead(['contactId' => $contactId]);
+                } catch (Throwable $e) {
+                    error_log('[Inbox channel] Could not mark Messenger conversation seen: ' . $e->getMessage());
+                }
+                try {
+                    $api->sendMessengerSenderAction(['contactId' => $contactId, 'senderAction' => 'typing_on']);
+                } catch (Throwable $e) {
+                    error_log('[Inbox channel] Could not start Messenger typing indicator: ' . $e->getMessage());
+                }
+                return;
+            }
+
+            if ($channel === 'whatsapp') {
+                $api = new \App\WhatsAppApi($database, $auth, $config);
+                try {
+                    $api->markWhatsAppConversationRead(['contactId' => $contactId]);
+                } catch (Throwable $e) {
+                    error_log('[Inbox channel] Could not mark WhatsApp conversation seen: ' . $e->getMessage());
+                }
+                try {
+                    $result = $api->sendWhatsAppTypingIndicator(['contactId' => $contactId]);
+                    if (empty($result['ok'])) {
+                        error_log('[Inbox channel] WhatsApp typing indicator was not started: ' . (string) ($result['reason'] ?? 'unknown reason'));
+                    }
+                } catch (Throwable $e) {
+                    error_log('[Inbox channel] Could not start WhatsApp typing indicator: ' . $e->getMessage());
+                }
+            }
+        } catch (Throwable $e) {
+            error_log('[Inbox channel] Could not initialize channel presence: ' . $e->getMessage());
+        }
+    }
+
+    public static function notifyAgentProcessingFinished(string $channel, string $contactId): void
+    {
+        // WhatsApp has no separate typing-off action; sending the reply ends its indicator.
+        if ($channel !== 'messenger' || $contactId === '') return;
+
+        try {
+            $database = $GLOBALS['mamepilot_database'];
+            $config = $GLOBALS['mamepilot_config'];
+            $userId = self::systemUserId($database);
+            $auth = $GLOBALS['mamepilot_auth']->forUserId($userId);
+            (new \App\MessengerApi($database, $auth, $config))->sendMessengerSenderAction([
+                'contactId' => $contactId,
+                'senderAction' => 'typing_off',
+            ]);
+        } catch (Throwable $e) {
+            error_log('[Inbox channel] Could not stop Messenger typing indicator: ' . $e->getMessage());
+        }
+    }
+
+    public static function refreshAgentTypingIndicator(string $channel, string $contactId): void
+    {
+        if ($contactId === '') return;
+
+        try {
+            $database = $GLOBALS['mamepilot_database'];
+            $config = $GLOBALS['mamepilot_config'];
+            $userId = self::systemUserId($database);
+            $auth = $GLOBALS['mamepilot_auth']->forUserId($userId);
+
+            if ($channel === 'messenger') {
+                (new \App\MessengerApi($database, $auth, $config))->sendMessengerSenderAction([
+                    'contactId' => $contactId,
+                    'senderAction' => 'typing_on',
+                ]);
+                return;
+            }
+
+            if ($channel === 'whatsapp') {
+                $result = (new \App\WhatsAppApi($database, $auth, $config))->sendWhatsAppTypingIndicator([
+                    'contactId' => $contactId,
+                ]);
+                if (empty($result['ok'])) {
+                    error_log('[Inbox channel] WhatsApp typing indicator refresh failed: ' . (string) ($result['reason'] ?? 'unknown reason'));
+                }
+            }
+        } catch (Throwable $e) {
+            error_log('[Inbox channel] Could not refresh channel typing indicator: ' . $e->getMessage());
+        }
+    }
+
     public static function syncPending(int $limit = 25): int
     {
         if (!isset($GLOBALS['mamepilot_database'])) {
@@ -103,13 +199,18 @@ final class MamePilotChannelSyncService
             }
         }
 
-        if (in_array($state['status'], ['sent', 'handoff', 'skipped'], true)) return 'done';
+        if ($state['status'] === 'sent') {
+            self::finishReplyDelivery($channel, $message, $sourceId);
+            return 'done';
+        }
+        if (in_array($state['status'], ['handoff', 'skipped'], true)) return 'done';
 
         if ($state['status'] === 'sending') {
             if (!self::claimStaleSending($channel, $sourceId)) return 'waiting';
             $existing = self::findExistingOutbound($channel, (string) $message['contact_id'], $sourceId);
             if ($existing !== null) {
                 self::markSent($channel, $sourceId, $existing);
+                self::finishReplyDelivery($channel, $message, $sourceId);
                 return 'done';
             }
             Database::run(
@@ -230,6 +331,7 @@ final class MamePilotChannelSyncService
         return [
             'channel' => $channel,
             'text' => $text,
+            'channelContactId' => (string) $message['contact_id'],
             'externalMessageId' => self::externalMessageId($channel, (string) $message['source_message_id']),
             'customerExternalId' => ($channel === 'messenger' ? 'fb_' : 'wa_') . (string) $message['external_contact_id'],
             'customerPhone' => (string) ($message['customer_phone'] ?? ''),
@@ -311,6 +413,7 @@ final class MamePilotChannelSyncService
         $existing = self::findExistingOutbound($channel, (string) $message['contact_id'], $sourceId);
         if ($existing !== null) {
             self::markSent($channel, $sourceId, $existing);
+            self::finishReplyDelivery($channel, $message, $sourceId);
             return true;
         }
 
@@ -348,10 +451,39 @@ final class MamePilotChannelSyncService
                     'source_id' => $sourceId,
                 ]
             );
+            self::finishReplyDelivery($channel, $message, $sourceId);
             return true;
         } catch (Throwable $e) {
+            self::notifyAgentProcessingFinished($channel, (string) $message['contact_id']);
             self::markFailed($channel, $sourceId, $e->getMessage());
             throw $e;
+        }
+    }
+
+    private static function finishReplyDelivery(string $channel, array $message, string $sourceId): void
+    {
+        self::notifyAgentProcessingFinished($channel, (string) $message['contact_id']);
+
+        try {
+            $tenantId = MamePilotTenantContext::tenantId();
+            Database::run(
+                "UPDATE conversations
+                 SET unread_count = 0
+                 WHERE tenant_id = :tenant_id
+                   AND id IN (
+                       SELECT conversation_id FROM messages
+                       WHERE tenant_id = :message_tenant_id
+                         AND sender = 'customer'
+                         AND external_message_id = :external_id
+                   )",
+                [
+                    'tenant_id' => $tenantId,
+                    'message_tenant_id' => $tenantId,
+                    'external_id' => self::externalMessageId($channel, $sourceId),
+                ]
+            );
+        } catch (Throwable $e) {
+            error_log('[Inbox channel] Could not mark the replied-to conversation as seen: ' . $e->getMessage());
         }
     }
 

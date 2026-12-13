@@ -240,12 +240,69 @@ export const InboxPage: React.FC = () => {
 
   useEffect(() => {
     if (!selectedConvId) return;
-    const timer = window.setInterval(() => {
-      api.get<{ conversation: Record<string, any> }>(`/inbox/conversations/${selectedConvId}`)
-        .then(({ conversation }) => setConversations((prev) => prev.map((c) => c.id === selectedConvId ? { ...c, ...conversation } as Conversation : c)))
-        .catch(() => undefined);
-    }, 4000);
-    return () => window.clearInterval(timer);
+    let cancelled = false;
+    let refreshing = false;
+    let previousProcessing: boolean | null = null;
+    let previousLastMessageTime: string | null = null;
+    let previousLastMessage: string | null = null;
+    let previousUnreadCount: number | null = Number(
+      conversations.find((conversation) => conversation.id === selectedConvId)?.unreadCount ?? 0,
+    );
+
+    const refreshConversation = async () => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        const { conversation } = await api.get<{ conversation: Record<string, any> }>(
+          `/inbox/conversations/${selectedConvId}`,
+        );
+        if (cancelled) return;
+
+        const isProcessing = Boolean(conversation.isAiProcessing);
+        const lastMessageTime = String(conversation.lastMessageTime ?? '');
+        const lastMessage = String(conversation.lastMessage ?? '');
+        const unreadCount = Number(conversation.unreadCount ?? 0);
+        const shouldRefreshMessages = previousProcessing === null
+          || previousProcessing !== isProcessing
+          || previousLastMessageTime !== lastMessageTime
+          || previousLastMessage !== lastMessage;
+        const unreadWasCleared = previousUnreadCount !== null
+          && previousUnreadCount > 0
+          && unreadCount === 0;
+
+        setConversations((prev) => prev.map((c) => c.id === selectedConvId
+          ? { ...c, ...conversation } as Conversation
+          : c));
+
+        previousProcessing = isProcessing;
+        previousLastMessageTime = lastMessageTime;
+        previousLastMessage = lastMessage;
+        previousUnreadCount = unreadCount;
+
+        if (unreadWasCleared) {
+          listQ.reload();
+          unreadQ.reload();
+        }
+
+        if (shouldRefreshMessages) {
+          const { messages } = await api.get<{ messages: Message[] }>(
+            `/inbox/conversations/${selectedConvId}/messages`,
+          );
+          if (!cancelled) setMessagesMap((prev) => ({ ...prev, [selectedConvId]: messages }));
+        }
+      } catch (error) {
+        if (!cancelled) console.warn('Could not refresh the active inbox conversation.', error);
+      } finally {
+        refreshing = false;
+      }
+    };
+
+    void refreshConversation();
+    const timer = window.setInterval(() => { void refreshConversation(); }, 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [selectedConvId]);
   const handleTakeoverFromAi = () => {
     const conversationId = selectedConvId;
