@@ -29,11 +29,7 @@ type AgentDebugEntry = {
   error?: string;
   latencyMs?: number;
 };
-type AgentDebugPayload = {
-  entries: AgentDebugEntry[];
-  conversationId: string | null;
-  handoff: boolean;
-};
+type AgentDebugPayload = { entries: AgentDebugEntry[] };
 type ConversationProfile = {
   name: string;
   phone: string;
@@ -48,15 +44,26 @@ type ConversationProfilePayload = {
 
 async function fetchAgentDebug(channel: Channel, externalContactId: string): Promise<AgentDebugPayload> {
   const token = getAuthToken();
-  if (!token || !externalContactId) return { entries: [], conversationId: null, handoff: false };
+  if (!token || !externalContactId) return { entries: [] };
   const params = new URLSearchParams({ channel, externalContactId });
   const response = await fetch(`/customer-handling/api/inbox/debug?${params.toString()}`, {
     headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
   });
   if (!response.ok) throw new Error(`Debug log request failed (${response.status})`);
-  const payload = await response.json() as { entries?: AgentDebugEntry[]; conversationId?: string | null; handoff?: boolean };
+  const payload = await response.json() as { entries?: AgentDebugEntry[] };
+  return { entries: Array.isArray(payload.entries) ? payload.entries : [] };
+}
+
+async function fetchConversationControlState(channel: Channel, externalContactId: string): Promise<{ conversationId: string | null; handoff: boolean }> {
+  const token = getAuthToken();
+  if (!token || !externalContactId) throw new Error('Conversation control is unavailable.');
+  const params = new URLSearchParams({ channel, externalContactId });
+  const response = await fetch(`/customer-handling/api/inbox/control-state?${params.toString()}`, {
+    headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error(`Conversation control state request failed (${response.status}).`);
+  const payload = await response.json() as { conversationId?: string | null; handoff?: boolean };
   return {
-    entries: Array.isArray(payload.entries) ? payload.entries : [],
     conversationId: payload.conversationId || null,
     handoff: Boolean(payload.handoff),
   };
@@ -539,12 +546,25 @@ const Inbox: React.FC = () => {
         const payload = await fetchAgentDebug(selected.channel, externalContactId);
         if (active && requestVersion === debugLoadVersionRef.current) {
           setDebugEntries(payload.entries);
-          setConversationId(payload.conversationId);
-          setHandoffActive(payload.handoff);
           setDebugError('');
         }
       } catch (error) {
-        if (active && requestVersion === debugLoadVersionRef.current) setDebugError(error instanceof Error ? error.message : 'Could not load agent debug log.');
+        if (active && requestVersion === debugLoadVersionRef.current) {
+          setDebugError(error instanceof Error ? error.message : 'Could not load agent debug log.');
+        }
+      }
+      try {
+        const controlState = await fetchConversationControlState(selected.channel, externalContactId);
+        if (active && requestVersion === debugLoadVersionRef.current) {
+          setConversationId(controlState.conversationId);
+          setHandoffActive(controlState.handoff);
+          setAiControlError('');
+        }
+      } catch (error) {
+        if (active && requestVersion === debugLoadVersionRef.current) {
+          setConversationId(null);
+          setAiControlError(error instanceof Error ? error.message : 'Could not load conversation control state.');
+        }
       } finally {
         if (active && requestVersion === debugLoadVersionRef.current) setDebugLoading(false);
       }

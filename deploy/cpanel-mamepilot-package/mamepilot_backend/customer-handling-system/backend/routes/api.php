@@ -89,6 +89,7 @@ return function (Router $r): void {
     $r->get('/agent/runs', [AgentConfigController::class, 'orchestrationRuns']);
 
     // Inbox debugging
+    $r->get('/inbox/control-state', [InboxControlStateController::class, 'show']);
     $r->get('/inbox/debug', [InboxController::class, 'debug']);
     $r->get('/inbox/conversations/{id}/debug', [InboxController::class, 'conversationDebug']);
     $r->delete('/inbox/conversations/{id}/debug', [InboxController::class, 'clearDebug']);

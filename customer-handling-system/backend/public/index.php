@@ -54,6 +54,7 @@ require_once __DIR__ . '/../src/Services/AgentPlaygroundJobService.php';
 require_once __DIR__ . '/../src/Controllers/AuthController.php';
 require_once __DIR__ . '/../src/Controllers/TeamController.php';
 require_once __DIR__ . '/../src/Controllers/InboxController.php';
+require_once __DIR__ . '/../src/Controllers/InboxControlStateController.php';
 require_once __DIR__ . '/../src/Controllers/KnowledgeController.php';
 require_once __DIR__ . '/../src/Controllers/AgentConfigController.php';
 require_once __DIR__ . '/../src/Controllers/ToolsController.php';
