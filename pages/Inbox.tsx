@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, AudioLines, Clock, FileText, Heart, ImagePlus, Info, Loader2, MessageCircle, Paperclip, Pause, Phone, Play, RefreshCw, Reply, Search, Send, StopCircle, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { AlertCircle, ArrowLeft, AudioLines, Bot, Clock, FileText, Heart, ImagePlus, Info, Loader2, MessageCircle, Paperclip, Pause, Phone, Play, RefreshCw, Reply, Search, Send, StopCircle, Trash2, UserRound, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { MessengerContact, MessengerMessage, WhatsAppContact, WhatsAppMessage } from '../types';
 import { theme } from '../theme';
 import { useMessengerContacts, useMessengerMessages, useWhatsAppContacts, useWhatsAppMessages, useWhatsAppTemplates } from '../src/hooks/useQueries';
@@ -29,6 +29,11 @@ type AgentDebugEntry = {
   error?: string;
   latencyMs?: number;
 };
+type AgentDebugPayload = {
+  entries: AgentDebugEntry[];
+  conversationId: string | null;
+  handoff: boolean;
+};
 type ConversationProfile = {
   name: string;
   phone: string;
@@ -41,16 +46,41 @@ type ConversationProfilePayload = {
   lastOrderUrl: string | null;
 };
 
-async function fetchAgentDebug(channel: Channel, externalContactId: string): Promise<AgentDebugEntry[]> {
+async function fetchAgentDebug(channel: Channel, externalContactId: string): Promise<AgentDebugPayload> {
   const token = getAuthToken();
-  if (!token || !externalContactId) return [];
+  if (!token || !externalContactId) return { entries: [], conversationId: null, handoff: false };
   const params = new URLSearchParams({ channel, externalContactId });
   const response = await fetch(`/customer-handling/api/inbox/debug?${params.toString()}`, {
     headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
   });
   if (!response.ok) throw new Error(`Debug log request failed (${response.status})`);
-  const payload = await response.json() as { entries?: AgentDebugEntry[] };
-  return Array.isArray(payload.entries) ? payload.entries : [];
+  const payload = await response.json() as { entries?: AgentDebugEntry[]; conversationId?: string | null; handoff?: boolean };
+  return {
+    entries: Array.isArray(payload.entries) ? payload.entries : [],
+    conversationId: payload.conversationId || null,
+    handoff: Boolean(payload.handoff),
+  };
+}
+
+async function setConversationAiControl(conversationId: string, action: 'takeover' | 'release'): Promise<void> {
+  const token = getAuthToken();
+  if (!token || !conversationId) throw new Error('Conversation control is unavailable.');
+  const response = await fetch(`/customer-handling/api/inbox/conversations/${encodeURIComponent(conversationId)}/ai-control`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ action }),
+  });
+  if (!response.ok) throw new Error(`Could not ${action === 'takeover' ? 'take over' : 'release'} this conversation (${response.status}).`);
+}
+
+async function clearConversationAiContext(conversationId: string): Promise<void> {
+  const token = getAuthToken();
+  if (!token || !conversationId) throw new Error('Conversation history is unavailable.');
+  const response = await fetch(`/customer-handling/api/inbox/conversations/${encodeURIComponent(conversationId)}/debug`, {
+    method: 'DELETE',
+    headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+  });
+  if (!response.ok) throw new Error(`Could not clear conversation history (${response.status}).`);
 }
 
 async function fetchConversationProfile(channel: Channel, externalContactId: string): Promise<ConversationProfilePayload> {
@@ -77,12 +107,34 @@ async function updateConversationProfile(channel: Channel, externalContactId: st
   return await response.json() as ConversationProfilePayload;
 }
 
-const CustomerInfoPanel: React.FC<{ selected: InboxContact; profile: ConversationProfilePayload | null; profileLoading: boolean; profileError: string; profileSaving: boolean; profileSaveError: string; onSaveProfile: (input: Partial<ConversationProfile>) => void; debugEntries: AgentDebugEntry[]; debugLoading: boolean; debugError: string; onClose?: () => void; isMobile?: boolean }> = ({ selected, profile, profileLoading, profileError, profileSaving, profileSaveError, onSaveProfile, debugEntries, debugLoading, debugError, onClose, isMobile }) => {
+const CustomerInfoPanel: React.FC<{
+  selected: InboxContact;
+  profile: ConversationProfilePayload | null;
+  profileLoading: boolean;
+  profileError: string;
+  profileSaving: boolean;
+  profileSaveError: string;
+  onSaveProfile: (input: Partial<ConversationProfile>) => void;
+  debugEntries: AgentDebugEntry[];
+  debugLoading: boolean;
+  debugError: string;
+  conversationId: string | null;
+  clearHistoryLoading: boolean;
+  clearHistoryError: string;
+  clearHistorySuccess: string;
+  onClearHistory: () => Promise<boolean>;
+  onClose?: () => void;
+  isMobile?: boolean;
+}> = ({ selected, profile, profileLoading, profileError, profileSaving, profileSaveError, onSaveProfile, debugEntries, debugLoading, debugError, conversationId, clearHistoryLoading, clearHistoryError, clearHistorySuccess, onClearHistory, onClose, isMobile }) => {
   const contact = selected.contact;
   const whatsapp = selected.channel === 'whatsapp';
   const whatsappContact = whatsapp ? contact as WhatsAppContact : null;
   const messengerContact = !whatsapp ? contact as MessengerContact : null;
   const [form, setForm] = useState({ name: '', phone: '', address: '', interestedProduct: '', profileSummary: '' });
+  const [clearConfirmationOpen, setClearConfirmationOpen] = useState(false);
+  const [clearPhrase, setClearPhrase] = useState('');
+  const clearPhraseRef = useRef<HTMLInputElement>(null);
+  const clearTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     setForm({
       name: profile?.profile.name ?? contact.name,
@@ -92,6 +144,13 @@ const CustomerInfoPanel: React.FC<{ selected: InboxContact; profile: Conversatio
       profileSummary: profile?.profile.profile_summary ?? '',
     });
   }, [profile, contact.name, whatsappContact?.phoneNumber]);
+  useEffect(() => {
+    if (clearConfirmationOpen) clearPhraseRef.current?.focus();
+  }, [clearConfirmationOpen]);
+  useEffect(() => {
+    setClearConfirmationOpen(false);
+    setClearPhrase('');
+  }, [selected.channel, contact.id]);
   const saveProfile = () => {
     onSaveProfile({
       name: form.name.trim(),
@@ -100,6 +159,14 @@ const CustomerInfoPanel: React.FC<{ selected: InboxContact; profile: Conversatio
       interested_products: form.interestedProduct.split(',').map((value) => value.trim()).filter(Boolean),
       profile_summary: form.profileSummary.trim(),
     });
+  };
+  const confirmClearHistory = async () => {
+    if (clearPhrase !== 'CLEAR' || clearHistoryLoading) return;
+    if (await onClearHistory()) {
+      setClearConfirmationOpen(false);
+      setClearPhrase('');
+      clearTriggerRef.current?.focus();
+    }
   };
   return <aside className="flex h-full w-full flex-col bg-white">
     <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3">
@@ -135,8 +202,24 @@ const CustomerInfoPanel: React.FC<{ selected: InboxContact; profile: Conversatio
       <section className="mt-5 border-t border-slate-200 pt-4">
         <div className="flex items-center justify-between gap-2">
           <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">Agent debug log</h4>
-          {debugLoading && <Loader2 size={14} className="animate-spin text-slate-400" />}
+          <div className="flex items-center gap-2">
+            {debugLoading && <Loader2 size={14} className="animate-spin text-slate-400" />}
+            <button ref={clearTriggerRef} type="button" disabled={!conversationId || clearHistoryLoading} onClick={() => { setClearPhrase(''); setClearConfirmationOpen(true); }} aria-label="Clear conversation history and AI context" title="Clear conversation history and AI context" className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border ${theme.colors.border.secondary} px-2 py-1 text-xs font-semibold ${theme.colors.danger.text} transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] disabled:cursor-not-allowed disabled:opacity-50`}>
+              {clearHistoryLoading ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} aria-hidden="true" />}
+              <span>Clear history</span>
+            </button>
+          </div>
         </div>
+        {clearHistoryError && <p role="alert" className={`mt-2 rounded-lg ${theme.colors.danger[50]} p-2 text-xs ${theme.colors.danger[700]}`}>{clearHistoryError}</p>}
+        {clearHistorySuccess && <p role="status" className={`mt-2 rounded-lg ${theme.colors.success[50]} p-2 text-xs ${theme.colors.text.primary}`}>{clearHistorySuccess}</p>}
+        {clearConfirmationOpen && <div role="group" aria-labelledby="clear-agent-context-title" className={`mt-3 space-y-2 rounded-xl border ${theme.colors.border.secondary} ${theme.colors.danger[50]} p-3`}>
+          <p id="clear-agent-context-title" className={`text-xs leading-5 ${theme.colors.danger[700]}`}>This permanently clears the conversation history and AI context. Customer profile information will be kept. Type CLEAR to confirm.</p>
+          <input ref={clearPhraseRef} value={clearPhrase} onChange={(event) => setClearPhrase(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') { setClearConfirmationOpen(false); setClearPhrase(''); clearTriggerRef.current?.focus(); } }} aria-label="Type CLEAR to confirm" autoComplete="off" className={`w-full rounded-lg border ${theme.colors.border.secondary} ${theme.colors.bg.primary} px-3 py-2 text-xs ${theme.colors.text.primary} outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]`} />
+          <div className="flex justify-end gap-2">
+            <button type="button" disabled={clearHistoryLoading} onClick={() => { setClearConfirmationOpen(false); setClearPhrase(''); clearTriggerRef.current?.focus(); }} className={`min-h-8 rounded-lg px-3 py-1 text-xs font-semibold ${theme.colors.text.secondary} hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] disabled:cursor-not-allowed disabled:opacity-50`}>Cancel</button>
+            <button type="button" disabled={clearPhrase !== 'CLEAR' || clearHistoryLoading} onClick={() => void confirmClearHistory()} className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold ${theme.buttons.danger} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50`}>{clearHistoryLoading && <Loader2 size={13} className="animate-spin" />}Clear history and AI context</button>
+          </div>
+        </div>}
         <div className="mt-3 max-h-72 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2">
           {debugError ? <p className="p-2 text-xs text-rose-700">{debugError}</p> : debugEntries.length === 0 ? <p className="p-2 text-xs text-slate-500">{debugLoading ? 'Loading agent activity…' : 'No agent activity recorded yet.'}</p> : <ol className="space-y-2">{debugEntries.map((entry, index) => <li key={`${entry.at ?? 'entry'}-${index}`} className="rounded-lg border border-slate-200 bg-white p-2.5">
             <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
@@ -354,6 +437,14 @@ const Inbox: React.FC = () => {
   const [debugEntries, setDebugEntries] = useState<AgentDebugEntry[]>([]);
   const [debugLoading, setDebugLoading] = useState(false);
   const [debugError, setDebugError] = useState('');
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [handoffActive, setHandoffActive] = useState(false);
+  const [aiControlLoading, setAiControlLoading] = useState(false);
+  const [aiControlError, setAiControlError] = useState('');
+  const [clearHistoryLoading, setClearHistoryLoading] = useState(false);
+  const [clearHistoryError, setClearHistoryError] = useState('');
+  const [clearHistorySuccess, setClearHistorySuccess] = useState('');
+  const debugLoadVersionRef = useRef(0);
   const [conversationProfile, setConversationProfile] = useState<ConversationProfilePayload | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [profileError, setProfileError] = useState('');
@@ -426,26 +517,36 @@ const Inbox: React.FC = () => {
     if (!selected) {
       setDebugEntries([]);
       setDebugError('');
+      setConversationId(null);
+      setHandoffActive(false);
       return;
     }
     setDebugEntries([]);
     setDebugError('');
+    setConversationId(null);
+    setHandoffActive(Boolean(selected.contact.handoff));
+    setAiControlError('');
+    setClearHistoryError('');
+    setClearHistorySuccess('');
     let active = true;
     const externalContactId = selected.channel === 'messenger'
       ? (selected.contact as MessengerContact).psid
       : (selected.contact as WhatsAppContact).waId;
     const load = async () => {
+      const requestVersion = ++debugLoadVersionRef.current;
       setDebugLoading(true);
       try {
-        const entries = await fetchAgentDebug(selected.channel, externalContactId);
-        if (active) {
-          setDebugEntries(entries);
+        const payload = await fetchAgentDebug(selected.channel, externalContactId);
+        if (active && requestVersion === debugLoadVersionRef.current) {
+          setDebugEntries(payload.entries);
+          setConversationId(payload.conversationId);
+          setHandoffActive(payload.handoff);
           setDebugError('');
         }
       } catch (error) {
-        if (active) setDebugError(error instanceof Error ? error.message : 'Could not load agent debug log.');
+        if (active && requestVersion === debugLoadVersionRef.current) setDebugError(error instanceof Error ? error.message : 'Could not load agent debug log.');
       } finally {
-        if (active) setDebugLoading(false);
+        if (active && requestVersion === debugLoadVersionRef.current) setDebugLoading(false);
       }
     };
     void load();
@@ -518,6 +619,41 @@ const Inbox: React.FC = () => {
   const templates = (templatesQuery.data?.data || []) as InboxTemplate[];
   const activeTemplate = templates.find((template) => `${template.name}:${template.language}` === templateSelection);
   const activeTemplateFields = templateFields(activeTemplate);
+
+  const handleAiControl = async (action: 'takeover' | 'release') => {
+    if (!conversationId || aiControlLoading) return;
+    setAiControlLoading(true);
+    setAiControlError('');
+    try {
+      await setConversationAiControl(conversationId, action);
+      setHandoffActive(action === 'takeover');
+      void queryClient.invalidateQueries({ queryKey: ['messenger', 'contacts'] });
+      void queryClient.invalidateQueries({ queryKey: ['whatsapp', 'contacts'] });
+    } catch (error) {
+      setAiControlError(error instanceof Error ? error.message : 'Could not update AI control for this conversation.');
+    } finally {
+      setAiControlLoading(false);
+    }
+  };
+  const handleClearHistory = async (): Promise<boolean> => {
+    if (!conversationId || clearHistoryLoading) return false;
+    setClearHistoryLoading(true);
+    setClearHistoryError('');
+    setClearHistorySuccess('');
+    try {
+      await clearConversationAiContext(conversationId);
+      debugLoadVersionRef.current++;
+      setDebugEntries([]);
+      setDebugLoading(false);
+      setClearHistorySuccess('Conversation history and AI context cleared. Customer profile information was kept.');
+      return true;
+    } catch (error) {
+      setClearHistoryError(error instanceof Error ? error.message : 'Could not clear conversation history and AI context.');
+      return false;
+    } finally {
+      setClearHistoryLoading(false);
+    }
+  };
 
   const conversations = useMemo<InboxContact[]>(() => {
     const combined: InboxContact[] = [];
@@ -1160,13 +1296,24 @@ const Inbox: React.FC = () => {
           : conversations.length === 0 ? <div className="px-6 py-14 text-center"><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400"><MessageCircle size={22} /></div><p className="mt-4 text-sm font-bold text-slate-700">No conversations found</p><p className="mt-1 text-xs leading-relaxed text-slate-400">New Messenger and WhatsApp messages will appear here.</p></div>
           : conversations.map(({ channel, contact }) => { const isSelected = selected?.channel === channel && selected.contact.id === contact.id; const channelIcon = channel === 'messenger' ? '/channel-icons/messenger.png' : '/channel-icons/whatsapp.png'; return <button key={`${channel}:${contact.id}`} type="button" onClick={() => { stickToBottomRef.current = true; pendingSelectionKeyRef.current = `${channel}:${contact.id}`; setSelected({ channel, contact }); setSearchParams({ channel, contactId: contact.id }); setDraft(''); setSendError(''); }} aria-current={isSelected ? 'true' : undefined} className={`relative flex w-full items-center gap-3 p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isSelected ? 'bg-slate-200/80' : contact.unreadCount ? 'bg-white hover:bg-slate-50/80' : 'bg-slate-100/60 hover:bg-slate-50/80'}`}>
             <div className="relative mt-0.5 shrink-0">{'profilePictureUrl' in contact && contact.profilePictureUrl ? <img src={contact.profilePictureUrl} alt="" className="h-10 w-10 rounded-full object-cover" /> : <div className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200/80 bg-slate-100 text-xs font-semibold text-slate-500">{initials(contact.name)}</div>}<img src={channelIcon} alt={channelLabel(channel)} className="absolute -bottom-1 -right-1 h-5 w-5 rounded-full border-2 border-white object-cover" /></div>
-            <div className="flex min-w-0 flex-1 flex-col gap-1"><div className="flex items-center justify-between gap-2"><div className="flex min-w-0 items-center gap-1.5">{contact.handoff && <span className="inline-flex shrink-0 items-center rounded-md bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800"><AlertCircle className="mr-0.5 h-3 w-3" aria-hidden="true" />Needs attention</span>}<p className="truncate text-xs font-bold text-slate-900">{contact.name}</p></div><span className="shrink-0 font-mono text-[10px] text-slate-400">{timeLabel(contact.lastMessageAt)}</span></div><div className="flex min-w-0 items-center justify-between gap-2"><p className={`min-w-0 flex-1 truncate text-xs leading-snug ${contact.unreadCount ? 'font-bold text-slate-900' : 'text-slate-500'}`}>{contact.lastMessagePreview || (channel === 'whatsapp' ? (contact as WhatsAppContact).phoneNumber : 'Conversation')}</p>{contact.unreadCount > 0 && <span className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color,#0f2f57)] px-1 text-[9px] font-bold text-white">{contact.unreadCount > 99 ? '99+' : contact.unreadCount}</span>}</div></div>
+            <div className="flex min-w-0 flex-1 flex-col gap-1"><div className="flex items-center justify-between gap-2"><div className="flex min-w-0 items-center gap-1.5">            {contact.handoff && <span role="img" aria-label="Needs attention" title="Needs attention" className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${theme.colors.warning[100]} ${theme.colors.text.primary}`}><AlertCircle className="h-3.5 w-3.5" aria-hidden="true" /></span>}<p className="truncate text-xs font-bold text-slate-900">{contact.name}</p></div><span className="shrink-0 font-mono text-[10px] text-slate-400">{timeLabel(contact.lastMessageAt)}</span></div><div className="flex min-w-0 items-center justify-between gap-2"><p className={`min-w-0 flex-1 truncate text-xs leading-snug ${contact.unreadCount ? 'font-bold text-slate-900' : 'text-slate-500'}`}>{contact.lastMessagePreview || (channel === 'whatsapp' ? (contact as WhatsAppContact).phoneNumber : 'Conversation')}</p>{contact.unreadCount > 0 && <span className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color,#0f2f57)] px-1 text-[9px] font-bold text-white">{contact.unreadCount > 99 ? '99+' : contact.unreadCount}</span>}</div></div>
           </button>; })}
       </div>
     </aside>
     <section className={`${selected ? 'flex' : 'hidden lg:flex'} min-h-0 min-w-0 flex-1 flex-col ${theme.colors.bg.secondary}`}>
       {!selected || !selectedContact ? <div className="flex flex-1 items-center justify-center p-8 text-center"><div><div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-white text-slate-400"><MessageCircle size={24} /></div><h2 className="mt-4 text-base font-semibold text-slate-800">No conversation selected</h2><p className="mt-1.5 max-w-sm text-sm leading-relaxed text-slate-500">Select a conversation from the list to view its messages.</p></div></div> : <>
-        <header className="flex min-h-[72px] shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 sm:px-6"><button type="button" onClick={() => { setSearchParams({}); setDraft(''); }} aria-label="Back to conversations" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 lg:hidden"><ArrowLeft size={19} /></button><div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-black ${selected.channel === 'messenger' ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}`}>{initials(selectedContact.name)}</div><div className="min-w-0 flex-1"><h2 className="truncate text-sm font-black text-slate-900">{selectedContact.name}</h2><p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500"><img src={selected.channel === 'messenger' ? '/channel-icons/messenger.png' : '/channel-icons/whatsapp.png'} alt="" className="h-4 w-4 shrink-0 rounded-full object-cover" />{selected.channel === 'whatsapp' ? ` · +${(selectedContact as WhatsAppContact).phoneNumber}` : (selectedContact as MessengerContact).canReply ? ' · Ready to reply' : ' · Waiting for customer'}</p></div>{selected.channel === 'whatsapp' && <button type="button" onClick={() => { setTemplatesOpen(true); setTemplateSelection(''); setTemplateValues({}); }} className="rounded-lg border border-emerald-200 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50">Saved message</button>}<button type="button" onClick={() => setInfoPanelOpen((open) => !open)} aria-label="View customer information" title="View customer information" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]"><Info size={19} /></button></header>
+        <header className="flex min-h-[72px] shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 sm:gap-3 sm:px-6">
+          <button type="button" onClick={() => { setSearchParams({}); setDraft(''); }} aria-label="Back to conversations" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] lg:hidden"><ArrowLeft size={19} /></button>
+          <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-black ${selected.channel === 'messenger' ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}`}>{initials(selectedContact.name)}</div>
+          <div className="min-w-0 flex-1"><h2 className="truncate text-sm font-black text-slate-900">{selectedContact.name}</h2><p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500"><img src={selected.channel === 'messenger' ? '/channel-icons/messenger.png' : '/channel-icons/whatsapp.png'} alt="" className="h-4 w-4 shrink-0 rounded-full object-cover" />{selected.channel === 'whatsapp' ? ` · +${(selectedContact as WhatsAppContact).phoneNumber}` : (selectedContact as MessengerContact).canReply ? ' · Ready to reply' : ' · Waiting for customer'}</p></div>
+          {selected.channel === 'whatsapp' &&                     <button type="button" onClick={() => { setTemplatesOpen(true); setTemplateSelection(''); setTemplateValues({}); }} aria-label="Saved message" title="Saved message" className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border ${theme.colors.border.secondary} px-2 py-2 text-xs font-bold ${theme.colors.text.primary} hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] sm:px-3`}><FileText size={14} aria-hidden="true" /><span className="hidden sm:inline">Saved message</span></button>}
+          <button type="button" onClick={() => void handleAiControl(handoffActive ? 'release' : 'takeover')} disabled={!conversationId || aiControlLoading} aria-label={handoffActive ? 'Release to AI' : 'Take over conversation'} title={!conversationId ? 'Conversation is not available for AI control' : handoffActive ? 'Release to AI' : 'Take over conversation'} className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${handoffActive ? 'border-[var(--primary-color,#0f2f57)] bg-[var(--primary-color,#0f2f57)] text-white hover:bg-[var(--primary-dark,#0c203b)]' : `border ${theme.colors.border.secondary} ${theme.colors.warning[50]} ${theme.colors.text.primary} hover:opacity-80`}`}>
+            {aiControlLoading ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : handoffActive ? <Bot size={15} aria-hidden="true" /> : <UserRound size={15} aria-hidden="true" />}
+            <span>{aiControlLoading ? 'Updating…' : handoffActive ? 'Release to AI' : 'Take over'}</span>
+          </button>
+          <button type="button" onClick={() => setInfoPanelOpen((open) => !open)} aria-label="View customer information" title="View customer information" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]"><Info size={19} /></button>
+        </header>
+        {aiControlError && <p role="alert" className="border-b border-rose-100 bg-rose-50 px-4 py-2 text-xs text-rose-700">{aiControlError}</p>}
         {selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply && <div className="border-b border-amber-100 bg-amber-50 px-4 py-2 text-center text-xs font-bold text-amber-800">You can reply after this customer sends a new message.</div>}
         <div ref={scrollRef} onScroll={(event) => { if (initialScrollPendingRef.current) return; const element = event.currentTarget; stickToBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64; if (element.scrollTop < 80 && !olderLoadLockRef.current && messageQuery.data?.hasOlder) void loadOlderMessages(); }} className="relative min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8">{messageQuery.isPending ? <div className="flex h-full items-center justify-center"><Loader2 className="animate-spin text-[var(--primary-color,#0f2f57)]" /></div> : messageQuery.isError ? <div className="mx-auto mt-8 max-w-md rounded-2xl bg-white p-5 text-center shadow-sm"><AlertCircle className="mx-auto text-red-400" /><p className="mt-2 text-sm font-bold text-red-700">Messages could not be loaded</p><button type="button" onClick={() => messageQuery.refetch()} className="mt-2 text-xs font-bold text-[var(--primary-color,#0f2f57)]">Try again</button></div> : visibleMessages.length === 0 ? <div className="flex h-full items-center justify-center text-sm text-slate-400">No messages yet. Send the first reply below.</div> : <div ref={messageFlowRef} className="mx-auto max-w-3xl space-y-3">{loadingOlderMessages && <div className="flex justify-center py-2" role="status" aria-label="Loading older messages"><Loader2 size={18} className="animate-spin text-[var(--primary-color,#0f2f57)]" /></div>}{visibleMessages.map((message, index) => {
           const outgoing = message.direction === 'outbound';
@@ -1234,11 +1381,11 @@ const Inbox: React.FC = () => {
     {selected && infoPanelOpen && (
       <>
         <aside className="hidden h-full w-[320px] shrink-0 border-l border-slate-200 lg:flex xl:w-[360px]">
-          <CustomerInfoPanel selected={selected} profile={conversationProfile} profileLoading={profileLoading} profileError={profileError} profileSaving={profileSaving} profileSaveError={profileSaveError} onSaveProfile={handleSaveProfile} debugEntries={debugEntries} debugLoading={debugLoading} debugError={debugError} />
+          <CustomerInfoPanel selected={selected} profile={conversationProfile} profileLoading={profileLoading} profileError={profileError} profileSaving={profileSaving} profileSaveError={profileSaveError} onSaveProfile={handleSaveProfile} debugEntries={debugEntries} debugLoading={debugLoading} debugError={debugError} conversationId={conversationId} clearHistoryLoading={clearHistoryLoading} clearHistoryError={clearHistoryError} clearHistorySuccess={clearHistorySuccess} onClearHistory={handleClearHistory} />
         </aside>
         <div className="fixed inset-0 z-[100] flex justify-end bg-slate-950/40 lg:hidden" onMouseDown={(event) => { if (event.target === event.currentTarget) setInfoPanelOpen(false); }}>
           <div className="h-full w-[85vw] max-w-sm bg-white shadow-2xl">
-            <CustomerInfoPanel selected={selected} profile={conversationProfile} profileLoading={profileLoading} profileError={profileError} profileSaving={profileSaving} profileSaveError={profileSaveError} onSaveProfile={handleSaveProfile} debugEntries={debugEntries} debugLoading={debugLoading} debugError={debugError} onClose={() => setInfoPanelOpen(false)} isMobile />
+            <CustomerInfoPanel selected={selected} profile={conversationProfile} profileLoading={profileLoading} profileError={profileError} profileSaving={profileSaving} profileSaveError={profileSaveError} onSaveProfile={handleSaveProfile} debugEntries={debugEntries} debugLoading={debugLoading} debugError={debugError} conversationId={conversationId} clearHistoryLoading={clearHistoryLoading} clearHistoryError={clearHistoryError} clearHistorySuccess={clearHistorySuccess} onClearHistory={handleClearHistory} onClose={() => setInfoPanelOpen(false)} isMobile />
           </div>
         </div>
       </>

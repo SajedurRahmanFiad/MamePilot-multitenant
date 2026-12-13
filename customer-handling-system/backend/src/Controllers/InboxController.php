@@ -81,8 +81,12 @@ final class InboxController
         $ctx = $req->auth;
         $tenantId = $ctx->requireTenantId($req);
         $resolved = self::resolveChannelConversation($tenantId, $req);
-        if (!$resolved) Response::json(['entries' => []]);
-        Response::json(['entries' => self::conversationTrace($tenantId, (string) $resolved['conversation']['id'])]);
+        if (!$resolved) Response::json(['entries' => [], 'conversationId' => null, 'handoff' => false]);
+        Response::json([
+            'entries' => self::conversationTrace($tenantId, (string) $resolved['conversation']['id']),
+            'conversationId' => (string) $resolved['conversation']['id'],
+            'handoff' => !empty($resolved['conversation']['handoff']),
+        ]);
     }
 
     /** Resolve the inbox contact query (channel + external contact id) to its rows. */
@@ -100,7 +104,7 @@ final class InboxController
         );
         if (!$customer) return null;
         $conversation = Database::fetchOne(
-            'SELECT id FROM conversations WHERE tenant_id = :t AND customer_id = :c AND channel = :ch ORDER BY last_message_at DESC LIMIT 1',
+            'SELECT id, handoff FROM conversations WHERE tenant_id = :t AND customer_id = :c AND channel = :ch ORDER BY last_message_at DESC LIMIT 1',
             ['t' => $tenantId, 'c' => $customer['id'], 'ch' => $channel]
         );
         if (!$conversation) return null;
