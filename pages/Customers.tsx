@@ -9,8 +9,8 @@ import DynamicFilterBar from '../components/DynamicFilterBar';
 import FilterBar, { FilterRange } from '../components/FilterBar';
 import Pagination from '../src/components/Pagination';
 import { theme } from '../theme';
-import { useCustomersPage, useSystemDefaults, useUsersMini, useCustomerFilterOptions } from '../src/hooks/useQueries';
-import { useDeleteCustomer } from '../src/hooks/useMutations';
+import { useCustomersPage, useSystemDefaults, useUsersMini, useCustomerFilterOptions, useCourierSettings } from '../src/hooks/useQueries';
+import { useDeleteCustomer, useCheckFraudCourierHistory } from '../src/hooks/useMutations';
 import { useToastNotifications } from '../src/contexts/ToastContext';
 import { useAuth } from '../src/contexts/AuthProvider';
 import { useUrlSyncedSearchQuery } from '../src/hooks/useUrlSyncedSearchQuery';
@@ -19,7 +19,7 @@ import { useMemo, useEffect } from 'react';
 import { isTempId } from '../src/utils/optimisticIdMap';
 import { buildHistoryBackState, getPositivePageParam } from '../src/utils/navigation';
 import { useRolePermissions } from '../src/hooks/useRolePermissions';
-import { decodeDynamicTextFilterValue, encodeDynamicTextFilterValue } from '../utils';
+import { decodeDynamicTextFilterValue, encodeDynamicTextFilterValue, normalizePhoneSearchValue } from '../utils';
 import { useSubscriptionReadOnly } from '../src/contexts/SubscriptionReadOnlyContext';
 import { WRITE_FREEZE_ENABLED, WRITE_FREEZE_MESSAGE } from '../src/config/incidentMode';
 import { useCapabilities } from '../src/hooks/useCapabilities';
@@ -31,7 +31,7 @@ const Customers: React.FC = () => {
   const queryClient = useQueryClient();
   const toast = useToastNotifications();
   const { user } = useAuth();
-  const { settings: capabilitySettings } = useCapabilities(Boolean(user));
+  const { settings: capabilitySettings, hasCapability } = useCapabilities(Boolean(user));
   const terminology = getBusinessTerminology(capabilitySettings?.businessMode);
   const entityLabel = terminology.customer;
   const entityPlural = terminology.customers;
@@ -82,6 +82,54 @@ const Customers: React.FC = () => {
   const canCreateCustomers = can('customers.create');
   const canEditCustomers = can('customers.edit');
   const canDeleteCustomers = can('customers.delete');
+  const canUseFraudChecker = can('fraudChecker.check') && hasCapability('fraud_checker');
+  const { data: courierSettings } = useCourierSettings();
+  const fraudCheckerConfigured = Boolean(
+    (courierSettings?.fraudChecker?.provider === 'fraudspy'
+      ? (courierSettings?.fraudChecker?.fraudspyApiKey || courierSettings?.fraudChecker?.apiKey)
+      : courierSettings?.fraudChecker?.apiKey)?.trim()
+  );
+  const fraudCheckMutation = useCheckFraudCourierHistory();
+  const [calculatingCustomerId, setCalculatingCustomerId] = React.useState<string | null>(null);
+  const [ratingOverrides, setRatingOverrides] = React.useState<Record<string, number>>({});
+
+  const handleCalculateRating = React.useCallback((customer: Customer) => {
+    if (isReadOnly) {
+      showReadOnlyWarning();
+      return;
+    }
+    if (!canUseFraudChecker) {
+      toast.warning('You do not have permission to use the Fraud Checker.');
+      return;
+    }
+    if (!fraudCheckerConfigured) {
+      toast.warning('Courier history is not available yet. Ask an administrator to configure it in Settings.');
+      return;
+    }
+    const phone = normalizePhoneSearchValue(customer.phone);
+    if (!/^0\d{10}$/.test(phone)) {
+      toast.warning('A valid 11-digit phone number starting with 0 is required.');
+      return;
+    }
+
+    setCalculatingCustomerId(customer.id);
+    fraudCheckMutation.mutate(
+      { phone, customerId: customer.id },
+      {
+        onSuccess: (result) => {
+          const percentage = Math.max(0, Math.min(100, Number(result.summary?.successRatio ?? 0)));
+          setRatingOverrides((current) => ({ ...current, [customer.id]: percentage }));
+          setCalculatingCustomerId(null);
+          toast.success(`Fraud rating calculated: ${Math.round(percentage)}%.`);
+          queryClient.invalidateQueries({ queryKey: ['customers'], exact: false, type: 'active' });
+        },
+        onError: (error) => {
+          setCalculatingCustomerId(null);
+          toast.error(getErrorMessage(error));
+        },
+      },
+    );
+  }, [canUseFraudChecker, fraudCheckMutation, fraudCheckerConfigured, isReadOnly, queryClient, showReadOnlyWarning, toast]);
 
   useEffect(() => {
     if (openCreateRequested) setIsCreateCustomerOpen(true);
@@ -464,6 +512,94 @@ const Customers: React.FC = () => {
                 {formatCurrency(amount)}
               </span>
             ),
+          },
+          {
+            key: 'fraudCheckPercentage',
+            label: 'Rating',
+            align: 'center' as const,
+            nowrap: true,
+            render: (_customerId: string, customer: Customer) => {
+              const isCalculating = calculatingCustomerId === customer.id;
+              if (isCalculating) {
+                return (
+                  <div
+                    role="status"
+                    aria-label="Calculating fraud rating"
+                    className="flex h-12 w-12 items-center justify-center gap-1 rounded-full border border-gray-200 bg-gray-50"
+                  >
+                    {[0, 120, 240].map((delay) => (
+                      <span
+                        key={delay}
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 motion-safe:animate-bounce rounded-full bg-gray-500"
+                        style={{ animationDelay: `${delay}ms` }}
+                      />
+                    ))}
+                  </div>
+                );
+              }
+
+              const phone = normalizePhoneSearchValue(customer.phone);
+              const storedPhone = normalizePhoneSearchValue(customer.fraudCheckPhone || '');
+              const storedMatchesPhone = !storedPhone || storedPhone === phone;
+              const percentage = ratingOverrides[customer.id]
+                ?? (storedMatchesPhone ? customer.fraudCheckPercentage : null);
+
+              if (percentage == null) {
+                return (
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      handleCalculateRating(customer);
+                    }}
+                    disabled={!canUseFraudChecker || !fraudCheckerConfigured || !/^0\d{10}$/.test(phone) || WRITE_FREEZE_ENABLED}
+                    title={!fraudCheckerConfigured
+                      ? 'Fraud Checker is not configured'
+                      : !/^0\d{10}$/.test(phone)
+                        ? 'A valid Bangladeshi phone number is required'
+                        : 'Calculate fraud rating'}
+                    className="min-h-8 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-bold text-gray-700 transition-colors hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Calculate
+                  </button>
+                );
+              }
+
+              const normalizedPercentage = Math.max(0, Math.min(100, Number(percentage)));
+              const roundedPercentage = Math.round(normalizedPercentage);
+              const hue = normalizedPercentage * 1.2;
+              const radius = 19;
+              const circumference = 2 * Math.PI * radius;
+              const dashOffset = circumference * (1 - normalizedPercentage / 100);
+
+              return (
+                <div
+                  role="img"
+                  aria-label={`Fraud rating ${roundedPercentage}%`}
+                  title={`Fraud rating ${roundedPercentage}%`}
+                  className="relative mx-auto h-12 w-12"
+                >
+                  <svg className="h-12 w-12 -rotate-90" viewBox="0 0 48 48" aria-hidden="true">
+                    <circle cx="24" cy="24" r={radius} fill="none" stroke="#e5e7eb" strokeWidth="5" />
+                    <circle
+                      cx="24"
+                      cy="24"
+                      r={radius}
+                      fill="none"
+                      stroke={`hsl(${hue} 72% 42%)`}
+                      strokeWidth="5"
+                      strokeLinecap="round"
+                      strokeDasharray={circumference}
+                      strokeDashoffset={dashOffset}
+                    />
+                  </svg>
+                  <span className="absolute inset-0 flex items-center justify-center text-xs font-black text-gray-800">
+                    {roundedPercentage}%
+                  </span>
+                </div>
+              );
+            },
           },
           ...(canEditCustomers || canDeleteCustomers
             ? [{

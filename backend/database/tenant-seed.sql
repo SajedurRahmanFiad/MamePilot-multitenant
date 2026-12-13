@@ -3,6 +3,7 @@ INSERT INTO payment_methods (id, name, description, is_active)
 VALUES
   ('cash', 'Cash', 'Cash payment', 1),
   ('bank_transfer', 'Bank Transfer', 'Bank transfer or wire', 1),
+  ('card', 'Card', 'Credit or debit card payment', 1),
   ('bkash', 'bKash', 'Mobile Banking', 1),
   ('nagad', 'Nagad', 'Mobile Banking', 1),
   ('rocket', 'Rocket', 'Mobile Banking', 1),
@@ -10,7 +11,7 @@ VALUES
 ON DUPLICATE KEY UPDATE id = id;
 
 INSERT INTO company_settings (id, name, phone, email, address, logo)
-VALUES ('company-default', 'MamePilot', '+880', 'info@mamepilot.com', '', '/uploads/Full Branding.png')
+VALUES ('company-default', 'MamePilot', '+880 17000-00000', 'info@mamepilot.com', 'You address here', '/uploads/Full Branding.png')
 ON DUPLICATE KEY UPDATE id = id;
 
 INSERT INTO order_settings (id, prefix, next_number)
@@ -18,7 +19,7 @@ VALUES ('order-default', 'ORD-', 1)
 ON DUPLICATE KEY UPDATE id = id;
 
 INSERT INTO invoice_settings (id, title, logo_width, logo_height, footer)
-VALUES ('invoice-default', 'Invoice', 120, 120, 'Thank you for choosing MamePilot!')
+VALUES ('invoice-default', 'Invoice', 60, 60, '')
 ON DUPLICATE KEY UPDATE id = id;
 
 INSERT INTO system_defaults (id, records_per_page, white_label, theme_color)
@@ -30,7 +31,7 @@ VALUES ('courier-default', 0, 0, 0.300)
 ON DUPLICATE KEY UPDATE id = id;
 
 INSERT INTO payroll_settings (id, singleton, unit_amount, counted_statuses)
-VALUES ('payroll-default', 1, 0.00, '["Draft","On Hold","Processing","Picked","Completed","Cancelled"]')
+VALUES ('payroll-default', 1, 0.00, '["Completed"]')
 ON DUPLICATE KEY UPDATE id = id;
 
 INSERT INTO service_subscription_items (id, name, description, amount, is_optional, is_active, display_order, system_key)

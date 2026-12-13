@@ -3004,6 +3004,7 @@ export function useCheckFraudCourierHistory(): UseMutationResult<FraudCheckResul
     onSuccess: (_result, variables) => {
       if (variables.customerId) {
         queryClient.invalidateQueries({ queryKey: ['customer', variables.customerId] });
+        queryClient.invalidateQueries({ queryKey: ['customers'], exact: false, type: 'active' });
       }
     },
   });
