@@ -404,7 +404,7 @@ final class WhatsAppApi extends BaseService
             $bindings[':search_wa'] = '%' . $search . '%';
             $bindings[':search_preview'] = '%' . $search . '%';
         }
-        if ($filter === 'handoff') $where[] = "EXISTS (SELECT 1 FROM customers ch_customer JOIN ch_conversations ch_conversation ON ch_conversation.customer_id = ch_customer.id AND ch_conversation.channel = 'whatsapp' WHERE ch_customer.external_id = CONCAT('wa_', whatsapp_contacts.wa_id) AND ch_conversation.handoff = 1)";
+        if ($filter === 'handoff') $where[] = "EXISTS (SELECT 1 FROM ch_customers ch_customer JOIN ch_conversations ch_conversation ON ch_conversation.customer_id = ch_customer.id AND ch_conversation.channel = 'whatsapp' WHERE ch_customer.external_id = CONCAT('wa_', whatsapp_contacts.wa_id) AND (ch_conversation.status = 'needs_human' OR ch_conversation.ai_status = 'human_controlled'))";
         if ($filter === 'unread') {
             $where[] = "EXISTS (SELECT 1 FROM whatsapp_messages WHERE whatsapp_messages.contact_id = whatsapp_contacts.id AND whatsapp_messages.direction = 'inbound' AND whatsapp_messages.status <> 'read')";
         }
@@ -1502,7 +1502,7 @@ final class WhatsAppApi extends BaseService
         $waId = (string) ($row['wa_id'] ?? '');
         if ($waId !== '') {
             $handoffRow = $this->database->fetchOne(
-                "SELECT 1 AS matched FROM customers c JOIN ch_conversations v ON v.customer_id = c.id AND v.channel = 'whatsapp' WHERE c.external_id = :external_id AND v.handoff = 1 LIMIT 1",
+                "SELECT 1 AS matched FROM ch_customers c JOIN ch_conversations v ON v.customer_id = c.id AND v.channel = 'whatsapp' WHERE c.external_id = :external_id AND (v.status = 'needs_human' OR v.ai_status = 'human_controlled') LIMIT 1",
                 ['external_id' => 'wa_' . $waId]
             );
             $handoff = $handoffRow !== null;

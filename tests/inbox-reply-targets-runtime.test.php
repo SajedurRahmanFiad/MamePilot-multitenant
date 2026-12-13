@@ -63,8 +63,8 @@ try {
             ':id' => $waContactId,
             ':wa_id' => '880' . substr(hash('sha1', $stamp), 0, 10),
             ':phone' => '880' . substr(hash('sha1', $stamp), 0, 10),
-            ':name' => 'Reply target WhatsApp contact',
-            ':profile_name' => 'Reply target WhatsApp contact',
+            ':name' => 'Reply target WhatsApp contact ' . $stamp,
+            ':profile_name' => 'Reply target WhatsApp contact ' . $stamp,
             ':preview' => 'New WhatsApp reply',
             ':last_message_at' => $newAt,
             ':created_at' => $oldAt,
@@ -83,7 +83,7 @@ try {
         [
             ':id' => $messengerContactId,
             ':psid' => 'reply-psid-' . $stamp,
-            ':name' => 'Reply target Messenger contact',
+            ':name' => 'Reply target Messenger contact ' . $stamp,
             ':preview' => 'New Messenger reply',
             ':last_message_at' => $newAt,
             ':last_user_message_at' => $newAt,
@@ -170,6 +170,13 @@ try {
             ':updated_at' => $newAt,
         ]
     );
+
+    $waContacts = $whatsApp->fetchWhatsAppContacts(['page' => 1, 'pageSize' => 10, 'search' => $stamp]);
+    $messengerContacts = $messenger->fetchMessengerContacts(['page' => 1, 'pageSize' => 10, 'search' => $stamp]);
+    inboxReplyTargetsAssert(count($waContacts['data'] ?? []) === 1 && ($waContacts['data'][0]['id'] ?? '') === $waContactId, 'WhatsApp contact listing resolves Customer Handling handoff state.');
+    inboxReplyTargetsAssert(count($messengerContacts['data'] ?? []) === 1 && ($messengerContacts['data'][0]['id'] ?? '') === $messengerContactId, 'Messenger contact listing resolves Customer Handling handoff state.');
+    $whatsApp->fetchWhatsAppContacts(['page' => 1, 'pageSize' => 10, 'search' => $stamp, 'filter' => 'handoff']);
+    $messenger->fetchMessengerContacts(['page' => 1, 'pageSize' => 10, 'search' => $stamp, 'filter' => 'handoff']);
 
     $waLatest = $whatsApp->fetchWhatsAppMessages(['contactId' => $waContactId, 'limit' => 1]);
     $messengerLatest = $messenger->fetchMessengerMessages(['contactId' => $messengerContactId, 'limit' => 1]);
