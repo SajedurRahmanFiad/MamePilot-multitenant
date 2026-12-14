@@ -15,6 +15,7 @@ final class AgentPlaygroundToolAgent
         'get_conversation_profile',
         'summarize_conversation',
         'list_customer_orders',
+        'order_status_lookup',
         'lookup_delivery_options',
         'get_business_settings',
         'handover_to_human',
@@ -57,6 +58,19 @@ final class AgentPlaygroundToolAgent
                 ? self::activateConversationHandoff($tenantId, $conversationId, $reason)
                 : false,
         ];
+    }
+
+    /**
+     * Carry the message a customer replied to into the model request without
+     * changing the text that is stored for the inbound message.
+     */
+    private static function withReplyContext(string $text, array $replyContext): string
+    {
+        $quoted = trim((string) ($replyContext['text'] ?? ''));
+        if ($quoted === '') return $text;
+        $sender = trim((string) ($replyContext['senderName'] ?? ''));
+        $attribution = $sender !== '' ? " from {$sender}" : '';
+        return rtrim($text) . "\n\n[The customer replied to{$attribution} the quoted message: \"{$quoted}\"]";
     }
 
     /** Live channel entry point: persists a bounded run and routes every turn through the shared loop. */
@@ -138,8 +152,10 @@ final class AgentPlaygroundToolAgent
                 $sender = (string) ($message['sender'] ?? 'customer');
                 return ['role' => $sender === 'customer' ? 'user' : 'assistant', 'text' => (string) ($message['text'] ?? '')];
             }, (array) ($context['recentMessages'] ?? []));
+            // The stored inbound text stays clean; the quoted message is only added for the model.
+            $question = self::withReplyContext($text, (array) ($context['replyContext'] ?? []));
             $result = self::run(
-                $tenantId, (string) $conversation['id'], $runId, (string) $customer['id'], $text,
+                $tenantId, (string) $conversation['id'], $runId, (string) $customer['id'], $question,
                 $history, (string) ($context['summary'] ?? ''), $attachmentIds,
                 $onActivity, $mode, $mode === 'automatic', $inboundId !== '' ? $inboundId : hash('sha256', $text), false,
             );

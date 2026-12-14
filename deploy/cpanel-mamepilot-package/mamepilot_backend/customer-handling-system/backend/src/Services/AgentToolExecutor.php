@@ -20,7 +20,8 @@ final class AgentToolExecutor
         'get_business_settings' => ['label' => 'Get business settings', 'description' => 'Read business identity, public contact, and support hours.'],
         'upsert_customer' => ['label' => 'Resolve or save customer', 'description' => 'Resolve by tenant-scoped phone identity, then create or update the matching customer and the current conversation sidebar with explicitly verified fields. Supply newPhone only when changing the existing customer phone; phone remains the identity used to find the customer. Use interested_products for product interests and memory_notes for sidebar notes. The server normalizes supported Bangladesh phone formats to local 11-digit form.'],
         'create_customer' => ['label' => 'Create customer', 'description' => 'Create-only compatibility tool. If the phone already exists, returns the existing customer ID without changing it; continue with upsert_customer to save explicitly provided fields. Prefer upsert_customer for customer resolution and order flows. Requires name, Bangladesh mobile number, and delivery address.'],
-        'place_order' => ['label' => 'Place order', 'description' => 'Resolve or create the customer from the required name, Bangladesh mobile number, and delivery address, then create or edit an order from verified products and quantities. items is the complete desired order list: existing quantities are replaced and omitted products are removed. Use order_reference to target a specific order, or omit it to edit the current appendable order. Set status to cancelled with order_reference and phone to cancel an order; courier-assigned or later stages return a human-handoff result instead. Add optional notes to append customer-provided text to this order\'s printed invoice footer, alongside the configured business footer. Accept a verified shipping_cost with an optional shipping_zone or published policy quote; use lookup_delivery_options first when a delivery charge applies. The server normalizes supported phone formats, calculates current prices and totals, and returns action created, updated, cancelled, replayed, or handoff.'],
+        'place_order' => ['label' => 'Place order', 'description' => 'Resolve or create the customer from the required name, Bangladesh mobile number, and delivery address, then create or edit an order from verified products and quantities. items lists the products to add: they are appended to the targeted order and no existing product, quantity, or order line is ever replaced or removed; a product already on the order has its quantity increased by the submitted quantity. Use order_reference to target a specific order, or omit it to edit the current Draft/Processing order, creating a new order when none exists. While the targeted order is with a courier (Courier assigned) an item edit returns a human-handoff result and changes nothing; any later status creates a brand-new order and leaves the existing order untouched. Set status to cancelled with order_reference and phone to cancel an order; courier-assigned or later stages return a human-handoff result instead. Add optional notes to append customer-provided text to this order\'s printed invoice footer, alongside the configured business footer. Accept a verified shipping_cost with an optional shipping_zone or published policy quote; use lookup_delivery_options first when a delivery charge applies. The server normalizes supported phone formats, calculates current prices and totals, and returns action created, updated, cancelled, replayed, or handoff.'],
+        'order_status_lookup' => ['label' => 'Look up order status', 'description' => 'Read one order\'s current status and activity timeline for the current conversation customer, or for an explicitly supplied phone. The order is resolved the same way place_order resolves it: order_reference targets a specific order, otherwise the customer\'s current Draft/Processing order is used and the most recent order is the fallback. Timeline entries report clock times as period-of-day words (morning, noon, afternoon, evening, night) instead of exact times. Read-only: it never creates, edits, or cancels anything.'],
         'create_order' => ['label' => 'Create order', 'description' => 'Create an order for an existing tenant customer from verified product IDs and quantities. The server validates current stock and prices and calculates totals. Delivery coverage and fees are checked separately against tenant delivery policies; a configured zone is not required to persist the order.'],
         'update_order' => ['label' => 'Update order', 'description' => 'Apply explicitly requested changes to an active order owned by the current tenant and customer; server verifies and recalculates all item totals.'],
     ];
@@ -38,11 +39,11 @@ final class AgentToolExecutor
             $exists = Database::fetchOne('SELECT id, input_schema FROM agent_tools WHERE tenant_id = :t AND name = :n', ['t' => $tenantId, 'n' => $name]);
             if ($exists) {
                 $updates = [];
-                if (in_array($name, ['search_products', 'search_customers', 'summarize_conversation', 'search_business_knowledge', 'get_customer_context', 'upsert_customer', 'create_customer', 'place_order', 'create_order'], true)) {
+                if (in_array($name, ['search_products', 'search_customers', 'summarize_conversation', 'search_business_knowledge', 'get_customer_context', 'upsert_customer', 'create_customer', 'place_order', 'create_order', 'order_status_lookup'], true)) {
                     $updates['description'] = $tool['description'];
                 }
                 if (in_array($name, ['search_products', 'search_customers', 'summarize_conversation'], true)) $updates['label'] = $tool['label'];
-                if (in_array($name, ['create_customer', 'place_order', 'create_order'], true)) $updates['input_schema'] = Database::json(self::inputSchema($name));
+                if (in_array($name, ['create_customer', 'place_order', 'create_order', 'order_status_lookup'], true)) $updates['input_schema'] = Database::json(self::inputSchema($name));
 
                 if ($name === 'search_products') {
                     $schema = Database::decodeJson($exists['input_schema'] ?? null) ?: self::inputSchema($name);
@@ -143,7 +144,8 @@ final class AgentToolExecutor
             'lookup_delivery_options' => ['type' => 'object', 'properties' => ['location' => ['type' => 'string']], 'required' => []],
             'upsert_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'description' => 'Verified customer name; also updates this conversation sidebar'], 'phone' => ['type' => 'string', 'description' => 'Current phone number used to identify the customer'], 'newPhone' => ['type' => 'string', 'description' => 'Optional replacement phone number; phone remains the identity used to find the customer'], 'email' => ['type' => 'string'], 'city' => ['type' => 'string'], 'delivery_address' => ['type' => 'string', 'description' => 'Verified delivery address; also updates this conversation sidebar'], 'channel' => ['type' => 'string'], 'language' => ['type' => 'string'], 'memory_notes' => ['type' => 'string', 'description' => 'Customer memory notes; also displayed as this conversation sidebar notes'], 'interested_products' => ['type' => 'array', 'items' => ['type' => 'string', 'maxLength' => 180], 'maxItems' => 30, 'description' => 'Product names the customer is interested in; saved to this conversation sidebar'], 'tags' => ['type' => 'array', 'items' => ['type' => 'string']]], 'required' => []],
             'create_customer' => ['type' => 'object', 'properties' => ['name' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer name'], 'phone' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required Bangladesh mobile number; the server normalizes supported formats to local 11-digit form'], 'address' => ['type' => 'string', 'minLength' => 1, 'description' => 'Required customer delivery address']], 'required' => ['name', 'phone', 'address']],
-            'place_order' => ['type' => 'object', 'properties' => ['order_reference' => ['type' => 'string', 'maxLength' => 100, 'description' => 'Existing order ID or order number. Required for cancellation; optional for item edits'], 'status' => ['type' => 'string', 'enum' => ['cancelled'], 'description' => 'Set to cancelled to cancel an existing order. Courier-assigned or later stages require human handoff.'], 'name' => ['type' => 'string', 'description' => 'Customer name, omitted when available in the conversation profile'], 'phone' => ['type' => 'string', 'description' => 'Bangladesh mobile number, omitted when available in the conversation profile'], 'delivery_address' => ['type' => 'string', 'description' => 'Delivery address, omitted when available in the conversation profile'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or locality for separate delivery-policy validation'], 'notes' => ['type' => 'string', 'maxLength' => 2000, 'description' => 'Optional customer-provided text appended to this order\'s printed invoice footer, in addition to the configured business footer'], 'shipping_cost' => ['type' => 'number', 'minimum' => 0, 'description' => 'Verified delivery fee from lookup_delivery_options or published delivery policy; omit or use 0 when no fee applies'], 'shipping_zone' => ['type' => 'string', 'maxLength' => 120, 'description' => 'Configured delivery zone matching the shipping fee, when available'], 'shipping_policy_source_id' => ['type' => 'string', 'maxLength' => 100, 'description' => 'Published policy or FAQ ID supporting a non-standard shipping fee'], 'shipping_policy_quote' => ['type' => 'string', 'maxLength' => 500, 'description' => 'Exact published quote containing the shipping fee'], 'items' => ['type' => 'array', 'description' => 'Complete desired order item list for create/edit calls. Existing quantities are replaced and products omitted from this list are removed. Omit for cancellation.', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity']], 'maxItems' => 20]], 'required' => ['phone']],
+            'place_order' => ['type' => 'object', 'properties' => ['order_reference' => ['type' => 'string', 'maxLength' => 100, 'description' => 'Existing order ID or order number. Required for cancellation; optional for item edits'], 'status' => ['type' => 'string', 'enum' => ['cancelled'], 'description' => 'Set to cancelled to cancel an existing order. Courier-assigned or later stages require human handoff.'], 'name' => ['type' => 'string', 'description' => 'Customer name, omitted when available in the conversation profile'], 'phone' => ['type' => 'string', 'description' => 'Bangladesh mobile number, omitted when available in the conversation profile'], 'delivery_address' => ['type' => 'string', 'description' => 'Delivery address, omitted when available in the conversation profile'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or locality for separate delivery-policy validation'], 'notes' => ['type' => 'string', 'maxLength' => 2000, 'description' => 'Optional customer-provided text appended to this order\'s printed invoice footer, in addition to the configured business footer'], 'shipping_cost' => ['type' => 'number', 'minimum' => 0, 'description' => 'Verified delivery fee from lookup_delivery_options or published delivery policy; omit or use 0 when no fee applies'], 'shipping_zone' => ['type' => 'string', 'maxLength' => 120, 'description' => 'Configured delivery zone matching the shipping fee, when available'], 'shipping_policy_source_id' => ['type' => 'string', 'maxLength' => 100, 'description' => 'Published policy or FAQ ID supporting a non-standard shipping fee'], 'shipping_policy_quote' => ['type' => 'string', 'maxLength' => 500, 'description' => 'Exact published quote containing the shipping fee'], 'items' => ['type' => 'array', 'description' => 'Complete desired order item list for create/edit calls. Every listed product is appended to the targeted order: existing order lines, products, and quantities are never replaced or removed, and a product already on the order has its quantity increased by the submitted quantity. Omit for cancellation.', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity']], 'maxItems' => 20]], 'required' => ['phone']],
+            'order_status_lookup' => ['type' => 'object', 'properties' => ['order_reference' => ['type' => 'string', 'maxLength' => 100, 'description' => 'Existing order ID or order number. Omit to resolve the customer\'s current Draft/Processing order, falling back to the most recent order.'], 'phone' => ['type' => 'string', 'description' => 'Optional tenant-scoped customer lookup phone explicitly supplied for this request.']], 'required' => []],
             'create_order' => ['type' => 'object', 'properties' => ['customer_id' => ['type' => 'string', 'description' => 'Existing tenant customer ID'], 'items' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string', 'description' => 'Verified tenant catalog product ID'], 'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 1000]], 'required' => ['product_id', 'quantity'], 'maxItems' => 20], 'description' => 'Products and quantities only. Current prices and totals are calculated by the backend.'], 'delivery_address' => ['type' => 'string', 'description' => 'Optional new delivery address; existing customer address is used when omitted'], 'delivery_location' => ['type' => 'string', 'description' => 'Optional city or delivery zone; profile location/address is used when available']], 'required' => ['customer_id', 'items']],
             'update_order' => ['type' => 'object', 'properties' => ['order_reference' => ['type' => 'string'], 'customer_name' => ['type' => 'string'], 'customer_phone' => ['type' => 'string'], 'customer_email' => ['type' => 'string'], 'delivery_address' => ['type' => 'string'], 'items' => ['type' => 'array', 'description' => 'Complete desired order item list; omitted products are removed.', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string'], 'quantity' => ['type' => 'integer']], 'required' => ['product_id', 'quantity']]], 'items_to_add' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => ['product_id' => ['type' => 'string'], 'quantity' => ['type' => 'integer']], 'required' => ['product_id', 'quantity']]], 'shipping_cost' => ['type' => 'number'], 'shipping_zone' => ['type' => 'string'], 'shipping_policy_source_id' => ['type' => 'string'], 'shipping_policy_quote' => ['type' => 'string'], 'idempotency_key' => ['type' => 'string']], 'required' => ['order_reference', 'idempotency_key']],
             default => ['type' => 'object', 'properties' => [], 'required' => []],
@@ -297,6 +299,7 @@ final class AgentToolExecutor
                 'get_conversation_profile' => self::conversationProfile($tenantId, $conversationId),
                 'summarize_conversation' => AgentIntelligentToolService::summarizeConversation($tenantId, $conversationId, (string) ($input['focus'] ?? ''), $correlationId, $onModelActivity),
                 'list_customer_orders' => self::customerOrders($tenantId, $customerId, $input),
+                'order_status_lookup' => self::orderStatusLookup($tenantId, $customerId, $input),
                 'lookup_delivery_options' => self::deliveryOptions($tenantId, (string) ($input['location'] ?? '')),
                 'get_business_settings' => self::businessSettings($tenantId),
                 'upsert_customer' => self::upsertCustomer($tenantId, $conversationId, $input, $dryRun),
@@ -425,6 +428,7 @@ final class AgentToolExecutor
             return array_intersect_key($input, array_fill_keys($allowed, true));
         }
         if ($toolName === 'update_order') return self::validateOrderUpdateInput($input);
+        if ($toolName === 'order_status_lookup') return self::validateOrderStatusLookupInput($input);
         return match ($toolName) {
             'search_products' => self::validatedStringInput($input, 'query', $requireProductQuery, 500),
             'search_customers' => self::validatedStringInput($input, 'query', true, 500),
@@ -887,12 +891,56 @@ final class AgentToolExecutor
     private static function editExistingOrder(string $tenantId, string $customerId, array $items, string $idempotencyKey, bool $dryRun = false, array $shippingInput = [], ?string $orderReference = null, array $orderInput = []): ?array
     {
         $orderId = $orderReference;
+        $rootStatus = '';
         if ($orderId === null || trim($orderId) === '') {
             if ($dryRun) return null;
             $appendable = MamePilotService::findAppendableOrder($tenantId, $customerId);
             if ($appendable === null) return null;
             $orderId = (string) $appendable['order_id'];
+            $rootStatus = (string) ($appendable['status'] ?? '');
+        } else {
+            $reference = trim((string) $orderId);
+            $order = Database::fetchOne(
+                'SELECT id, order_number, external_order_id FROM customer_orders
+                 WHERE tenant_id = :t AND customer_id = :c
+                   AND (id = :r1 OR order_number = :r2 OR external_order_id = :r3)
+                 LIMIT 1',
+                ['t' => $tenantId, 'c' => $customerId, 'r1' => $reference, 'r2' => $reference, 'r3' => $reference]
+            );
+            if (!$order) throw new RuntimeException('Order was not found for the current customer in this tenant');
+            $orderId = (string) $order['id'];
+            $snapshot = MamePilotService::orderActivitySnapshot($tenantId, $orderId);
+            $rootStatus = trim((string) ($snapshot['status'] ?? ''));
         }
+
+        $disposition = MamePilotService::orderEditDisposition($rootStatus);
+        if ($disposition === 'handoff') {
+            // A courier already holds this order: report the block and change nothing.
+            $handoffText = "This order has already reached {$rootStatus}, so its items cannot be changed automatically. A team member will review the request and contact you.";
+            $target = Database::fetchOne(
+                'SELECT COALESCE(order_number, external_order_id) AS external_order_id FROM customer_orders WHERE tenant_id = :t AND id = :id',
+                ['t' => $tenantId, 'id' => $orderId]
+            );
+            return [
+                'order_id' => $orderId,
+                'external_order_id' => (string) ($target['external_order_id'] ?? ''),
+                'customer_id' => $customerId,
+                'created' => false,
+                'updated' => false,
+                'replayed' => false,
+                'simulated' => false,
+                'action' => 'handoff',
+                'code' => 'order_edit_handoff',
+                'message' => $handoffText,
+                'handoff' => true,
+                'handoff_text' => $handoffText,
+                'missing_information' => [],
+                'clarification_needed' => false,
+            ];
+        }
+        // The order moved past preparation: leave it untouched and let the caller create a new order.
+        if ($disposition === 'new_order') return null;
+
         $update = [
             'order_reference' => (string) $orderId,
             'items' => $items,
@@ -902,7 +950,7 @@ final class AgentToolExecutor
             if (array_key_exists($field, $shippingInput) && $shippingInput[$field] !== null && $shippingInput[$field] !== '') $update[$field] = $shippingInput[$field];
         }
         if (array_key_exists('notes', $orderInput)) $update['notes'] = $orderInput['notes'];
-        return self::updateOrder($tenantId, $customerId, $update, $dryRun);
+        return self::updateOrder($tenantId, $customerId, $update, $dryRun, true);
     }
 
     private static function placeOrder(string $tenantId, string $conversationId, string $customerId, array $input, bool $dryRun = false): array
@@ -1037,7 +1085,10 @@ final class AgentToolExecutor
                 trim((string) ($input['order_reference'] ?? '')) ?: null,
                 array_intersect_key($input, ['notes' => true])
             );
-            if ($edited !== null) return ['customer' => $customer, 'order' => $edited, 'updated' => true];
+            if ($edited !== null) {
+                if (!empty($edited['handoff'])) return ['customer' => $customer, 'order' => $edited, 'blocked' => true];
+                return ['customer' => $customer, 'order' => $edited, 'updated' => true];
+            }
             $created = self::createOrder($tenantId, [
                 'customer_id' => (string) $customer['customer_id'],
                 'items' => $items,
@@ -1064,6 +1115,12 @@ final class AgentToolExecutor
             'order_id' => null, 'created' => false, 'clarification_needed' => true,
             'missing_information' => (array) ($created['missing_information'] ?? []),
         ];
+        if (empty($order['updated']) && !empty($order['blocked'])) {
+            // Courier-held order: nothing was written, so report the handoff to the primary agent.
+            $blocked = (array) ($order['order'] ?? []);
+            $blocked['customer_id'] = (string) ($order['customer']['customer_id'] ?? ($blocked['customer_id'] ?? $customerId));
+            return $blocked;
+        }
         if (!empty($order['updated'])) {
             $replayed = (bool) ($created['replayed'] ?? false);
             $simulated = (bool) ($created['simulated'] ?? false);
@@ -1181,12 +1238,26 @@ final class AgentToolExecutor
         return $out;
     }
 
+    private static function validateOrderStatusLookupInput(array $input): array
+    {
+        $out = [];
+        if (array_key_exists('order_reference', $input)) {
+            $reference = $input['order_reference'];
+            if (!is_string($reference) || trim($reference) === '' || mb_strlen(trim($reference)) > 100) throw new InvalidArgumentException('order_reference is invalid');
+            $out['order_reference'] = trim($reference);
+        }
+        if (array_key_exists('phone', $input) && is_string($input['phone']) && trim($input['phone']) !== '') {
+            $out['phone'] = self::validatedStringInput($input, 'phone', false, 32)['phone'];
+        }
+        return $out;
+    }
+
     private static function insertOrderLine(string $tenantId, string $orderId, array $product, int $quantity, float $unitPrice): void
     {
         Database::insert('customer_order_items', ['id' => Util::id('oi'), 'tenant_id' => $tenantId, 'order_id' => $orderId, 'product_id' => $product['id'], 'product_name_snapshot' => mb_substr((string) $product['name'], 0, 255), 'quantity' => $quantity, 'unit_price' => round($unitPrice, 2), 'line_total' => round($quantity * $unitPrice, 2), 'currency_code' => (string) ($product['currency'] ?? ''), 'created_at' => Database::now()]);
     }
 
-    private static function updateOrder(string $tenantId, string $customerId, array $input, bool $dryRun = false): array
+    private static function updateOrder(string $tenantId, string $customerId, array $input, bool $dryRun = false, bool $appendItems = false): array
     {
         $order = Database::fetchOne('SELECT * FROM customer_orders WHERE tenant_id = :t AND customer_id = :c AND (id = :r1 OR order_number = :r2 OR external_order_id = :r3) LIMIT 1', ['t' => $tenantId, 'c' => $customerId, 'r1' => $input['order_reference'], 'r2' => $input['order_reference'], 'r3' => $input['order_reference']]);
         if (!$order) throw new RuntimeException('Order was not found for the current customer in this tenant');
@@ -1200,14 +1271,17 @@ final class AgentToolExecutor
         }
         if (!in_array(strtolower((string) $order['status']), ['confirmed', 'pending', 'processing'], true)) throw new RuntimeException('This order cannot be changed in its current status');
         if ($dryRun) return ['order_id' => $order['id'], 'external_order_id' => $order['order_number'] ?: $order['external_order_id'], 'updated' => false, 'simulated' => true, 'action' => 'simulated', 'subtotal' => (float) ($order['subtotal'] ?? 0), 'shipping_cost' => (float) ($order['shipping_cost'] ?? 0), 'total_amount' => (float) ($order['total_amount'] ?? $order['amount']), 'currency_code' => $order['currency_code'], 'missing_information' => [], 'clarification_needed' => false];
-        $replaceItems = array_key_exists('items', $input);
-        $items = Database::fetchAll('SELECT product_id, product_name_snapshot AS name, quantity, unit_price, currency_code FROM customer_order_items WHERE tenant_id = :t AND order_id = :o', ['t' => $tenantId, 'o' => $order['id']]);
+        $replaceItems = array_key_exists('items', $input) && !$appendItems;
+        $appendRequested = $appendItems && array_key_exists('items', $input);
+        $items = Database::fetchAll('SELECT id, product_id, product_name_snapshot AS name, quantity, unit_price, currency_code FROM customer_order_items WHERE tenant_id = :t AND order_id = :o ORDER BY created_at, id', ['t' => $tenantId, 'o' => $order['id']]);
         $legacyLine = null;
+        $legacyIndex = null;
         if (!$items && !empty($order['product_id']) && (int) ($order['quantity'] ?? 0) > 0) {
             $legacy = MamePilotService::catalogueProducts($tenantId, [(string) $order['product_id']])[0] ?? null;
-            if ($legacy) { $legacySubtotal = isset($order['subtotal']) ? (float) $order['subtotal'] : max(0, (float) $order['amount'] - (float) ($order['shipping_cost'] ?? 0)); $legacyLine = ['product_id' => $legacy['id'], 'name' => $legacy['name'], 'quantity' => (int) $order['quantity'], 'unit_price' => $legacySubtotal / max(1, (int) $order['quantity']), 'currency_code' => $order['currency_code'] ?: $legacy['currency']]; $items[] = $legacyLine; }
+            if ($legacy) { $legacySubtotal = isset($order['subtotal']) ? (float) $order['subtotal'] : max(0, (float) $order['amount'] - (float) ($order['shipping_cost'] ?? 0)); $legacyLine = ['product_id' => $legacy['id'], 'name' => $legacy['name'], 'quantity' => (int) $order['quantity'], 'unit_price' => $legacySubtotal / max(1, (int) $order['quantity']), 'currency_code' => $order['currency_code'] ?: $legacy['currency']]; $items[] = $legacyLine; $legacyIndex = count($items) - 1; }
         }
         $added = [];
+        $quantityIncreases = [];
         if ($replaceItems) {
             $quantities = [];
             foreach ((array) $input['items'] as $line) {
@@ -1233,6 +1307,48 @@ final class AgentToolExecutor
                 $items[] = ['product_id' => $product['id'], 'name' => $product['name'], 'quantity' => $quantity, 'unit_price' => $unit, 'currency_code' => $product['currency']];
             }
             $subtotal = (float) $pricing['subtotal'];
+        } elseif ($appendRequested) {
+            // Append-only edit: existing order lines are never removed or replaced.
+            $lineIndexByProduct = [];
+            foreach ($items as $index => $line) $lineIndexByProduct[(string) $line['product_id']] = $index;
+            $quantityIncreases = [];
+            foreach ((array) $input['items'] as $line) {
+                $productId = (string) $line['product_id'];
+                $quantity = (int) $line['quantity'];
+                $product = MamePilotService::catalogueProducts($tenantId, [$productId])[0] ?? null;
+                if (!$product || empty($product['is_active'])) throw new RuntimeException('An order product is not available in this tenant catalog');
+                if (!empty($order['currency_code']) && strcasecmp((string) $order['currency_code'], (string) $product['currency']) !== 0) throw new RuntimeException('Order product currency does not match the order currency');
+                $unit = !empty($product['mamepilot_product_id']) ? (float) $product['price'] : ((float) ($product['discounted_price'] ?? 0) > 0 ? (float) $product['discounted_price'] : (float) $product['price']);
+                if ($unit <= 0) throw new RuntimeException('An order product does not have a valid catalog price');
+                if (isset($lineIndexByProduct[$productId])) {
+                    $index = $lineIndexByProduct[$productId];
+                    $newQuantity = (int) $items[$index]['quantity'] + $quantity;
+                    if ($newQuantity > 1000) throw new InvalidArgumentException('Combined product quantity exceeds 1000');
+                    if (!is_numeric($product['stock_count'] ?? null) || (int) $product['stock_count'] < $newQuantity) throw new RuntimeException('Insufficient stock for ' . (string) $product['name']);
+                    $items[$index]['quantity'] = $newQuantity;
+                    $quantityIncreases[$index] = [
+                        'line_id' => isset($items[$index]['id']) ? (string) $items[$index]['id'] : null,
+                        'product_id' => $productId,
+                        'quantity' => $newQuantity,
+                        'unit_price' => (float) $items[$index]['unit_price'],
+                    ];
+                    continue;
+                }
+                if (!is_numeric($product['stock_count'] ?? null) || (int) $product['stock_count'] < $quantity) throw new RuntimeException('Insufficient stock for ' . (string) $product['name']);
+                $newLine = ['product_id' => $product['id'], 'name' => $product['name'], 'quantity' => $quantity, 'unit_price' => $unit, 'currency_code' => $product['currency']];
+                $items[] = $newLine;
+                $lineIndexByProduct[$productId] = count($items) - 1;
+                $added[] = $newLine;
+            }
+            if ($legacyIndex !== null && isset($quantityIncreases[$legacyIndex])) {
+                // The legacy single-product row has no line to update; it is inserted below.
+                $legacyLine['quantity'] = (int) $quantityIncreases[$legacyIndex]['quantity'];
+                unset($quantityIncreases[$legacyIndex]);
+            }
+            if ($items === []) throw new RuntimeException('Existing order has no verifiable items');
+            $subtotal = 0.0;
+            foreach ($items as $line) $subtotal += (float) $line['unit_price'] * (int) $line['quantity'];
+            $subtotal = round($subtotal, 2);
         } else {
             foreach ((array) ($input['items_to_add'] ?? []) as $line) {
                 $product = MamePilotService::catalogueProducts($tenantId, [(string) $line['product_id']])[0] ?? null;
@@ -1258,14 +1374,24 @@ final class AgentToolExecutor
         if (array_key_exists('notes', $input)) $auditChanges['notes'] = '[order notes updated]';
         if ($replaceItems) $auditChanges['items_replaced'] = array_map(static fn($line) => ['product_id' => $line['product_id'], 'quantity' => $line['quantity']], $items);
         if ($added) $auditChanges['items_added'] = array_map(static fn($line) => ['product_id' => $line['product_id'], 'quantity' => $line['quantity']], $added);
+        if ($quantityIncreases) $auditChanges['quantities_increased'] = array_values(array_map(static fn(array $increase): array => ['product_id' => $increase['product_id'], 'quantity' => $increase['quantity']], $quantityIncreases));
         if (isset($input['shipping_cost'])) $auditChanges['shipping_cost'] = $shipping;
-        Database::transaction(static function () use ($tenantId, $customerId, $order, $input, $items, $legacyLine, $added, $replaceItems, $subtotal, $shipping, $total, $key, $auditChanges): void {
+        Database::transaction(static function () use ($tenantId, $customerId, $order, $input, $items, $legacyLine, $added, $quantityIncreases, $replaceItems, $subtotal, $shipping, $total, $key, $auditChanges): void {
             if ($replaceItems) {
                 Database::delete('customer_order_items', 'tenant_id = :t AND order_id = :o', ['t' => $tenantId, 'o' => $order['id']]);
                 foreach ($items as $line) self::insertOrderLine($tenantId, (string) $order['id'], ['id' => $line['product_id'], 'name' => $line['name'], 'currency' => $line['currency_code']], (int) $line['quantity'], (float) $line['unit_price']);
             } else {
                 if ($legacyLine) self::insertOrderLine($tenantId, (string) $order['id'], ['id' => $legacyLine['product_id'], 'name' => $legacyLine['name'], 'currency' => $legacyLine['currency_code']], (int) $legacyLine['quantity'], (float) $legacyLine['unit_price']);
                 foreach ($added as $line) self::insertOrderLine($tenantId, (string) $order['id'], ['id' => $line['product_id'], 'name' => $line['name'], 'currency' => $line['currency_code']], (int) $line['quantity'], (float) $line['unit_price']);
+                foreach ($quantityIncreases as $increase) {
+                    if (($increase['line_id'] ?? null) === null) continue;
+                    Database::update(
+                        'customer_order_items',
+                        ['quantity' => (int) $increase['quantity'], 'line_total' => round((float) $increase['unit_price'] * (int) $increase['quantity'], 2)],
+                        'id = :id AND tenant_id = :t',
+                        ['id' => $increase['line_id'], 't' => $tenantId]
+                    );
+                }
             }
             $customerPatch = [];
             if (isset($input['customer_name'])) $customerPatch['name'] = $input['customer_name'];
@@ -1487,6 +1613,185 @@ final class AgentToolExecutor
             unset($row);
         }
         return ['orders' => $rows, 'source' => ['table' => 'customer_orders', 'customerId' => $customerId]];
+    }
+
+    /** Read-only status/activity lookup that resolves the order the same way place_order does. */
+    private static function orderStatusLookup(string $tenantId, string $customerId, array $input): array
+    {
+        $identity = self::resolveTenantCustomer($tenantId, $customerId, $input['phone'] ?? null);
+        $customer = $identity['customer'];
+        if (!$customer) return ['found' => false, 'identityStatus' => (string) ($identity['status'] ?? ''), 'message' => 'No customer could be resolved for this order lookup.'];
+        $resolvedCustomerId = (string) $customer['id'];
+
+        $orderId = null;
+        $reference = trim((string) ($input['order_reference'] ?? ''));
+        if ($reference !== '') {
+            $order = Database::fetchOne(
+                'SELECT id FROM customer_orders WHERE tenant_id = :t AND customer_id = :c AND (id = :r1 OR order_number = :r2 OR external_order_id = :r3) LIMIT 1',
+                ['t' => $tenantId, 'c' => $resolvedCustomerId, 'r1' => $reference, 'r2' => $reference, 'r3' => $reference]
+            );
+            if (!$order) return ['found' => false, 'identityStatus' => 'matched', 'order_reference' => $reference, 'message' => 'No order matched the supplied order reference for this customer.'];
+            $orderId = (string) $order['id'];
+        } else {
+            try {
+                $appendable = MamePilotService::findAppendableOrder($tenantId, $resolvedCustomerId);
+            } catch (Throwable) {
+                $appendable = null;
+            }
+            if ($appendable !== null) $orderId = (string) $appendable['order_id'];
+            if ($orderId === null) {
+                $latest = Database::fetchOne(
+                    'SELECT id FROM customer_orders WHERE tenant_id = :t AND customer_id = :c ORDER BY ordered_at DESC, created_at DESC LIMIT 1',
+                    ['t' => $tenantId, 'c' => $resolvedCustomerId]
+                );
+                if ($latest) $orderId = (string) $latest['id'];
+            }
+            if ($orderId === null) return ['found' => false, 'identityStatus' => 'matched', 'message' => 'This customer has no order to report on.'];
+        }
+
+        $snapshot = MamePilotService::orderActivitySnapshot($tenantId, $orderId);
+        if ($snapshot === null) return ['found' => false, 'identityStatus' => 'matched', 'message' => 'The order could not be loaded for this tenant.'];
+
+        $profile = Database::fetchOne('SELECT time_zone FROM business_profiles WHERE tenant_id = :t', ['t' => $tenantId]);
+        $timezone = trim((string) ($profile['time_zone'] ?? ''))
+            ?: trim((string) (Database::scalar('SELECT timezone FROM tenants WHERE id = :t', ['t' => $tenantId]) ?? ''))
+            ?: 'UTC';
+        $status = trim((string) ($snapshot['status'] ?? ''));
+        $orderNumber = trim((string) ($snapshot['order_number'] ?? ''));
+
+        return [
+            'found' => true,
+            'order_id' => (string) $snapshot['order_id'],
+            'external_order_id' => $orderNumber,
+            'mamepilot_order_id' => (string) ($snapshot['root_order_id'] ?? ''),
+            'customer_id' => $resolvedCustomerId,
+            'status' => $status,
+            'timeline' => self::orderTimeline($snapshot, $timezone),
+            'message' => 'Order ' . ($orderNumber !== '' ? $orderNumber : 'for this customer') . ' is currently ' . ($status !== '' ? $status : 'without a recorded status') . '.',
+        ];
+    }
+
+    /** Activity timeline for one order, with clock times rewritten to period-of-day words. */
+    private static function orderTimeline(array $snapshot, string $timezone): array
+    {
+        $history = is_array($snapshot['history'] ?? null) ? $snapshot['history'] : [];
+        $entries = [];
+        foreach ($history as $key => $text) {
+            if (!is_string($text)) continue;
+            foreach (preg_split('/\r?\n/', $text) as $line) {
+                $line = trim($line);
+                if ($line !== '') $entries[] = ['text' => $line];
+            }
+        }
+        if ($entries === []) {
+            $createdAt = trim((string) ($snapshot['created_at'] ?? ''));
+            $orderNumber = trim((string) ($snapshot['order_number'] ?? ''));
+            $status = trim((string) ($snapshot['status'] ?? ''));
+            if ($createdAt !== '') $entries[] = ['text' => 'Order ' . ($orderNumber !== '' ? $orderNumber : '') . ' was created on ' . self::historyMoment($createdAt, $timezone) . '.'];
+            if ($status !== '') $entries[] = ['text' => 'Current status: ' . $status . '.'];
+        }
+        usort($entries, static function (array $a, array $b): int {
+            $aAt = self::timelineTimestamp($a['text']);
+            $bAt = self::timelineTimestamp($b['text']);
+            if ($aAt === null && $bAt === null) return 0;
+            if ($aAt === null) return 1;
+            if ($bAt === null) return -1;
+            return $aAt <=> $bAt;
+        });
+        return array_values(array_map(
+            static fn(array $entry): string => self::periodOfDayText($entry['text'], $timezone),
+            $entries
+        ));
+    }
+
+    /** Render a stored order timestamp as "13 Dec 2026, at 10:45 PM" in the tenant timezone. */
+    private static function historyMoment(string $value, string $timezone): string
+    {
+        try {
+            $zone = new DateTimeZone($timezone);
+        } catch (Throwable) {
+            $zone = new DateTimeZone('UTC');
+        }
+        $naive = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $value, $zone);
+        if ($naive instanceof DateTimeImmutable) return $naive->format('j M Y') . ', at ' . $naive->format('h:i A');
+        $timestamp = strtotime($value);
+        if ($timestamp === false) return $value;
+        $moment = (new DateTimeImmutable('@' . $timestamp))->setTimezone($zone);
+        return $moment->format('j M Y') . ', at ' . $moment->format('h:i A');
+    }
+
+    /** First clock time inside a timeline entry, used only to order entries chronologically. */
+    private static function timelineTimestamp(string $text): ?int
+    {
+        if (preg_match('/(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})/', $text, $date) === 1
+            && preg_match('/(\d{1,2}):(\d{2})\s*(AM|PM)/i', $text, $time) === 1) {
+            $hour = (int) $time[1];
+            $meridiem = strtolower((string) $time[3]);
+            if ($meridiem === 'pm' && $hour !== 12) $hour += 12;
+            elseif ($meridiem === 'am' && $hour === 12) $hour = 0;
+            $parsed = strtotime(sprintf('%s %s %s %02d:%02d:00', $date[1], $date[2], $date[3], $hour, (int) $time[2]));
+            if ($parsed !== false) return $parsed;
+        }
+        if (preg_match('/(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/', $text, $iso) === 1) {
+            $parsed = strtotime($iso[1] . ' ' . $iso[2] . ':00');
+            if ($parsed !== false) return $parsed;
+        }
+        return null;
+    }
+
+    /** Replace clock times such as "10:45 PM" with their period of day, for example "night". */
+    private static function periodOfDayText(string $text, string $timezone): string
+    {
+        try {
+            $zone = new DateTimeZone($timezone);
+        } catch (Throwable) {
+            $zone = new DateTimeZone('UTC');
+        }
+        // ISO-8601 stamps carry their own zone: convert them to the tenant's period of day first.
+        $withIsoDates = preg_replace_callback(
+            '/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?\s*(?:Z|[+-]\d{2}:?\d{2})?/',
+            static function (array $match) use ($zone): string {
+                try {
+                    $iso = str_replace(' ', 'T', trim($match[0]));
+                    $offset = null;
+                    if (preg_match('/(Z|[+-]\d{2}:?\d{2})$/', $iso, $found) === 1) {
+                        $raw = strtoupper($found[1]) === 'Z' ? '+0000' : $found[1];
+                        $offset = str_contains($raw, ':') ? $raw : substr($raw, 0, 3) . ':' . substr($raw, 3);
+                        $iso = substr($iso, 0, -strlen($found[1]));
+                    }
+                    $moment = (new DateTimeImmutable($iso . ($offset ?? ''), $zone))->setTimezone($zone);
+                    return $moment->format('j M Y') . ' at ' . self::periodOfDayWord((int) $moment->format('G'));
+                } catch (Throwable) {
+                    return $match[0];
+                }
+            },
+            $text
+        );
+        $source = $withIsoDates ?? $text;
+        $rewritten = preg_replace_callback(
+            '/(?<![0-9A-Za-z+:\-])(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?\b/i',
+            static function (array $match): string {
+                $hour = (int) $match[1];
+                $minute = (int) $match[2];
+                if ($hour > 23 || $minute > 59) return $match[0];
+                $meridiem = strtoupper((string) ($match[3] ?? ''));
+                if ($meridiem === 'PM' && $hour !== 12) $hour += 12;
+                elseif ($meridiem === 'AM' && $hour === 12) $hour = 0;
+                return self::periodOfDayWord($hour);
+            },
+            $source
+        );
+        return $rewritten ?? $source;
+    }
+
+    /** Period-of-day buckets: morning, noon, afternoon, evening, night. */
+    private static function periodOfDayWord(int $hour): string
+    {
+        if ($hour >= 5 && $hour < 12) return 'morning';
+        if ($hour === 12) return 'noon';
+        if ($hour >= 13 && $hour < 17) return 'afternoon';
+        if ($hour >= 17 && $hour < 20) return 'evening';
+        return 'night';
     }
 
     /** Resolve a tenant customer from an ID or an equivalent national/international phone representation. */

@@ -52,7 +52,7 @@ final class Database
 
     public static function update(string $table, array $values, string $where, array $params = []): void
     {
-        self::$updates = $values;
+        self::$updates[$table] = $values;
     }
 
     public static function decodeJson(?string $raw): mixed
@@ -86,16 +86,17 @@ require_once __DIR__ . '/../src/Services/AgentToolExecutor.php';
 
 $method = new ReflectionMethod(AgentToolExecutor::class, 'upsertCustomer');
 $method->setAccessible(true);
-$result = $method->invoke(null, 'tenant-1', ['phone' => '01712345678', 'newPhone' => '01712345679'], false, true);
+$result = $method->invoke(null, 'tenant-1', 'conversation-1', ['phone' => '01712345678', 'newPhone' => '01712345679'], false, true);
 
 if (($result['customer_id'] ?? '') !== 'customer-1') throw new RuntimeException('Phone-only customer lookup did not reuse the existing customer.');
-if (array_intersect(['name', 'delivery_address', 'channel', 'email', 'city', 'language', 'memory_notes'], array_keys(Database::$updates)) !== []) {
+$customerUpdates = Database::$updates['customers'] ?? [];
+if (array_intersect(['name', 'delivery_address', 'channel', 'email', 'city', 'language', 'memory_notes'], array_keys($customerUpdates)) !== []) {
     throw new RuntimeException('Phone-only input changed a field that was not provided.');
 }
-if ((Database::$updates['phone'] ?? '') !== '01712345679'
-    || (Database::$updates['phone_key'] ?? '') !== '01712345679'
-    || (Database::$updates['external_id'] ?? '') !== 'phone_01712345679'
-    || !array_key_exists('last_active_at', Database::$updates)) {
+if (($customerUpdates['phone'] ?? '') !== '01712345679'
+    || ($customerUpdates['phone_key'] ?? '') !== '01712345679'
+    || ($customerUpdates['external_id'] ?? '') !== 'phone_01712345679'
+    || !array_key_exists('last_active_at', $customerUpdates)) {
     throw new RuntimeException('The replacement phone and identity fields were not updated.');
 }
 

@@ -34,6 +34,7 @@ final class WebhookController
         $senderId = (string) ($messaging['sender']['id'] ?? '');
         $text = (string) ($messaging['message']['text'] ?? '');
         $mid = (string) ($messaging['message']['mid'] ?? '');
+        $replyToMid = trim((string) ($messaging['message']['reply_to']['mid'] ?? ''));
 
         $conn = Database::fetchOne(
             "SELECT tenant_id, status FROM messenger_connections WHERE page_id = :p AND status = 'connected'",
@@ -46,6 +47,7 @@ final class WebhookController
                 'channel' => 'messenger',
                 'text' => $text,
                 'externalMessageId' => $mid ?: null,
+                'replyToMessageId' => $replyToMid !== '' ? $replyToMid : null,
                 'customerExternalId' => 'fb_' . $senderId,
                 'senderName' => 'Messenger Customer',
             ],
@@ -79,12 +81,14 @@ final class WebhookController
             $text = (string) ($m['text']['body'] ?? '');
             $type = (string) ($m['type'] ?? 'text');
             if ($text === '' && $type !== 'text') $text = "[Customer sent a $type message]";
+            $replyToId = trim((string) ($m['context']['id'] ?? $m['context']['message_id'] ?? ''));
             self::accept('whatsapp', $type, [
                 'tenant_id' => $conn['tenant_id'],
                 'payload' => [
                     'channel' => 'whatsapp',
                     'text' => $text,
                     'externalMessageId' => (string) ($m['id'] ?? ''),
+                    'replyToMessageId' => $replyToId !== '' ? $replyToId : null,
                     'customerExternalId' => 'wa_' . preg_replace('/\D/', '', $from),
                     'customerPhone' => $from,
                     'senderName' => 'WhatsApp Customer',

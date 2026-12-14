@@ -129,7 +129,7 @@ function TenantOnboarding({ onComplete }: { onComplete?: () => void } = {}) {
           <div className="mb-6 lg:hidden">
             <p className="text-sm font-medium text-[#1f7a62]">Sales · Inventory · Customers</p>
           </div>
-          <h1 className="max-w-[15ch] text-[2rem] font-semibold leading-[1.12] tracking-[-0.04em] text-slate-900 sm:text-[2.25rem]">Set up your workspace</h1>
+          <h1 className="max-w-[15ch] text-[2rem] font-semibold leading-[1.12] tracking-[-0.04em] text-slate-900 sm:text-[2.25rem]">Set up your business</h1>
           <p className="mt-4 max-w-md text-[15px] leading-7 text-slate-600">Create the first administrator account to get started.</p>
           <button type="button" onClick={() => setStep('profile')} className={`${buttonClass} mt-8 w-full`}>
             Set up account <ArrowRight className="h-4 w-4" />

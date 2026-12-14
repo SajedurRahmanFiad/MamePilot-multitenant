@@ -170,6 +170,7 @@ final class Orchestrator
             'recentMessages' => $recentMessages,
             'resumeRunId' => $resumeRunId,
             'attachmentIds' => $attachmentIds,
+            'replyContext' => self::replyContext($channel, $payload),
         ];
 
         if ($channelContactId !== '') {
@@ -236,6 +237,7 @@ final class Orchestrator
                     'recentMessages' => $recentMessages,
                     'resumeRunId' => (string) $agentWork['runId'],
                     'attachmentIds' => $attachmentIds,
+                    'replyContext' => self::replyContext($channel, $payload),
                 ];
                 try {
                     $agentWork = AgentPlaygroundToolAgent::runLive($tenantId, $conversation, $customer, $text, $inboundId, $agentContext, $mode, $refreshTypingIndicator);
@@ -526,6 +528,37 @@ final class Orchestrator
                 'token' => $processingToken,
             ]);
         });
+    }
+
+    /**
+     * The message this inbound message replies to. The channel sync already read
+     * the quoted text when it could; otherwise it is resolved from the root
+     * channel tables so the primary agent always sees the quoted message too.
+     */
+    private static function replyContext(string $channel, array $payload): ?array
+    {
+        $replyToId = trim((string) ($payload['replyToMessageId'] ?? ''));
+        $quotedText = trim((string) ($payload['quotedText'] ?? ''));
+        $senderName = trim((string) ($payload['quotedSenderName'] ?? ''));
+
+        if ($quotedText === '' && $replyToId !== '') {
+            try {
+                $quoted = MamePilotChannelSyncService::quotedMessage($channel, $replyToId);
+            } catch (Throwable) {
+                $quoted = null;
+            }
+            if (is_array($quoted)) {
+                $quotedText = trim((string) ($quoted['text'] ?? ''));
+                $senderName = trim((string) ($quoted['senderName'] ?? ''));
+            }
+        }
+        if ($quotedText === '') return null;
+
+        return [
+            'messageId' => $replyToId,
+            'text' => mb_substr($quotedText, 0, 1200),
+            'senderName' => mb_substr($senderName, 0, 120),
+        ];
     }
 
     private static function combinedInboundText(array $turns): string

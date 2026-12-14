@@ -140,7 +140,7 @@ final class MamePilotChannelSyncService
             return $GLOBALS['mamepilot_database']->fetchAll(
                 "SELECT m.id AS source_row_id, m.mid AS source_message_id, m.contact_id,
                         m.message_text, m.message_type, m.attachment_url, m.attachments_json,
-                        m.media_mime_type, m.file_name, m.message_at,
+                        m.media_mime_type, m.file_name, m.message_at, m.reply_to_mid AS reply_to_id,
                         c.psid AS external_contact_id, c.name AS sender_name, NULL AS customer_phone
                  FROM messenger_messages m
                  JOIN messenger_contacts c ON c.id = m.contact_id
@@ -157,7 +157,7 @@ final class MamePilotChannelSyncService
             "SELECT m.id AS source_row_id, m.wa_message_id AS source_message_id, m.contact_id,
                     COALESCE(NULLIF(m.message_text, ''), m.caption) AS message_text,
                     m.message_type, m.media_url AS attachment_url, NULL AS attachments_json,
-                    m.media_mime_type, m.file_name, m.message_at,
+                    m.media_mime_type, m.file_name, m.message_at, m.reply_to_message_id AS reply_to_id,
                     c.wa_id AS external_contact_id, c.name AS sender_name, c.phone_number AS customer_phone
              FROM whatsapp_messages m
              JOIN whatsapp_contacts c ON c.id = m.contact_id
@@ -327,16 +327,62 @@ final class MamePilotChannelSyncService
         $rawText = trim((string) ($message['message_text'] ?? ''));
         $attachments = self::attachments($message);
         $text = $rawText !== '' ? $rawText : '[Customer sent a ' . ($attachments[0]['type'] ?? 'message') . ' attachment]';
+        $replyToId = trim((string) ($message['reply_to_id'] ?? ''));
+        $quoted = self::quotedMessage($channel, $replyToId);
 
         return [
             'channel' => $channel,
             'text' => $text,
             'channelContactId' => (string) $message['contact_id'],
             'externalMessageId' => self::externalMessageId($channel, (string) $message['source_message_id']),
+            'replyToMessageId' => $replyToId !== '' ? $replyToId : null,
+            'quotedText' => $quoted['text'] ?? null,
+            'quotedSenderName' => $quoted['senderName'] ?? null,
             'customerExternalId' => ($channel === 'messenger' ? 'fb_' : 'wa_') . (string) $message['external_contact_id'],
             'customerPhone' => (string) ($message['customer_phone'] ?? ''),
             'senderName' => trim((string) ($message['sender_name'] ?? '')) ?: 'Customer',
             'attachments' => $attachments,
+        ];
+    }
+
+    /**
+     * Read the message another message replies to, so the primary agent sees the
+     * quoted text alongside the customer's reply. Returns null when it is unknown.
+     */
+    public static function quotedMessage(string $channel, string $replyToId): ?array
+    {
+        $replyToId = trim($replyToId);
+        if ($replyToId === '') return null;
+        $root = $GLOBALS['mamepilot_database'] ?? null;
+        if (!$root instanceof \App\Database) return null;
+
+        if ($channel === 'messenger') {
+            $row = $root->fetchOne(
+                "SELECT m.message_text AS text, m.direction, c.name AS sender_name
+                 FROM messenger_messages m
+                 LEFT JOIN messenger_contacts c ON c.id = m.contact_id
+                 WHERE m.mid = :id LIMIT 1",
+                [':id' => $replyToId]
+            );
+        } else {
+            $row = $root->fetchOne(
+                "SELECT COALESCE(NULLIF(m.message_text, ''), m.caption) AS text, m.direction, c.name AS sender_name
+                 FROM whatsapp_messages m
+                 LEFT JOIN whatsapp_contacts c ON c.id = m.contact_id
+                 WHERE m.wa_message_id = :id LIMIT 1",
+                [':id' => $replyToId]
+            );
+        }
+        if (!is_array($row)) return null;
+        $quotedText = trim((string) ($row['text'] ?? ''));
+        if ($quotedText === '') return null;
+        $outbound = (string) ($row['direction'] ?? '') === 'outbound';
+        $senderName = $outbound ? '' : trim((string) ($row['sender_name'] ?? ''));
+
+        return [
+            'text' => $quotedText,
+            'senderName' => $senderName !== '' ? $senderName : ($outbound ? 'the business' : 'the customer'),
+            'fromAgent' => $outbound,
         ];
     }
 

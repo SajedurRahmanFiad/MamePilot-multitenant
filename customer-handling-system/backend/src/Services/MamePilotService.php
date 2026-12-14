@@ -396,6 +396,66 @@ final class MamePilotService
         return $status !== '' ? $status : 'Draft';
     }
 
+    /**
+     * How an item edit must treat an order that already exists in MamePilot:
+     *  - append    : the order is still being prepared (before a courier holds it), so requested items are added in place;
+     *  - handoff   : a courier already holds the order, so nothing may change without staff;
+     *  - new_order : the order moved past the courier stage, so it stays untouched and a new order is created.
+     */
+    public static function orderEditDisposition(string $status): string
+    {
+        $status = trim($status);
+        if ($status === '') return 'append';
+        if (stripos($status, 'courier') !== false) return 'handoff';
+        $normalized = strtolower($status);
+        if (in_array($normalized, ['draft', 'processing', 'created', 'on hold', 'cutting and sewing', 'ready', 'confirmed', 'pending'], true)) {
+            return 'append';
+        }
+        return 'new_order';
+    }
+
+    /**
+     * Root MamePilot status plus activity history for one local order.
+     * Returns null only when the local order itself is unknown.
+     */
+    public static function orderActivitySnapshot(string $tenantId, string $localOrderId): ?array
+    {
+        self::assertTenant($tenantId);
+        $order = Database::fetchOne(
+            'SELECT id, order_number, external_order_id, status, ordered_at, created_at
+             FROM customer_orders WHERE tenant_id = :tenant_id AND id = :id',
+            ['tenant_id' => $tenantId, 'id' => $localOrderId]
+        );
+        if ($order === null) return null;
+
+        $rootOrderId = self::recordLink($tenantId, 'order', (string) $order['id'])
+            ?: trim((string) ($order['external_order_id'] ?? ''));
+        $root = null;
+        if ($rootOrderId !== '') {
+            try {
+                $fetched = self::operationsApiForAgentPersona($tenantId)->fetchOrderById(['id' => $rootOrderId]);
+                $root = is_array($fetched) ? $fetched : null;
+            } catch (Throwable) {
+                $root = null;
+            }
+        }
+        $rootStatus = trim((string) ($root['status'] ?? ''));
+        $orderNumber = trim((string) ($order['order_number'] ?? ''));
+
+        return [
+            'order_id' => (string) $order['id'],
+            'order_number' => $orderNumber !== '' ? $orderNumber : (string) ($order['external_order_id'] ?? ''),
+            'root_order_id' => $root !== null ? (string) $root['id'] : $rootOrderId,
+            'status' => $rootStatus !== '' ? $rootStatus : trim((string) ($order['status'] ?? '')),
+            'history' => is_array($root['history'] ?? null) ? $root['history'] : [],
+            'created_at' => (string) ($root['createdAt'] ?? $order['ordered_at'] ?? $order['created_at'] ?? ''),
+            'created_by' => trim((string) ($root['creatorName'] ?? '')) !== ''
+                ? (string) $root['creatorName']
+                : (string) ($root['createdBy'] ?? ''),
+            'root_order_found' => $root !== null,
+        ];
+    }
+
     public static function findAppendableOrder(string $tenantId, string $customerId): ?array
     {
         self::assertTenant($tenantId);
