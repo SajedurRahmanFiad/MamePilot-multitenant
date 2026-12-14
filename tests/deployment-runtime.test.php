@@ -34,6 +34,7 @@ $customerHandlingHtaccessSource = (string) file_get_contents($root . '/deploy/cp
 $customerHandlingViteSource = (string) file_get_contents($root . '/customer-handling-system/vite.config.ts');
 $customerHandlingApiClientSource = (string) file_get_contents($root . '/customer-handling-system/src/lib/api.ts');
 $customerHandlingAuthContextSource = (string) file_get_contents($root . '/customer-handling-system/src/context/AuthContext.tsx');
+$customerHandlingTenantContextSource = (string) file_get_contents($root . '/customer-handling-system/backend/src/Services/MamePilotTenantContext.php');
 $rootViteSource = (string) file_get_contents($root . '/vite.config.ts');
 $customerHandlingModuleSource = (string) file_get_contents($root . '/customer-handling-system/src/MamePilotModule.tsx');
 $sidebarConfigSource = (string) file_get_contents($root . '/src/sidebarConfig.ts');
@@ -128,6 +129,13 @@ assertDeploymentRuntime(
         && str_contains($packageRouterSource, 'ensureInstalledIfDue')
         && str_contains($releasePackageRouterSource, 'ensureInstalledIfDue'),
     'Fresh setup, normal update runs, and live API traffic must install or repair the automatic update schedule.'
+);
+
+assertDeploymentRuntime(
+    str_contains($customerHandlingTenantContextSource, '$hasWorkspaceSlug = !Database::usesSharedConnection();')
+        && str_contains($customerHandlingTenantContextSource, 'INSERT INTO tenants (id, \' . $slugColumn . \'business_name')
+        && str_contains($customerHandlingTenantContextSource, '$workspaceParams[\'slug\'] = trim((string) ($tenant[\'slug\'] ?? \'\')) ?: $tenantId;'),
+    'Dedicated tenant workspace databases must receive their required slug without adding it to the shared workspace table.'
 );
 
 $gitCronEntryMethod = new ReflectionMethod(UpdateScheduler::class, 'gitCronEntry');

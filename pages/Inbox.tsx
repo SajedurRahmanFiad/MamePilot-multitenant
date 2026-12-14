@@ -11,7 +11,7 @@ import { fetchMessengerMessages, fetchMessengerMessagesByIds, fetchWhatsAppMessa
 import { useAuth } from '../src/contexts/AuthProvider';
 import { getAuthToken } from '../src/services/apiClient';
 
-type Channel = 'messenger' | 'whatsapp';
+type Channel = 'messenger' | 'instagram' | 'whatsapp';
 type InboxContact = { channel: Channel; contact: MessengerContact | WhatsAppContact };
 type InboxMessage = MessengerMessage | WhatsAppMessage;
 type PendingInboxMessage = InboxMessage;
@@ -201,7 +201,7 @@ const CustomerInfoPanel: React.FC<{
         <button type="button" disabled={profileSaving || profileLoading} onClick={saveProfile} className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50">{profileSaving && <Loader2 size={14} className="animate-spin" />}Save profile</button>
       </section>
       <dl className="mt-5 space-y-4 text-xs">
-        <div><dt className="mb-1 font-semibold text-slate-500">{whatsapp ? 'WhatsApp ID' : 'Messenger PSID'}</dt><dd className="break-all font-mono text-slate-800">{whatsapp ? whatsappContact?.waId : messengerContact?.psid}</dd></div>
+        <div><dt className="mb-1 font-semibold text-slate-500">{whatsapp ? 'WhatsApp ID' : selected.channel === 'instagram' ? 'Instagram-scoped ID' : 'Messenger PSID'}</dt><dd className="break-all font-mono text-slate-800">{whatsapp ? whatsappContact?.waId : messengerContact?.psid}</dd></div>
         <div><dt className="mb-1 font-semibold text-slate-500">Reply status</dt><dd className="text-slate-800">{whatsapp ? 'WhatsApp business messaging' : messengerContact?.canReply ? 'Ready to reply' : 'Waiting for customer'}</dd></div>
         {messengerContact?.replyWindow && <div><dt className="mb-1 font-semibold text-slate-500">Reply window</dt><dd className="capitalize text-slate-800">{messengerContact.replyWindow.replace(/_/g, ' ')}</dd></div>}
         <div><dt className="mb-1 flex items-center gap-1.5 font-semibold text-slate-500"><Clock size={13} />Last activity</dt><dd className="text-slate-800">{timeLabel(contact.lastMessageAt)}</dd></div>
@@ -268,7 +268,9 @@ function timeLabel(value?: string | null) {
 }
 function clockLabel(seconds: number, unknownAtZero = false) { if (!Number.isFinite(seconds) || (unknownAtZero && seconds <= 0)) return '--:--'; const m = Math.floor(seconds / 60); return `${m}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`; }
 function initials(name: string) { return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || '?'; }
-function channelLabel(channel: Channel) { return channel === 'messenger' ? 'Messenger' : 'WhatsApp'; }
+function channelLabel(channel: Channel) { return channel === 'messenger' ? 'Messenger' : channel === 'instagram' ? 'Instagram' : 'WhatsApp'; }
+function channelIcon(channel: Channel) { return channel === 'messenger' ? '/channel-icons/messenger.png' : channel === 'instagram' ? '/channel-icons/instagram.png' : '/channel-icons/whatsapp.png'; }
+function isMetaChannel(channel: Channel | null | undefined): channel is 'messenger' | 'instagram' { return channel === 'messenger' || channel === 'instagram'; }
 function audioBufferToWav(buffer: AudioBuffer, sampleRate = 24_000) {
   const frames = Math.ceil(buffer.length * sampleRate / buffer.sampleRate);
   const bytes = new ArrayBuffer(44 + frames * 2);
@@ -490,6 +492,12 @@ const Inbox: React.FC = () => {
       setProfileError('');
       return;
     }
+    if (selected.channel === 'instagram') {
+      setConversationProfile(null);
+      setProfileError('Instagram customer profiles are not synced with the AI workspace yet.');
+      setProfileLoading(false);
+      return;
+    }
     let active = true;
     const externalContactId = selected.channel === 'messenger'
       ? (selected.contact as MessengerContact).psid
@@ -504,7 +512,7 @@ const Inbox: React.FC = () => {
   }, [selected]);
 
   const handleSaveProfile = async (input: Partial<ConversationProfile>) => {
-    if (!selected) return;
+    if (!selected || selected.channel === 'instagram') return;
     const externalContactId = selected.channel === 'messenger'
       ? (selected.contact as MessengerContact).psid
       : (selected.contact as WhatsAppContact).waId;
@@ -535,6 +543,12 @@ const Inbox: React.FC = () => {
     setAiControlError('');
     setClearHistoryError('');
     setClearHistorySuccess('');
+    if (selected.channel === 'instagram') {
+      setDebugError('AI controls are not synced with Instagram conversations yet.');
+      setDebugLoading(false);
+      setInfoPanelOpen(false);
+      return;
+    }
     let active = true;
     const externalContactId = selected.channel === 'messenger'
       ? (selected.contact as MessengerContact).psid
@@ -619,9 +633,11 @@ const Inbox: React.FC = () => {
   const initialScrollConversationRef = useRef<string | null>(null);
   const composerExpanded = draft.length > 0;
   const inboxFilter = handoffOnly ? 'handoff' : unreadOnly ? 'unread' : 'all';
-  const messengerQuery = useMessengerContacts({ search, filter: inboxFilter, page: 1, pageSize: PAGE_SIZE }, canMessenger && (channelFilter === 'all' || channelFilter === 'messenger'));
+  const messengerChannel = channelFilter === 'all' ? 'all' : channelFilter === 'instagram' ? 'instagram' : 'messenger';
+  const messengerQuery = useMessengerContacts({ search, filter: inboxFilter, channel: messengerChannel, page: 1, pageSize: PAGE_SIZE }, canMessenger && channelFilter !== 'whatsapp');
+  const canInstagram = canMessenger && Boolean(messengerQuery.data?.instagramLinked);
   const whatsappQuery = useWhatsAppContacts({ search, filter: inboxFilter, page: 1, pageSize: PAGE_SIZE }, canWhatsApp && (channelFilter === 'all' || channelFilter === 'whatsapp'));
-  const messengerMessages = useMessengerMessages(selected?.channel === 'messenger' ? selected.contact.id : null, selected?.channel === 'messenger');
+  const messengerMessages = useMessengerMessages(isMetaChannel(selected?.channel) ? selected.contact.id : null, isMetaChannel(selected?.channel));
   const whatsappMessages = useWhatsAppMessages(selected?.channel === 'whatsapp' ? selected.contact.id : null, selected?.channel === 'whatsapp');
   const markMessengerRead = useMarkMessengerConversationRead();
   const markWhatsAppRead = useMarkWhatsAppConversationRead();
@@ -677,8 +693,11 @@ const Inbox: React.FC = () => {
 
   const conversations = useMemo<InboxContact[]>(() => {
     const combined: InboxContact[] = [];
-    if (channelFilter !== 'whatsapp' && canMessenger) (messengerQuery.data?.data || []).forEach((contact) => combined.push({ channel: 'messenger', contact }));
-    if (channelFilter !== 'messenger' && canWhatsApp) (whatsappQuery.data?.data || []).forEach((contact) => combined.push({ channel: 'whatsapp', contact }));
+    if (channelFilter !== 'whatsapp' && canMessenger) (messengerQuery.data?.data || []).forEach((contact) => {
+      const channel = contact.channel || 'messenger';
+      combined.push({ channel, contact });
+    });
+    if (channelFilter !== 'instagram' && channelFilter !== 'messenger' && canWhatsApp) (whatsappQuery.data?.data || []).forEach((contact) => combined.push({ channel: 'whatsapp', contact }));
     return combined.sort((a, b) => new Date(b.contact.lastMessageAt || b.contact.createdAt || 0).getTime() - new Date(a.contact.lastMessageAt || a.contact.createdAt || 0).getTime());
   }, [messengerQuery.data, whatsappQuery.data, channelFilter, canMessenger, canWhatsApp]);
 
@@ -689,7 +708,7 @@ const Inbox: React.FC = () => {
       const conversationKey = `${channel}:${contact.id}`;
       if (conversationKey === selectedConversationKey) return;
       const messageVersion = String(contact.lastMessageAt || '');
-      const queryKey = channel === 'messenger'
+      const queryKey = isMetaChannel(channel)
         ? ['messenger', 'messages', contact.id] as const
         : ['whatsapp', 'messages', contact.id] as const;
       const cached = queryClient.getQueryData<InboxMessagePage>(queryKey);
@@ -709,7 +728,7 @@ const Inbox: React.FC = () => {
         queryKey,
         queryFn: async ({ signal }) => {
           const cached = queryClient.getQueryData<InboxMessagePage>(queryKey);
-          const response = channel === 'messenger'
+          const response = isMetaChannel(channel)
             ? await fetchMessengerMessages(contact.id, cached?.cursor, { signal })
             : await fetchWhatsAppMessages(contact.id, cached?.cursor, { signal });
           if (!response.incremental || !cached) return response;
@@ -745,7 +764,7 @@ const Inbox: React.FC = () => {
     if (match && (current?.contact.id !== match.contact.id || current.channel !== match.channel)) setSelected(match);
   }, [searchParams, conversations]);
 
-  const messageQuery = selected?.channel === 'messenger' ? messengerMessages : whatsappMessages;
+  const messageQuery = isMetaChannel(selected?.channel) ? messengerMessages : whatsappMessages;
   const messages = useMemo<InboxMessage[]>(() => (Array.isArray(messageQuery.data?.data) ? messageQuery.data.data : [])
     .filter((message): message is InboxMessage => Boolean(message && typeof message === 'object')), [messageQuery.data?.data]);
   const baseMessages = useMemo(() => {
@@ -793,7 +812,7 @@ const Inbox: React.FC = () => {
       const idsToLoad = unloadedReplyIds.filter((id) => !cachedIds.has(id));
       const batches: string[][] = [];
       for (let offset = 0; offset < idsToLoad.length; offset += 100) batches.push(idsToLoad.slice(offset, offset + 100));
-      const fetched = (await Promise.all(batches.map((ids) => selected.channel === 'messenger'
+      const fetched = (await Promise.all(batches.map((ids) => isMetaChannel(selected.channel)
         ? fetchMessengerMessagesByIds(selected.contact.id, ids, { signal })
         : fetchWhatsAppMessagesByIds(selected.contact.id, ids, { signal })))).flat();
       const merged = new Map<string, InboxMessage>();
@@ -829,6 +848,9 @@ const Inbox: React.FC = () => {
     }).sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')) || left.id.localeCompare(right.id));
   }, [baseMessages, selected?.channel]);
   const selectedContact = selected?.contact || null;
+  const selectedCanReply = selected
+    ? !isMetaChannel(selected.channel) || (selected.contact as MessengerContact).canReply
+    : false;
   activeConversationKeyRef.current = selected ? `${selected.channel}:${selected.contact.id}` : null;
   const lastOutboundMessage = useMemo(() => [...visibleMessages].reverse().find((message) => message.direction === 'outbound') || null, [visibleMessages]);
   const readReceiptMessageId = useMemo(() => {
@@ -862,7 +884,7 @@ const Inbox: React.FC = () => {
   const mobileSelectedReaction = mobileReactionMessage ? reactionsFor(mobileReactionMessage).find((reaction) => reaction.actor === 'page')?.emoji || '' : '';
   const selectedId = selected?.contact.id;
   const messengerEnabled = canMessenger && channelFilter !== 'whatsapp';
-  const whatsappEnabled = canWhatsApp && channelFilter !== 'messenger';
+  const whatsappEnabled = canWhatsApp && (channelFilter === 'all' || channelFilter === 'whatsapp');
   const listPending = ((messengerEnabled && messengerQuery.isPending) || (whatsappEnabled && whatsappQuery.isPending));
   const listError = (!messengerEnabled || messengerQuery.isError) && (!whatsappEnabled || whatsappQuery.isError);
   const refreshing = messengerQuery.isFetching || whatsappQuery.isFetching;
@@ -870,7 +892,7 @@ const Inbox: React.FC = () => {
   const handoffConversationsCount = conversations.filter(({ contact }) => contact.handoff).length;
   const loadOlderMessages = async (): Promise<boolean> => {
     if (!selected || olderLoadLockRef.current) return false;
-    const queryKey = selected.channel === 'messenger'
+    const queryKey = isMetaChannel(selected.channel)
       ? ['messenger', 'messages', selected.contact.id] as const
       : ['whatsapp', 'messages', selected.contact.id] as const;
     const cached = queryClient.getQueryData<InboxMessagePage>(queryKey);
@@ -881,7 +903,7 @@ const Inbox: React.FC = () => {
     setLoadingOlderMessages(true);
     const conversationKey = `${selected.channel}:${selected.contact.id}`;
     try {
-      const older = selected.channel === 'messenger'
+      const older = isMetaChannel(selected.channel)
         ? await fetchMessengerMessages(selected.contact.id, { beforeMessageAt: cursor.messageAt, beforeId: cursor.id })
         : await fetchWhatsAppMessages(selected.contact.id, { beforeMessageAt: cursor.messageAt, beforeId: cursor.id });
       const loadedMessages = older.data.length > 0;
@@ -925,6 +947,7 @@ const Inbox: React.FC = () => {
   };
   const startOrRefreshTyping = () => {
     if (!selected) return;
+    if (selected.channel === 'instagram') return;
     const key = `${selected.channel}:${selected.contact.id}`;
     if (typingKeyRef.current !== key) {
       stopTyping();
@@ -944,7 +967,7 @@ const Inbox: React.FC = () => {
     const latestInbound = [...visibleMessages].reverse().find((message) => message.direction === 'inbound');
     if (!selected || !latestInbound || lastSeenInboundRef.current === `${selected.channel}:${selected.contact.id}:${latestInbound.id}`) return;
     lastSeenInboundRef.current = `${selected.channel}:${selected.contact.id}:${latestInbound.id}`;
-    if (selected.channel === 'messenger') markMessengerRead.mutate(selected.contact.id);
+    if (isMetaChannel(selected.channel)) markMessengerRead.mutate(selected.contact.id);
     else markWhatsAppRead.mutate(selected.contact.id);
   }, [selected?.channel, selected?.contact.id, visibleMessages]);
   useLayoutEffect(() => {
@@ -967,7 +990,7 @@ const Inbox: React.FC = () => {
     const conversationKey = `${selected.channel}:${selected.contact.id}`;
     if (initialScrollConversationRef.current !== conversationKey) {
       initialScrollConversationRef.current = conversationKey;
-      const queryKey = selected.channel === 'messenger'
+      const queryKey = isMetaChannel(selected.channel)
         ? ['messenger', 'messages', selected.contact.id] as const
         : ['whatsapp', 'messages', selected.contact.id] as const;
       queryClient.setQueryData<InboxMessagePage>(queryKey, (current) => {
@@ -1076,7 +1099,7 @@ const Inbox: React.FC = () => {
     if (text) {
       const pendingId = addOptimisticMessage(text);
       try {
-        const sent = selected.channel === 'messenger'
+        const sent = isMetaChannel(selected.channel)
           ? await sendMessenger.mutateAsync({ contactId: selected.contact.id, text, replyToMid: submittedReplyTarget && 'mid' in submittedReplyTarget ? submittedReplyTarget.mid || undefined : undefined })
           : await sendWhatsApp.mutateAsync({ contactId: selected.contact.id, text, replyToMessageId: submittedReplyTarget && 'waMessageId' in submittedReplyTarget ? submittedReplyTarget.waMessageId || undefined : undefined });
         settleOptimisticMessage(pendingId, sent as InboxMessage);
@@ -1089,11 +1112,11 @@ const Inbox: React.FC = () => {
       const pendingId = addOptimisticMessage('', item);
       try {
         const dataUrl = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result || '')); reader.onerror = () => reject(reader.error); reader.readAsDataURL(item.file); });
-        const sent = selected.channel === 'messenger'
+        const sent = isMetaChannel(selected.channel)
           ? await sendMessengerMedia.mutateAsync({ contactId: selected.contact.id, dataUrl, fileName: item.file.name, mimeType: item.file.type || 'application/octet-stream', asDocument: item.asDocument, replyToMid: submittedReplyTarget && 'mid' in submittedReplyTarget ? submittedReplyTarget.mid || undefined : undefined })
           : await sendWhatsAppMedia.mutateAsync({ contactId: selected.contact.id, dataUrl, fileName: item.file.name, mimeType: item.file.type || 'application/octet-stream', asDocument: item.asDocument, replyToMessageId: submittedReplyTarget && 'waMessageId' in submittedReplyTarget ? submittedReplyTarget.waMessageId || undefined : undefined });
         const sentMessage = sent as InboxMessage;
-        if (selected.channel === 'messenger' && item.voice && !(sentMessage as MessengerMessage).attachmentUrl) {
+        if (isMetaChannel(selected.channel) && item.voice && !(sentMessage as MessengerMessage).attachmentUrl) {
           const localAudioUrl = URL.createObjectURL(item.file);
           sentBlobUrlsRef.current.add(localAudioUrl);
           (sentMessage as MessengerMessage).attachmentUrl = localAudioUrl;
@@ -1134,7 +1157,7 @@ const Inbox: React.FC = () => {
     const nodeSelector = `[data-inbox-message-id="${CSS.escape(messageId)}"]`;
     let node = document.querySelector(nodeSelector);
     const conversationKey = activeConversationKeyRef.current;
-    const queryKey = selected?.channel === 'messenger'
+    const queryKey = isMetaChannel(selected?.channel)
       ? ['messenger', 'messages', selected.contact.id] as const
       : selected?.channel === 'whatsapp'
         ? ['whatsapp', 'messages', selected.contact.id] as const
@@ -1220,7 +1243,7 @@ const Inbox: React.FC = () => {
             let audioBlob = blob;
             let extension = mimeType.includes('ogg') ? 'ogg' : mimeType.includes('mp4') ? 'm4a' : 'webm';
             let outputType = mimeType.split(';', 1)[0].trim().toLowerCase() || 'audio/webm';
-            if (selected?.channel === 'messenger') {
+            if (isMetaChannel(selected?.channel)) {
               try {
                 audioBlob = audioBufferToWav(await context.decodeAudioData(await blob.arrayBuffer()));
                 extension = 'wav';
@@ -1264,7 +1287,7 @@ const Inbox: React.FC = () => {
   const discardVoicePreview = () => { if (!voicePreview) return; voiceAudioRef.current?.pause(); URL.revokeObjectURL(voicePreview.previewUrl); setVoicePreview(null); setVoicePlaying(false); setVoiceProgress(0); setVoiceDuration(0); };
   const toggleVoicePlayback = () => { const audio = voiceAudioRef.current; if (!audio) return; if (audio.paused) void audio.play(); else audio.pause(); };
   const setReaction = async (message: InboxMessage, reaction: string) => {
-    if (!selected) return;
+    if (!selected || selected.channel === 'instagram') return;
     reaction = normalizedReaction(reaction);
     const previous = reactionsFor(message).find((item) => item.actor === 'page')?.emoji || '';
     setReactionOverrides((current) => ({ ...current, [message.id]: reaction }));
@@ -1296,7 +1319,7 @@ const Inbox: React.FC = () => {
     } catch (error) { setSendError(errorText(error)); setNewChatOpen(false); }
   };
 
-  if (!canMessenger && !canWhatsApp) return <div className="flex h-full items-center justify-center p-8 text-center"><div><MessageCircle className="mx-auto text-gray-300" size={42} /><h2 className="mt-4 text-lg font-black text-gray-800">Inbox is unavailable</h2><p className="mt-2 text-sm text-gray-500">Enable Messenger or WhatsApp to use the shared inbox.</p></div></div>;
+  if (!canMessenger && !canWhatsApp) return <div className="flex h-full items-center justify-center p-8 text-center"><div><MessageCircle className="mx-auto text-gray-300" size={42} /><h2 className="mt-4 text-lg font-black text-gray-800">Inbox is unavailable</h2><p className="mt-2 text-sm text-gray-500">Enable a messaging channel to use the shared inbox.</p></div></div>;
 
   return <div ref={inboxRootRef} className="flex h-full min-h-0 flex-col overflow-hidden rounded-none border-0 bg-white shadow-none lg:flex-row lg:rounded-3xl lg:border lg:border-slate-200/90 lg:shadow-xs" style={visualViewportHeight !== null ? { height: `${visualViewportHeight}px`, maxHeight: `${visualViewportHeight}px`, transition: 'height 180ms ease-out' } : undefined}>
     <aside className={`${selected ? 'hidden lg:flex' : 'flex'} min-h-0 w-full shrink-0 flex-col lg:w-[320px] xl:w-[340px]`}>
@@ -1308,37 +1331,99 @@ const Inbox: React.FC = () => {
           { id: 'unread', label: 'Unread', count: unreadConversationsCount, active: unreadOnly },
           { id: 'handoff', label: 'Needs attention', count: handoffConversationsCount, active: handoffOnly },
         ] as const).map((tab) => <button key={tab.label} type="button" onClick={() => { setUnreadOnly(tab.id === 'unread'); setHandoffOnly(tab.id === 'handoff'); }} aria-pressed={tab.active} className={`flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 ${tab.active ? 'bg-[var(--primary-color,#0f2f57)] text-white shadow-xs' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}><span>{tab.label}</span><span className={`rounded-md px-1 text-[10px] font-mono ${tab.active ? 'bg-[var(--primary-dark,#0c203b)] text-white/90' : 'bg-slate-100 text-slate-500'}`}>{tab.count}</span></button>)}</div>
-        <div className="grid grid-cols-2 gap-1.5">{([{ id: 'messenger', label: 'Messenger', icon: '/channel-icons/messenger.png', enabled: canMessenger }, { id: 'whatsapp', label: 'WhatsApp', icon: '/channel-icons/whatsapp.png', enabled: canWhatsApp }] as const).filter((channel) => channel.enabled).map((channel) => { const active = channelFilter === channel.id; return <button key={channel.id} type="button" onClick={() => setChannelFilter(active ? 'all' : channel.id)} aria-pressed={active} className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 ${active ? 'border-[var(--primary-color,#0f2f57)] bg-[var(--primary-color,#0f2f57)] text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}><img src={channel.icon} alt="" className="h-4 w-4 rounded-full object-cover" /><span className="sr-only">{channel.label}</span></button>; })}</div>
+        <div className={`grid ${canInstagram ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5`}>
+          {([
+            { id: 'messenger', label: 'Messenger', enabled: canMessenger },
+            { id: 'instagram', label: 'Instagram', enabled: canInstagram },
+            { id: 'whatsapp', label: 'WhatsApp', enabled: canWhatsApp },
+          ] as const).filter((channel) => channel.enabled).map((channel) => {
+            const active = channelFilter === channel.id;
+            return <button
+              key={channel.id}
+              type="button"
+              onClick={() => setChannelFilter(active ? 'all' : channel.id)}
+              aria-label={`${active ? 'Show all channels instead of' : 'Filter by'} ${channel.label}`}
+              aria-pressed={active}
+              className={`flex min-h-8 items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 ${active ? 'border-[var(--primary-color,#0f2f57)] bg-[var(--primary-color,#0f2f57)] text-white' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'}`}
+            >
+              <img src={channelIcon(channel.id)} alt="" className="h-4 w-4 rounded-full object-cover" />
+              <span className="sr-only">{channel.label}</span>
+            </button>;
+          })}
+        </div>
       </div>
       <div className="min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto">
         {listPending ? <div className="space-y-2 p-2">{Array.from({ length: 7 }).map((_, index) => <div key={index} className="flex animate-pulse gap-3 rounded-xl p-3"><div className="h-11 w-11 rounded-full bg-slate-100" /><div className="flex-1 space-y-2 py-1"><div className="h-3 w-2/3 rounded bg-slate-100" /><div className="h-3 w-full rounded bg-slate-100" /></div></div>)}</div>
           : listError ? <div className="p-6 text-center"><AlertCircle className="mx-auto text-red-400" /><p className="mt-2 text-sm font-bold text-slate-700">Could not load conversations</p><button type="button" onClick={() => { messengerQuery.refetch(); whatsappQuery.refetch(); }} className="mt-3 text-xs font-bold text-[var(--primary-color,#0f2f57)]">Try again</button></div>
-          : conversations.length === 0 ? <div className="px-6 py-14 text-center"><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400"><MessageCircle size={22} /></div><p className="mt-4 text-sm font-bold text-slate-700">No conversations found</p><p className="mt-1 text-xs leading-relaxed text-slate-400">New Messenger and WhatsApp messages will appear here.</p></div>
-          : conversations.map(({ channel, contact }) => { const isSelected = selected?.channel === channel && selected.contact.id === contact.id; const channelIcon = channel === 'messenger' ? '/channel-icons/messenger.png' : '/channel-icons/whatsapp.png'; return <button key={`${channel}:${contact.id}`} type="button" onClick={() => { stickToBottomRef.current = true; pendingSelectionKeyRef.current = `${channel}:${contact.id}`; setSelected({ channel, contact }); setSearchParams({ channel, contactId: contact.id }); setDraft(''); setSendError(''); }} aria-current={isSelected ? 'true' : undefined} className={`relative flex w-full items-center gap-3 p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isSelected ? 'bg-slate-200/80' : contact.unreadCount ? 'bg-white hover:bg-slate-50/80' : 'bg-slate-100/60 hover:bg-slate-50/80'}`}>
-            <div className="relative mt-0.5 shrink-0">{'profilePictureUrl' in contact && contact.profilePictureUrl ? <img src={contact.profilePictureUrl} alt="" className="h-10 w-10 rounded-full object-cover" /> : <div className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200/80 bg-slate-100 text-xs font-semibold text-slate-500">{initials(contact.name)}</div>}<img src={channelIcon} alt={channelLabel(channel)} className="absolute -bottom-1 -right-1 h-5 w-5 rounded-full border-2 border-white object-cover" /></div>
-            <div className="flex min-w-0 flex-1 flex-col gap-1"><div className="flex items-center justify-between gap-2"><div className="flex min-w-0 items-center gap-1.5">            {contact.handoff && <span role="img" aria-label="Needs attention" title="Needs attention" className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${theme.colors.warning[100]} ${theme.colors.text.primary}`}><AlertCircle className="h-3.5 w-3.5" aria-hidden="true" /></span>}<p className="truncate text-xs font-bold text-slate-900">{contact.name}</p></div><span className="shrink-0 font-mono text-[10px] text-slate-400">{timeLabel(contact.lastMessageAt)}</span></div><div className="flex min-w-0 items-center justify-between gap-2"><p className={`min-w-0 flex-1 truncate text-xs leading-snug ${contact.unreadCount ? 'font-bold text-slate-900' : 'text-slate-500'}`}>{contact.lastMessagePreview || (channel === 'whatsapp' ? (contact as WhatsAppContact).phoneNumber : 'Conversation')}</p>{contact.unreadCount > 0 && <span className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color,#0f2f57)] px-1 text-[9px] font-bold text-white">{contact.unreadCount > 99 ? '99+' : contact.unreadCount}</span>}</div></div>
-          </button>; })}
+          : conversations.length === 0 ? <div className="px-6 py-14 text-center"><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400"><MessageCircle size={22} /></div><p className="mt-4 text-sm font-bold text-slate-700">No conversations found</p><p className="mt-1 text-xs leading-relaxed text-slate-400">New messages from connected channels will appear here.</p></div>
+          : conversations.map(({ channel, contact }) => {
+            const isSelected = selected?.channel === channel && selected.contact.id === contact.id;
+            const preview = channel === 'whatsapp' ? (contact as WhatsAppContact).phoneNumber : 'Conversation';
+            return <button
+              key={`${channel}:${contact.id}`}
+              type="button"
+              onClick={() => {
+                stickToBottomRef.current = true;
+                pendingSelectionKeyRef.current = `${channel}:${contact.id}`;
+                setSelected({ channel, contact });
+                setSearchParams({ channel, contactId: contact.id });
+                setDraft('');
+                setSendError('');
+              }}
+              aria-current={isSelected ? 'true' : undefined}
+              className={`relative flex w-full items-center gap-3 p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isSelected ? 'bg-slate-200/80' : contact.unreadCount ? 'bg-white hover:bg-slate-50/80' : 'bg-slate-100/60 hover:bg-slate-50/80'}`}
+            >
+              <div className="relative mt-0.5 shrink-0">
+                {'profilePictureUrl' in contact && contact.profilePictureUrl
+                  ? <img src={contact.profilePictureUrl} alt="" className="h-10 w-10 rounded-full object-cover" />
+                  : <div className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-200/80 bg-slate-100 text-xs font-semibold text-slate-500">{initials(contact.name)}</div>}
+                <img src={channelIcon(channel)} alt={channelLabel(channel)} className="absolute -bottom-1 -right-1 h-5 w-5 rounded-full border-2 border-white object-cover" />
+              </div>
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    {contact.handoff && <span role="img" aria-label="Needs attention" title="Needs attention" className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${theme.colors.warning[100]} ${theme.colors.text.primary}`}><AlertCircle className="h-3.5 w-3.5" aria-hidden="true" /></span>}
+                    <p className="truncate text-xs font-bold text-slate-900">{contact.name}</p>
+                  </div>
+                  <span className="shrink-0 font-mono text-[10px] text-slate-400">{timeLabel(contact.lastMessageAt)}</span>
+                </div>
+                <div className="flex min-w-0 items-center justify-between gap-2">
+                  <p className={`min-w-0 flex-1 truncate text-xs leading-snug ${contact.unreadCount ? 'font-bold text-slate-900' : 'text-slate-500'}`}>{contact.lastMessagePreview || preview}</p>
+                  {contact.unreadCount > 0 && <span className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color,#0f2f57)] px-1 text-[9px] font-bold text-white">{contact.unreadCount > 99 ? '99+' : contact.unreadCount}</span>}
+                </div>
+              </div>
+            </button>;
+          })}
       </div>
     </aside>
     <section className={`${selected ? 'flex' : 'hidden lg:flex'} min-h-0 min-w-0 flex-1 flex-col ${theme.colors.bg.secondary}`}>
       {!selected || !selectedContact ? <div className="flex flex-1 items-center justify-center p-8 text-center"><div><div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-white text-slate-400"><MessageCircle size={24} /></div><h2 className="mt-4 text-base font-semibold text-slate-800">No conversation selected</h2><p className="mt-1.5 max-w-sm text-sm leading-relaxed text-slate-500">Select a conversation from the list to view its messages.</p></div></div> : <>
         <header className="flex min-h-[72px] shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 sm:gap-3 sm:px-6">
           <button type="button" onClick={() => { setSearchParams({}); setDraft(''); }} aria-label="Back to conversations" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] lg:hidden"><ArrowLeft size={19} /></button>
-          <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-black ${selected.channel === 'messenger' ? 'bg-blue-100 text-blue-700' : 'bg-emerald-100 text-emerald-700'}`}>{initials(selectedContact.name)}</div>
-          <div className="min-w-0 flex-1"><h2 className="truncate text-sm font-black text-slate-900">{selectedContact.name}</h2><p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500"><img src={selected.channel === 'messenger' ? '/channel-icons/messenger.png' : '/channel-icons/whatsapp.png'} alt="" className="h-4 w-4 shrink-0 rounded-full object-cover" />{selected.channel === 'whatsapp' ? ` · +${(selectedContact as WhatsAppContact).phoneNumber}` : (selectedContact as MessengerContact).canReply ? ' · Ready to reply' : ' · Waiting for customer'}</p></div>
+          <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-black ${selected.channel === 'messenger' ? 'bg-blue-100 text-blue-700' : selected.channel === 'instagram' ? 'bg-fuchsia-100 text-fuchsia-700' : 'bg-emerald-100 text-emerald-700'}`}>{initials(selectedContact.name)}</div>
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-sm font-black text-slate-900">{selectedContact.name}</h2>
+            <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+              <img src={channelIcon(selected.channel)} alt="" className="h-4 w-4 shrink-0 rounded-full object-cover" />
+              {selected.channel === 'whatsapp'
+                ? ` · +${(selectedContact as WhatsAppContact).phoneNumber}`
+                : (selectedContact as MessengerContact).canReply ? ' · Ready to reply' : ' · Waiting for customer'}
+            </p>
+          </div>
           {selected.channel === 'whatsapp' &&                     <button type="button" onClick={() => { setTemplatesOpen(true); setTemplateSelection(''); setTemplateValues({}); }} aria-label="Saved message" title="Saved message" className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border ${theme.colors.border.secondary} px-2 py-2 text-xs font-bold ${theme.colors.text.primary} hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] sm:px-3`}><FileText size={14} aria-hidden="true" /><span className="hidden sm:inline">Saved message</span></button>}
-          <button type="button" onClick={() => void handleAiControl(handoffActive ? 'release' : 'takeover')} disabled={!conversationId || aiControlLoading} aria-label={handoffActive ? 'Release to AI' : 'Take over conversation'} title={!conversationId ? 'Conversation is not available for AI control' : handoffActive ? 'Release to AI' : 'Take over conversation'} className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${handoffActive ? 'border-[var(--primary-color,#0f2f57)] bg-[var(--primary-color,#0f2f57)] text-white hover:bg-[var(--primary-dark,#0c203b)]' : `border ${theme.colors.border.secondary} ${theme.colors.warning[50]} ${theme.colors.text.primary} hover:opacity-80`}`}>
+          {selected.channel !== 'instagram' && <button type="button" onClick={() => void handleAiControl(handoffActive ? 'release' : 'takeover')} disabled={!conversationId || aiControlLoading} aria-label={handoffActive ? 'Release to AI' : 'Take over conversation'} title={!conversationId ? 'Conversation is not available for AI control' : handoffActive ? 'Release to AI' : 'Take over conversation'} className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${handoffActive ? 'border-[var(--primary-color,#0f2f57)] bg-[var(--primary-color,#0f2f57)] text-white hover:bg-[var(--primary-dark,#0c203b)]' : `border ${theme.colors.border.secondary} ${theme.colors.warning[50]} ${theme.colors.text.primary} hover:opacity-80`}`}>
             {aiControlLoading ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : handoffActive ? <Bot size={15} aria-hidden="true" /> : <UserRound size={15} aria-hidden="true" />}
             <span>{aiControlLoading ? 'Updating…' : handoffActive ? 'Release to AI' : 'Take over'}</span>
-          </button>
-          <button type="button" onClick={() => setInfoPanelOpen((open) => !open)} aria-label="View customer information" title="View customer information" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]"><Info size={19} /></button>
+          </button>}
+          {selected.channel !== 'instagram' && <button type="button" onClick={() => setInfoPanelOpen((open) => !open)} aria-label="View customer information" title="View customer information" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]"><Info size={19} /></button>}
         </header>
         {aiControlError && <p role="alert" className="border-b border-rose-100 bg-rose-50 px-4 py-2 text-xs text-rose-700">{aiControlError}</p>}
-        {selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply && <div className="border-b border-amber-100 bg-amber-50 px-4 py-2 text-center text-xs font-bold text-amber-800">You can reply after this customer sends a new message.</div>}
+        {isMetaChannel(selected.channel) && !(selectedContact as MessengerContact).canReply && <div className="border-b border-amber-100 bg-amber-50 px-4 py-2 text-center text-xs font-bold text-amber-800">You can reply after this customer sends a new message.</div>}
+        {selected.channel === 'instagram' && <div className="border-b border-slate-200 bg-white px-4 py-2 text-center text-xs text-slate-600">AI automation and customer profile controls are not available for Instagram conversations yet.</div>}
         <div ref={scrollRef} onScroll={(event) => { if (initialScrollPendingRef.current) return; const element = event.currentTarget; stickToBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64; if (element.scrollTop < 80 && !olderLoadLockRef.current && messageQuery.data?.hasOlder) void loadOlderMessages(); }} className="relative min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8">{messageQuery.isPending ? <div className="flex h-full items-center justify-center"><Loader2 className="animate-spin text-[var(--primary-color,#0f2f57)]" /></div> : messageQuery.isError ? <div className="mx-auto mt-8 max-w-md rounded-2xl bg-white p-5 text-center shadow-sm"><AlertCircle className="mx-auto text-red-400" /><p className="mt-2 text-sm font-bold text-red-700">Messages could not be loaded</p><button type="button" onClick={() => messageQuery.refetch()} className="mt-2 text-xs font-bold text-[var(--primary-color,#0f2f57)]">Try again</button></div> : visibleMessages.length === 0 ? <div className="flex h-full items-center justify-center text-sm text-slate-400">No messages yet. Send the first reply below.</div> : <div ref={messageFlowRef} className="mx-auto max-w-3xl space-y-3">{loadingOlderMessages && <div className="flex justify-center py-2" role="status" aria-label="Loading older messages"><Loader2 size={18} className="animate-spin text-[var(--primary-color,#0f2f57)]" /></div>}{visibleMessages.map((message, index) => {
           const outgoing = message.direction === 'outbound';
           const mediaUrl = 'mediaUrl' in message ? message.mediaUrl : (message.attachmentUrl || message.attachments?.find((attachment) => attachment.type === message.type && attachment.url)?.url || message.attachments?.find((attachment) => attachment.url)?.url || '');
-          const audioAnalysisSrc = selected.channel === 'messenger' && message.type === 'audio' ? (message as MessengerMessage).audioSourceUrl : undefined;
+          const audioAnalysisSrc = isMetaChannel(selected.channel) && message.type === 'audio' ? (message as MessengerMessage).audioSourceUrl : undefined;
           const caption = 'caption' in message ? message.caption : '';
           const body = message.text || caption;
           const isDocument = Boolean(('isDocument' in message && message.isDocument) || message.type === 'document');
@@ -1362,8 +1447,8 @@ const Inbox: React.FC = () => {
           const showTimeDivider = Boolean(date && previousDate && !Number.isNaN(date.getTime()) && date.getTime() - previousDate.getTime() >= 15 * 60 * 1000);
           const senderLabel = outgoing ? (message.createdByName || (message.createdBy ? 'MamePilot team member' : 'MamePilot')) : (selectedContact?.name || 'Contact');
           const reactionButton = <button type="button" onClick={(event) => { event.stopPropagation(); setReactionPickerMessage(reactionPickerMessage === message.id ? null : message.id); }} aria-label="Add reaction" title="React" className="rounded-full bg-white p-2 text-slate-500 shadow-md ring-1 ring-slate-200 transition hover:text-[var(--primary-color,#0f2f57)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]"><Heart size={16} /></button>;
-          const messageActions = <div className={`absolute top-1/2 z-20 hidden -translate-y-1/2 items-center gap-1 lg:flex ${outgoing ? 'right-full mr-2' : 'left-full ml-2'} ${activeReactionMessage === message.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}><button type="button" onClick={(event) => { event.stopPropagation(); setReplyTarget(message); }} aria-label="Reply to message" title="Reply" className="rounded-full bg-white p-2 text-slate-500 shadow-md ring-1 ring-slate-200 transition hover:text-[var(--primary-color,#0f2f57)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]"><Reply size={16} /></button>{reactionButton}</div>;
-          return <React.Fragment key={message.id}>{showTimeDivider && <div className="pt-4 pb-2 text-center text-[11px] font-medium text-slate-400">{timeLabel(message.messageAt)}</div>}{mobileTimeMessage === message.id && <div className="w-full py-0.5 text-center text-[11px] font-medium text-slate-500 lg:hidden">{!showTimeDivider && <div>{timeLabel(message.messageAt)}</div>}{outgoing && <div>Sent by - {senderLabel}</div>}</div>}<div className={`relative flex items-center ${outgoing ? 'justify-end' : 'justify-start'}`} onTouchStart={() => { longPressedRef.current = false; longPressTimerRef.current = window.setTimeout(() => { longPressedRef.current = true; setMobileReactionMessage(message); }, 500); }} onTouchEnd={() => { if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current); }} onTouchMove={() => { if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current); }} onClick={() => { if (preventClickAfterReplyDragRef.current) { preventClickAfterReplyDragRef.current = false; return; } if (longPressedRef.current) { longPressedRef.current = false; return; } setMobileTimeMessage((id) => id === message.id ? null : message.id); }}>
+          const messageActions = selected.channel !== 'instagram' && <div className={`absolute top-1/2 z-20 hidden -translate-y-1/2 items-center gap-1 lg:flex ${outgoing ? 'right-full mr-2' : 'left-full ml-2'} ${activeReactionMessage === message.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}><button type="button" onClick={(event) => { event.stopPropagation(); setReplyTarget(message); }} aria-label="Reply to message" title="Reply" className="rounded-full bg-white p-2 text-slate-500 shadow-md ring-1 ring-slate-200 transition hover:text-[var(--primary-color,#0f2f57)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]"><Reply size={16} /></button>{reactionButton}</div>;
+          return <React.Fragment key={message.id}>{showTimeDivider && <div className="pt-4 pb-2 text-center text-[11px] font-medium text-slate-400">{timeLabel(message.messageAt)}</div>}{mobileTimeMessage === message.id && <div className="w-full py-0.5 text-center text-[11px] font-medium text-slate-500 lg:hidden">{!showTimeDivider && <div>{timeLabel(message.messageAt)}</div>}{outgoing && <div>Sent by - {senderLabel}</div>}</div>}<div className={`relative flex items-center ${outgoing ? 'justify-end' : 'justify-start'}`} onTouchStart={() => { longPressedRef.current = false; if (selected.channel !== 'instagram') longPressTimerRef.current = window.setTimeout(() => { longPressedRef.current = true; setMobileReactionMessage(message); }, 500); }} onTouchEnd={() => { if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current); }} onTouchMove={() => { if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current); }} onClick={() => { if (preventClickAfterReplyDragRef.current) { preventClickAfterReplyDragRef.current = false; return; } if (longPressedRef.current) { longPressedRef.current = false; return; } setMobileTimeMessage((id) => id === message.id ? null : message.id); }}>
             <div data-inbox-message-id={message.id} className={`group relative flex max-w-[84%] flex-col sm:max-w-[70%] ${outgoing ? 'items-end' : 'items-start'}`} onMouseEnter={(event) => { const body = event.currentTarget.querySelector<HTMLElement>('.inbox-message-body'); const bodyRect = body?.getBoundingClientRect(); const scrollRect = scrollRef.current?.getBoundingClientRect(); if (bodyRect && scrollRect) { const outsideSide = outgoing ? 'right' : 'left'; const outsideSpace = outsideSide === 'right' ? scrollRect.right - bodyRect.right : bodyRect.left - scrollRect.left; setTooltipSide(outsideSpace >= 168 ? outsideSide : outsideSide === 'right' ? 'left' : 'right'); setTooltipBelowMessageId(bodyRect.top - scrollRect.top < 40 ? message.id : null); } setActiveReactionMessage(message.id); }} onMouseLeave={() => { setActiveReactionMessage((id) => id === message.id ? null : id); setTooltipBelowMessageId((id) => id === message.id ? null : id); setTooltipSide('right'); setReactionPickerMessage((id) => id === message.id ? null : id); }} style={{ transform: draggedMessageId === message.id ? `translateX(${dragOffset}px)` : undefined, transition: draggedMessageId === message.id ? 'none' : 'transform 180ms cubic-bezier(.2,.8,.2,1)' }}>
               {activeReactionMessage === message.id && reactionPickerMessage !== message.id && <div role="tooltip" className={`absolute z-10 hidden max-w-[min(10rem,calc(100vw-2rem))] flex-col break-words rounded-md bg-slate-800 px-2 py-1 text-[10px] font-medium text-white shadow lg:flex ${tooltipBelowMessageId === message.id ? 'top-full mt-1' : 'top-1/2 -translate-y-1/2'} ${tooltipSide === 'right' ? 'left-full ml-2' : 'right-full mr-2'}`}><span>{timeLabel(message.messageAt)}</span>{outgoing && <span>Sent by - {senderLabel}</span>}</div>}
 
@@ -1379,20 +1464,41 @@ const Inbox: React.FC = () => {
                   ? <button type="button" onClick={(event) => { event.stopPropagation(); void replyTargetsQuery.refetch(); }} className="min-h-6 rounded-xl bg-amber-50 px-3 py-1 text-left text-xs text-amber-800 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2">Could not load the original message. Retry</button>
                   : <span role={replyTargetsQuery.isFetching ? 'status' : undefined} aria-live={replyTargetsQuery.isFetching ? 'polite' : undefined} className="rounded-xl bg-slate-200/75 px-3 py-2 text-xs text-slate-600">{replyTargetsQuery.isFetching ? 'Loading replied message…' : 'Original message is unavailable.'}</span>}
               </div>}
-              <div className={`inbox-message-body relative z-10 ${isImage || isAudio || isFileAttachment ? '' : `rounded-xl px-3.5 py-2.5 shadow-sm ${outgoing ? 'rounded-br-sm bg-[var(--primary-color,#0f2f57)] text-white' : 'rounded-bl-sm border border-slate-100 bg-white text-slate-800'}`} `} onPointerDown={(event) => { const target = event.target as HTMLElement; const imagePreview = target.closest<HTMLButtonElement>('button[data-inbox-image-preview]'); if (event.button !== 0 || (target.closest('button,input,a') && !imagePreview)) return; dragStartRef.current = { id: message.id, x: event.clientX, outgoing, imagePreview: Boolean(imagePreview) }; dragDistanceRef.current = 0; (imagePreview || event.currentTarget).setPointerCapture(event.pointerId); }} onPointerMove={(event) => { const start = dragStartRef.current; if (!start || start.id !== message.id) return; const raw = event.clientX - start.x; const signed = start.outgoing ? Math.min(0, raw) : Math.max(0, raw); dragDistanceRef.current = signed; const resisted = Math.sign(signed) * Math.min(78, 78 * (1 - Math.exp(-Math.abs(signed) / 58))); setDraggedMessageId(message.id); setDragOffset(resisted); }} onPointerUp={() => { const start = dragStartRef.current; const replyDrag = start?.id === message.id && Math.abs(dragDistanceRef.current) >= 72; if (replyDrag) { preventClickAfterReplyDragRef.current = true; setReplyTarget(message); } dragStartRef.current = null; dragDistanceRef.current = 0; setDraggedMessageId(null); setDragOffset(0); }} onPointerCancel={() => { dragStartRef.current = null; dragDistanceRef.current = 0; setDraggedMessageId(null); setDragOffset(0); }} style={{ touchAction: 'pan-y' }}>
+              <div className={`inbox-message-body relative z-10 ${isImage || isAudio || isFileAttachment ? '' : `rounded-xl px-3.5 py-2.5 shadow-sm ${outgoing ? 'rounded-br-sm bg-[var(--primary-color,#0f2f57)] text-white' : 'rounded-bl-sm border border-slate-100 bg-white text-slate-800'}`} `} onPointerDown={(event) => { if (selected.channel === 'instagram') return; const target = event.target as HTMLElement; const imagePreview = target.closest<HTMLButtonElement>('button[data-inbox-image-preview]'); if (event.button !== 0 || (target.closest('button,input,a') && !imagePreview)) return; dragStartRef.current = { id: message.id, x: event.clientX, outgoing, imagePreview: Boolean(imagePreview) }; dragDistanceRef.current = 0; (imagePreview || event.currentTarget).setPointerCapture(event.pointerId); }} onPointerMove={(event) => { const start = dragStartRef.current; if (!start || start.id !== message.id) return; const raw = event.clientX - start.x; const signed = start.outgoing ? Math.min(0, raw) : Math.max(0, raw); dragDistanceRef.current = signed; const resisted = Math.sign(signed) * Math.min(78, 78 * (1 - Math.exp(-Math.abs(signed) / 58))); setDraggedMessageId(message.id); setDragOffset(resisted); }} onPointerUp={() => { const start = dragStartRef.current; const replyDrag = start?.id === message.id && Math.abs(dragDistanceRef.current) >= 72; if (replyDrag) { preventClickAfterReplyDragRef.current = true; setReplyTarget(message); } dragStartRef.current = null; dragDistanceRef.current = 0; setDraggedMessageId(null); setDragOffset(0); }} onPointerCancel={() => { dragStartRef.current = null; dragDistanceRef.current = 0; setDraggedMessageId(null); setDragOffset(0); }} style={{ touchAction: 'pan-y' }}>
                 {messageActions}{isImage ? <button type="button" data-inbox-image-preview onClick={(event) => { if (preventClickAfterReplyDragRef.current) { preventClickAfterReplyDragRef.current = false; event.preventDefault(); event.stopPropagation(); return; } event.stopPropagation(); setImagePreview({ url: mediaUrl!, alt: shownBody || 'Shared image' }); setImageZoom(1); }} className="block cursor-zoom-in"><img src={mediaUrl!} alt={shownBody || 'Shared image'} className="max-h-72 max-w-full rounded-xl object-contain" /></button> : isAudio && mediaUrl ? <AudioMessagePlayer src={mediaUrl} audioAnalysisSrc={audioAnalysisSrc} /> : isFileAttachment ? <a href={mediaUrl} target="_blank" rel="noreferrer" className={`flex max-w-[min(20rem,78vw)] items-center gap-3 rounded-xl border px-3.5 py-3 text-left shadow-sm ${outgoing ? 'rounded-br-sm border-[var(--primary-dark,#0c203b)] bg-[var(--primary-color,#0f2f57)]' : 'rounded-bl-sm border-slate-200 bg-white'}`}><FileText size={24} className={`shrink-0 ${outgoing ? 'text-white' : 'text-[var(--primary-color,#0f2f57)]'}`} /><span className="flex min-w-0 flex-col"><span className={`truncate text-sm font-semibold ${outgoing ? 'text-white' : 'text-slate-800'}`}>{'fileName' in message && message.fileName ? message.fileName : 'Attachment'}</span><span className={`mt-0.5 text-xs ${outgoing ? 'text-white/75' : 'text-slate-500'}`}>{fileTypeLabel('fileName' in message ? message.fileName || '' : '', message.mimeType || '')}{message.fileSize ? ` · ${fileSizeLabel(message.fileSize)}` : ''}</span></span></a> : null}
                 {shownBody && !isFileAttachment && <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{shownBody}</p>}{!shownBody && !mediaUrl && !isAudio && !isImage && !isDocument && <p className="text-sm">{messagePreview(message)}</p>}
                 {message.errorMessage && <p className="mt-1 text-[10px] text-red-200">{message.errorMessage}</p>}
               </div>
               {messageReactions.length > 0 && <div className={`relative z-20 flex ${outgoing ? 'justify-end' : 'justify-start'} -mt-1`}><span role="img" aria-label={`Reactions: ${messageReactions.map((item) => `${item.emoji} ${item.actor === 'page' ? 'You' : selectedContact.name}`).join(', ')}`} title={messageReactions.map((item) => `${item.emoji} ${item.actor === 'page' ? 'You' : selectedContact.name}`).join(', ')} className="inline-flex h-7 items-center rounded-full border border-slate-200 bg-white px-1.5 shadow-sm">{Array.from(new Set(messageReactions.map((item) => item.emoji))).map((emoji, index) => { const count = messageReactions.filter((item) => item.emoji === emoji).length; return <span key={emoji} className={`relative flex h-5 min-w-5 items-center justify-center rounded-full bg-white text-sm leading-none ${index ? '-ml-2.5' : ''}`} style={{ zIndex: index + 1 }}>{emoji}{count > 1 && <span className="ml-0.5 text-[10px] font-semibold text-slate-500">{count}</span>}</span>; })}</span></div>}
               {outgoing && (message.status === 'sending' || (lastOutboundMessage?.id === message.id && message.status !== 'read')) && <div className="mt-1 flex justify-end pr-1 text-[10px] font-medium text-slate-500">{message.status === 'sending' ? 'Sending' : message.status === 'failed' ? 'Failed' : message.status === 'delivered' ? 'Delivered' : 'Sent'}</div>}
-              {reactionPickerMessage === message.id && <div className={`absolute top-1/2 z-20 flex -translate-y-1/2 gap-1.5 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl ${outgoing ? 'right-full mr-2' : 'left-full ml-2'}`}>{REACTIONS.map((emoji) => { const isActive = ownReaction === emoji; return <button key={emoji} type="button" aria-pressed={isActive} onClick={(event) => { event.stopPropagation(); void setReaction(message, isActive ? '' : emoji); setReactionPickerMessage(null); }} aria-label={isActive ? `Remove your ${emoji} reaction` : `React ${emoji}`} className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isActive ? 'bg-[var(--primary-soft,#ebf4ff)] ring-2 ring-[var(--primary-medium,#3c5a82)]' : 'hover:bg-slate-100'}`}>{emoji}</button>; })}</div>}
+              {selected.channel !== 'instagram' && reactionPickerMessage === message.id && <div className={`absolute top-1/2 z-20 flex -translate-y-1/2 gap-1.5 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl ${outgoing ? 'right-full mr-2' : 'left-full ml-2'}`}>{REACTIONS.map((emoji) => { const isActive = ownReaction === emoji; return <button key={emoji} type="button" aria-pressed={isActive} onClick={(event) => { event.stopPropagation(); void setReaction(message, isActive ? '' : emoji); setReactionPickerMessage(null); }} aria-label={isActive ? `Remove your ${emoji} reaction` : `React ${emoji}`} className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isActive ? 'bg-[var(--primary-soft,#ebf4ff)] ring-2 ring-[var(--primary-medium,#3c5a82)]' : 'hover:bg-slate-100'}`}>{emoji}</button>; })}</div>}
           </div>
           </div>
           {readReceiptMessageId === message.id && <div aria-label={`Read by ${selectedContact?.name || 'contact'}`} title={`Read by ${selectedContact?.name || 'contact'}`} className="flex w-full justify-end pr-1"><div className="flex h-5 w-5 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-slate-200 text-[8px] font-bold text-slate-600 shadow">{selectedContact && 'profilePictureUrl' in selectedContact && selectedContact.profilePictureUrl ? <img src={selectedContact.profilePictureUrl} alt="" className="h-full w-full object-cover" /> : initials(selectedContact?.name || '?')}</div></div>}</React.Fragment>;
         })}</div>}</div>
-        <footer className="shrink-0 border-t border-slate-200 bg-white px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:px-5"><input ref={fileRef} type="file" multiple className="hidden" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.zip,.txt" onChange={(event) => queueFiles(event.target.files, true)} /><input ref={imageFileRef} type="file" multiple className="hidden" accept="image/*" onChange={(event) => queueFiles(event.target.files, false)} />{sendError && <div className="mx-auto mb-2 flex max-w-3xl items-center justify-between rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{sendError}<button type="button" onClick={() => setSendError('')} aria-label="Dismiss error"><X size={14} /></button></div>}{replyTarget && <div className="mx-auto mb-2 flex max-w-3xl items-center gap-3 rounded-xl bg-slate-100 px-3 py-2"><Reply size={15} className="shrink-0 text-slate-500" /><div className="min-w-0 flex-1 border-l border-slate-300 pl-2.5"><p className="text-[10px] font-bold text-slate-500">Replying to {replyTarget.direction === 'outbound' ? 'yourself' : selectedContact.name}</p><p className="truncate text-xs text-slate-500">{replyTarget.text || ('caption' in replyTarget ? replyTarget.caption : '') || messagePreview(replyTarget)}</p></div><button type="button" onClick={() => setReplyTarget(null)} aria-label="Cancel reply" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"><X size={14} /></button></div>}{recording && <div className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2"><span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" /><span className="shrink-0 text-xs font-bold text-slate-600">Recording</span><canvas ref={spectrumCanvasRef} width={720} height={48} className="h-12 min-w-0 flex-1 rounded-lg text-[var(--primary-color,#0f2f57)]" aria-label="Live voice message visualizer" /><button type="button" onClick={stopRecording} className="rounded-xl bg-red-50 p-2.5 text-red-600 hover:bg-red-100" aria-label="Stop recording"><StopCircle size={19} /></button></div>}{voicePreview && !recording && <div className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2"><audio ref={voiceAudioRef} src={voicePreview.previewUrl} className="hidden" onLoadedMetadata={(event) => setVoiceDuration(event.currentTarget.duration || 0)} onTimeUpdate={(event) => setVoiceProgress(event.currentTarget.currentTime)} onPlay={() => setVoicePlaying(true)} onPause={() => setVoicePlaying(false)} onEnded={() => { setVoicePlaying(false); setVoiceProgress(0); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = 0; }} /><button type="button" onClick={toggleVoicePlayback} aria-label={voicePlaying ? 'Pause voice message' : 'Play voice message'} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color,#0f2f57)] text-white">{voicePlaying ? <Pause size={18} /> : <Play size={18} />}</button><span className="w-10 shrink-0 text-xs tabular-nums text-slate-500">{clockLabel(voiceProgress)}</span><div className="relative flex h-10 min-w-0 flex-1 items-center"><RecordedAudioVisualizer waveform={voicePreview.waveform} progress={voiceDuration ? voiceProgress / voiceDuration : 0} /><input aria-label="Seek voice message" type="range" min={0} max={voiceDuration || 1} step={0.01} value={voiceProgress} onChange={(event) => { const value = Number(event.target.value); setVoiceProgress(value); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = value; }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></div><span className="w-10 shrink-0 text-right text-xs tabular-nums text-slate-500">{clockLabel(voiceDuration, true)}</span><button type="button" disabled={selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => void submitMessage()} aria-label="Send voice message" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color,#0f2f57)] text-white disabled:opacity-40"><Send size={18} /></button><button type="button" onClick={discardVoicePreview} aria-label="Delete voice message" className="rounded-xl p-2.5 text-slate-500 hover:bg-red-50 hover:text-red-600"><X size={19} /></button></div>}{attachments.length > 0 && <div className="mx-auto mb-3 flex max-w-3xl flex-wrap gap-2">{attachments.map((item) => <div key={item.id} className="relative flex h-16 max-w-[200px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 pr-8">{item.file.type.startsWith('image/') ? <img src={item.previewUrl} alt="Attachment preview" className="h-12 w-12 rounded-lg object-cover" /> : <FileText size={20} className="shrink-0 text-[var(--primary-color,#0f2f57)]" />}<span className="max-w-24 truncate text-xs text-slate-600">{item.file.name}</span><button type="button" onClick={() => { URL.revokeObjectURL(item.previewUrl); setAttachments((current) => current.filter((attachment) => attachment.id !== item.id)); }} aria-label={`Remove ${item.file.name}`} className="absolute right-1 top-1 rounded p-1 text-slate-500 hover:bg-slate-200"><X size={14} /></button></div>)}</div>}{!recording && !voicePreview && <div className="mx-auto flex max-w-3xl items-center gap-2"><div className="flex min-w-0 flex-1 items-end gap-2"><div className={`flex h-10 shrink-0 flex-nowrap items-center overflow-hidden transition-all duration-200 ease-out ${composerExpanded ? 'w-0 opacity-0' : 'w-[132px] opacity-100'}`}><><button type="button" disabled={selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => fileRef.current?.click()} aria-label="Upload image or attachment" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><Paperclip size={19} /></button><button type="button" disabled={selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => imageFileRef.current?.click()} aria-label="Select images from gallery" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><ImagePlus size={19} /></button><button type="button" disabled={selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} onClick={() => void startRecording()} aria-label="Record voice message" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><AudioLines size={19} /></button></></div><div className={`flex min-h-11 min-w-0 flex-1 items-end rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 transition-all duration-200 focus-within:border-[var(--primary-medium,#3c5a82)] focus-within:bg-white  `} ref={composerContainerRef}><textarea ref={composerInputRef} value={draft} onChange={(event) => { setDraft(event.target.value); resizeComposerInput(event.currentTarget); if (event.target.value.trim()) startOrRefreshTyping(); else stopTyping(); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submitMessage(); } }} disabled={selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} rows={1} placeholder={selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply ? 'Waiting for customer' : 'Write a reply...'} className="max-h-24 min-h-6 min-w-0 w-full shrink resize-none overflow-y-hidden bg-transparent text-sm leading-6 outline-none transition-[height] duration-200 disabled:cursor-not-allowed" /></div></div><button type="button" onClick={() => void submitMessage()} disabled={(!draft.trim() && attachments.length === 0) || selected.channel === 'messenger' && !(selectedContact as MessengerContact).canReply} aria-label="Send reply" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color,#0f2f57)] text-white shadow-sm transition hover:bg-[var(--primary-dark,#0c203b)] disabled:cursor-not-allowed disabled:opacity-40"><Send size={18} /></button></div>}</footer>
-        {mobileReactionMessage && <div className="fixed inset-0 z-[110] flex items-end bg-slate-950/35 lg:hidden" onMouseDown={(event) => { if (event.target === event.currentTarget) setMobileReactionMessage(null); }}><div className="w-full rounded-t-3xl bg-white px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 shadow-2xl"><div className="mx-auto mb-4 h-1 w-10 rounded-full bg-slate-300" /><div className="mb-3 text-xs font-semibold text-slate-500">React to message</div><div className="grid grid-cols-6 gap-2">{REACTIONS.map((emoji) => { const isActive = mobileSelectedReaction === emoji; return <button key={emoji} type="button" aria-pressed={isActive} onClick={() => { void setReaction(mobileReactionMessage, isActive ? '' : emoji); setMobileReactionMessage(null); }} aria-label={isActive ? `Remove ${emoji} reaction` : `React ${emoji}`} className={`rounded-xl py-2 text-2xl ${isActive ? 'bg-[var(--primary-soft,#ebf4ff)] ring-2 ring-[var(--primary-medium,#3c5a82)]' : 'hover:bg-slate-100'}`}>{emoji}</button>; })}</div></div></div>}
+        <footer className="shrink-0 border-t border-slate-200 bg-white px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:px-5">
+          <input ref={fileRef} type="file" multiple className="hidden" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.zip,.txt" onChange={(event) => queueFiles(event.target.files, true)} />
+          <input ref={imageFileRef} type="file" multiple className="hidden" accept="image/*" onChange={(event) => queueFiles(event.target.files, false)} />
+          {sendError && <div className="mx-auto mb-2 flex max-w-3xl items-center justify-between rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{sendError}<button type="button" onClick={() => setSendError('')} aria-label="Dismiss error"><X size={14} /></button></div>}
+          {replyTarget && <div className="mx-auto mb-2 flex max-w-3xl items-center gap-3 rounded-xl bg-slate-100 px-3 py-2"><Reply size={15} className="shrink-0 text-slate-500" /><div className="min-w-0 flex-1 border-l border-slate-300 pl-2.5"><p className="text-[10px] font-bold text-slate-500">Replying to {replyTarget.direction === 'outbound' ? 'yourself' : selectedContact.name}</p><p className="truncate text-xs text-slate-500">{replyTarget.text || ('caption' in replyTarget ? replyTarget.caption : '') || messagePreview(replyTarget)}</p></div><button type="button" onClick={() => setReplyTarget(null)} aria-label="Cancel reply" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"><X size={14} /></button></div>}
+          {recording && <div className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2"><span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" /><span className="shrink-0 text-xs font-bold text-slate-600">Recording</span><canvas ref={spectrumCanvasRef} width={720} height={48} className="h-12 min-w-0 flex-1 rounded-lg text-[var(--primary-color,#0f2f57)]" aria-label="Live voice message visualizer" /><button type="button" onClick={stopRecording} className="rounded-xl bg-red-50 p-2.5 text-red-600 hover:bg-red-100" aria-label="Stop recording"><StopCircle size={19} /></button></div>}
+          {voicePreview && !recording && <div className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2"><audio ref={voiceAudioRef} src={voicePreview.previewUrl} className="hidden" onLoadedMetadata={(event) => setVoiceDuration(event.currentTarget.duration || 0)} onTimeUpdate={(event) => setVoiceProgress(event.currentTarget.currentTime)} onPlay={() => setVoicePlaying(true)} onPause={() => setVoicePlaying(false)} onEnded={() => { setVoicePlaying(false); setVoiceProgress(0); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = 0; }} /><button type="button" onClick={toggleVoicePlayback} aria-label={voicePlaying ? 'Pause voice message' : 'Play voice message'} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color,#0f2f57)] text-white">{voicePlaying ? <Pause size={18} /> : <Play size={18} />}</button><span className="w-10 shrink-0 text-xs tabular-nums text-slate-500">{clockLabel(voiceProgress)}</span><div className="relative flex h-10 min-w-0 flex-1 items-center"><RecordedAudioVisualizer waveform={voicePreview.waveform} progress={voiceDuration ? voiceProgress / voiceDuration : 0} /><input aria-label="Seek voice message" type="range" min={0} max={voiceDuration || 1} step={0.01} value={voiceProgress} onChange={(event) => { const value = Number(event.target.value); setVoiceProgress(value); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = value; }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></div><span className="w-10 shrink-0 text-right text-xs tabular-nums text-slate-500">{clockLabel(voiceDuration, true)}</span><button type="button" disabled={!selectedCanReply} onClick={() => void submitMessage()} aria-label="Send voice message" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color,#0f2f57)] text-white disabled:opacity-40"><Send size={18} /></button><button type="button" onClick={discardVoicePreview} aria-label="Delete voice message" className="rounded-xl p-2.5 text-slate-500 hover:bg-red-50 hover:text-red-600"><X size={19} /></button></div>}
+          {attachments.length > 0 && <div className="mx-auto mb-3 flex max-w-3xl flex-wrap gap-2">{attachments.map((item) => <div key={item.id} className="relative flex h-16 max-w-[200px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 pr-8">{item.file.type.startsWith('image/') ? <img src={item.previewUrl} alt="Attachment preview" className="h-12 w-12 rounded-lg object-cover" /> : <FileText size={20} className="shrink-0 text-[var(--primary-color,#0f2f57)]" />}<span className="max-w-24 truncate text-xs text-slate-600">{item.file.name}</span><button type="button" onClick={() => { URL.revokeObjectURL(item.previewUrl); setAttachments((current) => current.filter((attachment) => attachment.id !== item.id)); }} aria-label={`Remove ${item.file.name}`} className="absolute right-1 top-1 rounded p-1 text-slate-500 hover:bg-slate-200"><X size={14} /></button></div>)}</div>}
+          {!recording && !voicePreview && <div className="mx-auto flex max-w-3xl items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-end gap-2">
+              <div className={`flex h-10 shrink-0 flex-nowrap items-center overflow-hidden transition-all duration-200 ease-out ${composerExpanded ? 'w-0 opacity-0' : 'w-[132px] opacity-100'}`}>
+                <button type="button" disabled={!selectedCanReply} onClick={() => fileRef.current?.click()} aria-label="Upload image or attachment" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><Paperclip size={19} /></button>
+                <button type="button" disabled={!selectedCanReply} onClick={() => imageFileRef.current?.click()} aria-label="Select images from gallery" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><ImagePlus size={19} /></button>
+                <button type="button" disabled={!selectedCanReply} onClick={() => void startRecording()} aria-label="Record voice message" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><AudioLines size={19} /></button>
+              </div>
+              <div className="flex min-h-11 min-w-0 flex-1 items-end rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 transition-all focus-within:border-[var(--primary-medium,#3c5a82)] focus-within:bg-white" ref={composerContainerRef}>
+                <textarea ref={composerInputRef} value={draft} onChange={(event) => { setDraft(event.target.value); resizeComposerInput(event.currentTarget); if (event.target.value.trim()) startOrRefreshTyping(); else stopTyping(); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submitMessage(); } }} disabled={!selectedCanReply} aria-label="Write a reply" rows={1} placeholder={!selectedCanReply ? 'Waiting for customer' : 'Write a reply...'} className="max-h-24 min-h-6 min-w-0 w-full shrink resize-none overflow-y-hidden bg-transparent text-sm leading-6 outline-none transition-[height] duration-200 disabled:cursor-not-allowed" />
+              </div>
+            </div>
+            <button type="button" onClick={() => void submitMessage()} disabled={(!draft.trim() && attachments.length === 0) || !selectedCanReply} aria-label="Send reply" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color,#0f2f57)] text-white shadow-sm transition hover:bg-[var(--primary-dark,#0c203b)] disabled:cursor-not-allowed disabled:opacity-40"><Send size={18} /></button>
+          </div>}
+        </footer>
+        {mobileReactionMessage && selected.channel !== 'instagram' && <div className="fixed inset-0 z-[110] flex items-end bg-slate-950/35 lg:hidden" onMouseDown={(event) => { if (event.target === event.currentTarget) setMobileReactionMessage(null); }}><div className="w-full rounded-t-3xl bg-white px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 shadow-2xl"><div className="mx-auto mb-4 h-1 w-10 rounded-full bg-slate-300" /><div className="mb-3 text-xs font-semibold text-slate-500">React to message</div><div className="grid grid-cols-6 gap-2">{REACTIONS.map((emoji) => { const isActive = mobileSelectedReaction === emoji; return <button key={emoji} type="button" aria-pressed={isActive} onClick={() => { void setReaction(mobileReactionMessage, isActive ? '' : emoji); setMobileReactionMessage(null); }} aria-label={isActive ? `Remove ${emoji} reaction` : `React ${emoji}`} className={`rounded-xl py-2 text-2xl ${isActive ? 'bg-[var(--primary-soft,#ebf4ff)] ring-2 ring-[var(--primary-medium,#3c5a82)]' : 'hover:bg-slate-100'}`}>{emoji}</button>; })}</div></div></div>}
         {imagePreview && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/90 p-3 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) setImagePreview(null); }}><div className="absolute right-3 top-3 flex items-center gap-2"><button type="button" onClick={() => setImageZoom((zoom) => Math.max(0.5, zoom - 0.25))} aria-label="Zoom out" className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><ZoomOut size={20} /></button><button type="button" onClick={() => setImageZoom((zoom) => Math.min(3, zoom + 0.25))} aria-label="Zoom in" className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><ZoomIn size={20} /></button><button type="button" onClick={() => setImagePreview(null)} aria-label="Close image" className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><X size={20} /></button></div><div className="max-h-full max-w-full overflow-auto"><img src={imagePreview.url} alt={imagePreview.alt} className="max-h-[88vh] max-w-[94vw] object-contain transition-transform duration-150" style={{ transform: `scale(${imageZoom})` }} /></div></div>}
         {templatesOpen && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) setTemplatesOpen(false); }}><div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl"><div className="flex items-center justify-between"><div><h3 className="text-lg font-black text-slate-900">Send a saved message</h3><p className="mt-1 text-xs text-slate-500">Choose an approved WhatsApp template.</p></div><button type="button" onClick={() => setTemplatesOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={18} /></button></div>{templatesQuery.isPending ? <div className="py-10 text-center"><Loader2 className="mx-auto animate-spin text-emerald-600" /></div> : templatesQuery.isError ? <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">Could not load templates. Try again from WhatsApp.</p> : <><label className="mt-5 block text-xs font-bold text-slate-700">Template<select value={templateSelection} onChange={(event) => { setTemplateSelection(event.target.value); setTemplateValues({}); }} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-400"><option value="">Choose a template</option>{templates.filter((template) => template.status.toLowerCase() === 'approved').map((template) => <option key={`${template.name}:${template.language}`} value={`${template.name}:${template.language}`}>{template.name} · {template.language}</option>)}</select></label>{activeTemplateFields.map((field, index) => <label key={field.key} className="mt-3 block text-xs font-bold text-slate-700">Message detail {index + 1}<input value={templateValues[field.key] || ''} onChange={(event) => setTemplateValues((current) => ({ ...current, [field.key]: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal outline-none focus:border-emerald-400" placeholder={`Value for {{${field.placeholder}}}`} /></label>)}<button type="button" disabled={!activeTemplate || activeTemplateFields.some((field) => !templateValues[field.key]?.trim()) || sendWhatsAppTemplate.isPending} onClick={() => void submitTemplate()} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white hover:bg-emerald-700 disabled:opacity-50">{sendWhatsAppTemplate.isPending && <Loader2 size={16} className="animate-spin" />}Send template</button></>}</div></div>}
         {newChatOpen && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewChatOpen(false); }}><form onSubmit={(event) => { event.preventDefault(); void startWhatsAppChat(); }} className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl"><div className="flex items-center justify-between"><div><h3 className="text-lg font-black text-slate-900">New WhatsApp chat</h3><p className="mt-1 text-xs text-slate-500">Start a conversation with a customer.</p></div><button type="button" onClick={() => setNewChatOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={18} /></button></div><label className="mt-5 block text-xs font-bold text-slate-700">Phone number<input autoFocus required value={newChatPhone} onChange={(event) => setNewChatPhone(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal outline-none focus:border-emerald-400" placeholder="8801XXXXXXXXX" /></label><label className="mt-3 block text-xs font-bold text-slate-700">Name <span className="font-normal text-slate-400">optional</span><input value={newChatName} onChange={(event) => setNewChatName(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal outline-none focus:border-emerald-400" placeholder="Customer name" /></label><button type="submit" disabled={!newChatPhone.replace(/\D/g, '') || createWhatsAppConversation.isPending} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white hover:bg-emerald-700 disabled:opacity-50">{createWhatsAppConversation.isPending && <Loader2 size={16} className="animate-spin" />}Start chat</button></form></div>}

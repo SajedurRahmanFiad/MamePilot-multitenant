@@ -5214,6 +5214,15 @@ CREATE TABLE IF NOT EXISTS messenger_blocked_psids (
   PRIMARY KEY (psid)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Migration: 2026-12-14_instagram_inbox_channel.sql
+CALL sp_add_col('messenger_settings', 'instagram_business_account_id', 'VARCHAR(64) NULL AFTER page_id');
+CALL sp_add_col('messenger_settings', 'instagram_username', 'VARCHAR(191) NULL AFTER instagram_business_account_id');
+CALL sp_add_col('messenger_settings', 'instagram_subscribed', 'TINYINT(1) NOT NULL DEFAULT 0 AFTER subscribed');
+
+CALL sp_add_col('messenger_contacts', 'channel', 'ENUM(''messenger'',''instagram'') NOT NULL DEFAULT ''messenger'' AFTER psid');
+CALL sp_drop_idx('messenger_contacts', 'uq_messenger_contacts_psid');
+CALL sp_create_unique_idx('messenger_contacts', 'uq_messenger_contacts_channel_psid', 'channel, psid');
+
 DROP VIEW IF EXISTS orders_with_customer_creator;
 
 CREATE VIEW orders_with_customer_creator AS

@@ -67,12 +67,13 @@ try {
         }
         $platform = new PlatformDatabase($config);
         $router = new CentralMetaWebhookRouter($config, $platform);
-        $route = is_array($payload) ? $router->resolve('messenger', $payload) : null;
+        $provider = is_array($payload) && ($payload['object'] ?? '') === 'instagram' ? 'instagram' : 'messenger';
+        $route = is_array($payload) ? $router->resolve($provider, $payload) : null;
         if (!is_array($route)) {
-            $router->record('messenger', 'unmapped', is_array($payload) ? $payload : [], null, 'No active Meta asset mapping found.');
+            $router->record($provider, 'unmapped', is_array($payload) ? $payload : [], null, 'No active Meta asset mapping found.');
             http_response_code(404);
             header('Content-Type: application/json; charset=utf-8');
-            echo json_encode(['error' => 'Unknown Messenger asset.']);
+            echo json_encode(['error' => $provider === 'instagram' ? 'Unknown Instagram asset.' : 'Unknown Messenger asset.']);
             exit;
         }
         TenantContext::set(
@@ -90,7 +91,7 @@ try {
         $messenger = new MessengerApi($database, $auth, $config);
         try {
             $result = $messenger->handleWebhook((string) $rawBody, $_SERVER['HTTP_X_HUB_SIGNATURE_256'] ?? null, true);
-            $router->record('messenger', 'processed', is_array($payload) ? $payload : [], $route);
+            $router->record($provider, 'processed', is_array($payload) ? $payload : [], $route);
         } finally {
             TenantContext::clear();
             $database->useTenantConnection([]);

@@ -53,18 +53,26 @@ final class MamePilotTenantContext
         $company = $database->fetchOne('SELECT name FROM company_settings ORDER BY updated_at DESC LIMIT 1');
         $name = trim((string) ($tenant['business_name'] ?? $tenant['name'] ?? $company['name'] ?? 'MamePilot workspace'));
         $status = strtolower(trim((string) ($tenant['status'] ?? 'active'))) === 'suspended' ? 'suspended' : 'active';
+        $hasWorkspaceSlug = !Database::usesSharedConnection();
+        $slugColumn = $hasWorkspaceSlug ? 'slug, ' : '';
+        $slugValue = $hasWorkspaceSlug ? ':slug, ' : '';
+        $slugUpdate = $hasWorkspaceSlug ? 'slug = VALUES(slug), ' : '';
+        $workspaceParams = [
+            'id' => $tenantId,
+            'name' => $name,
+            'status' => $status,
+            'currency' => strtoupper(trim((string) ($tenant['currency_code'] ?? 'BDT'))) ?: 'BDT',
+            'timezone' => trim((string) ($tenant['timezone'] ?? 'Asia/Dhaka')) ?: 'Asia/Dhaka',
+        ];
+        if ($hasWorkspaceSlug) {
+            $workspaceParams['slug'] = trim((string) ($tenant['slug'] ?? '')) ?: $tenantId;
+        }
         Database::run(
-            'INSERT INTO tenants (id, business_name, status, currency_code, timezone)
-             VALUES (:id, :name, :status, :currency, :timezone)
-             ON DUPLICATE KEY UPDATE business_name = VALUES(business_name), status = VALUES(status),
+            'INSERT INTO tenants (id, ' . $slugColumn . 'business_name, status, currency_code, timezone)
+             VALUES (:id, ' . $slugValue . ':name, :status, :currency, :timezone)
+             ON DUPLICATE KEY UPDATE ' . $slugUpdate . 'business_name = VALUES(business_name), status = VALUES(status),
                  currency_code = VALUES(currency_code), timezone = VALUES(timezone)',
-            [
-                'id' => $tenantId,
-                'name' => $name,
-                'status' => $status,
-                'currency' => strtoupper(trim((string) ($tenant['currency_code'] ?? 'BDT'))) ?: 'BDT',
-                'timezone' => trim((string) ($tenant['timezone'] ?? 'Asia/Dhaka')) ?: 'Asia/Dhaka',
-            ]
+            $workspaceParams
         );
     }
 

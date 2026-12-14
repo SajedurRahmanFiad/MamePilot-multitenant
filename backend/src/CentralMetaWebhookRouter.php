@@ -17,7 +17,7 @@ final class CentralMetaWebhookRouter
     public function resolve(string $provider, array $payload): ?array
     {
         $assetId = '';
-        if ($provider === 'messenger') {
+        if ($provider === 'messenger' || $provider === 'instagram') {
             foreach ((array) ($payload['entry'] ?? []) as $entry) {
                 if (is_array($entry) && trim((string) ($entry['id'] ?? '')) !== '') {
                     $assetId = trim((string) $entry['id']);

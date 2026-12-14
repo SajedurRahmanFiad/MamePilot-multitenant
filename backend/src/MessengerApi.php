@@ -93,10 +93,18 @@ final class MessengerApi extends BaseService
         $userToken = trim((string) ($tokenResponse['access_token'] ?? ''));
         if ($userToken === '') throw new RuntimeException('Meta could not exchange the Messenger login code. Try connecting again.');
         try {
-            $pages = $this->graphRequestWithToken('GET', '/me/accounts', null, $userToken, $graphVersion, ['fields' => 'id,name,access_token', 'limit' => 100]);
+            $pages = $this->graphRequestWithToken('GET', '/me/accounts', null, $userToken, $graphVersion, [
+                'fields' => 'id,name,access_token,instagram_business_account{id,username}',
+                'limit' => 100,
+            ]);
         } catch (\Throwable $exception) {
             error_log('[Messenger connect] Meta Page sharing failed: ' . $exception->getMessage());
-            throw new RuntimeException('Meta could not share a Facebook Page. Reconnect and allow access to the Page and its messages.');
+            try {
+                $pages = $this->graphRequestWithToken('GET', '/me/accounts', null, $userToken, $graphVersion, ['fields' => 'id,name,access_token', 'limit' => 100]);
+            } catch (\Throwable $fallbackException) {
+                error_log('[Messenger connect] Meta Page sharing failed: ' . $fallbackException->getMessage());
+                throw new RuntimeException('Meta could not share a Facebook Page. Reconnect and allow access to the Page and its messages.');
+            }
         }
         $items = array_values(array_filter($pages['data'] ?? [], static fn($page) => is_array($page) && trim((string) ($page['id'] ?? '')) !== '' && trim((string) ($page['access_token'] ?? '')) !== ''));
         if ($items === []) throw new RuntimeException('Meta did not return a Facebook Page with Messenger access. Check the Login for Business asset configuration and permissions.');
@@ -104,9 +112,17 @@ final class MessengerApi extends BaseService
         $page = $items[0];
         $previous = $this->settingsRow() ?? [];
         if (trim((string) ($previous['page_id'] ?? '')) !== '') $this->registerCentralMetaAsset('messenger', (string) $previous['page_id'], false);
+        if (trim((string) ($previous['instagram_business_account_id'] ?? '')) !== '') {
+            $this->registerCentralMetaAsset('instagram', (string) $previous['instagram_business_account_id'], false);
+        }
+        $instagramAccount = is_array($page['instagram_business_account'] ?? null) ? $page['instagram_business_account'] : [];
+        $instagramAccountId = trim((string) ($instagramAccount['id'] ?? ''));
         $this->upsertSettings([
             'page_access_token' => (string) $page['access_token'],
             'page_id' => (string) $page['id'],
+            'instagram_business_account_id' => $instagramAccountId !== '' ? $instagramAccountId : null,
+            'instagram_username' => $this->stringOrNull($instagramAccount['username'] ?? null),
+            'instagram_subscribed' => 0,
             'graph_version' => $graphVersion,
             'page_name' => trim((string) ($page['name'] ?? '')),
         ]);
@@ -127,7 +143,26 @@ final class MessengerApi extends BaseService
             ':updated' => $this->database->nowUtc(), ':id' => self::SETTINGS_ID,
         ]);
         $this->registerCentralMetaAsset('messenger', (string) $page['id'], true);
-        return $this->settingsResponse($this->settingsRow()) + ['connectionWarning' => $connectionWarning];
+        $instagramWarning = null;
+        if ($instagramAccountId !== '') {
+            try {
+                $this->graphRequest('POST', '/' . rawurlencode($instagramAccountId) . '/subscribed_apps', null, $settings, [
+                    'subscribed_fields' => 'messages',
+                ]);
+                $this->database->execute(
+                    'UPDATE messenger_settings SET instagram_subscribed = 1, updated_at = :updated WHERE id = :id',
+                    [':updated' => $this->database->nowUtc(), ':id' => self::SETTINGS_ID]
+                );
+                $this->registerCentralMetaAsset('instagram', $instagramAccountId, true);
+            } catch (\Throwable $exception) {
+                error_log('[Messenger connect] Instagram message delivery setup failed: ' . $exception->getMessage());
+                $instagramWarning = 'The Instagram account is linked, but Instagram message delivery could not be enabled. Check the Meta app permissions and retry message setup.';
+            }
+        }
+        return $this->settingsResponse($this->settingsRow()) + [
+            'connectionWarning' => $connectionWarning,
+            'instagramWarning' => $instagramWarning,
+        ];
     }
 
     public function disconnectMessengerAccount(array $params = []): array
@@ -136,7 +171,18 @@ final class MessengerApi extends BaseService
         $this->ensureTables();
         $previous = $this->settingsRow() ?? [];
         $this->registerCentralMetaAsset('messenger', (string) ($previous['page_id'] ?? ''), false);
-        $this->upsertSettings(['page_access_token' => null, 'page_id' => null, 'page_name' => null, 'page_username' => null, 'page_picture_url' => null, 'subscribed' => 0]);
+        $this->registerCentralMetaAsset('instagram', (string) ($previous['instagram_business_account_id'] ?? ''), false);
+        $this->upsertSettings([
+            'page_access_token' => null,
+            'page_id' => null,
+            'instagram_business_account_id' => null,
+            'instagram_username' => null,
+            'instagram_subscribed' => 0,
+            'page_name' => null,
+            'page_username' => null,
+            'page_picture_url' => null,
+            'subscribed' => 0,
+        ]);
         return $this->settingsResponse($this->settingsRow());
     }
 
@@ -221,7 +267,25 @@ final class MessengerApi extends BaseService
                 ':id' => self::SETTINGS_ID,
             ]
         );
-        return ['ok' => true, 'subscribed' => $subscription['subscribed'], 'subscribedFields' => $subscription['fields']];
+        $instagramAccountId = trim((string) ($settings['instagram_business_account_id'] ?? ''));
+        $instagramSubscribed = false;
+        if ($instagramAccountId !== '') {
+            $this->graphRequest('POST', '/' . rawurlencode($instagramAccountId) . '/subscribed_apps', null, $settings, [
+                'subscribed_fields' => 'messages',
+            ]);
+            $instagramSubscribed = true;
+            $this->database->execute(
+                'UPDATE messenger_settings SET instagram_subscribed = 1, updated_at = :updated WHERE id = :id',
+                [':updated' => $this->database->nowUtc(), ':id' => self::SETTINGS_ID]
+            );
+            $this->registerCentralMetaAsset('instagram', $instagramAccountId, true);
+        }
+        return [
+            'ok' => true,
+            'subscribed' => $subscription['subscribed'],
+            'subscribedFields' => $subscription['fields'],
+            'instagramSubscribed' => $instagramSubscribed,
+        ];
     }
 
     public function fetchMessengerProfile(array $params = []): array
@@ -294,8 +358,14 @@ final class MessengerApi extends BaseService
         $pageSize = min(100, max(10, (int) ($params['pageSize'] ?? 50)));
         $search = trim((string) ($params['search'] ?? ''));
         $filter = trim((string) ($params['filter'] ?? 'all'));
+        $channel = trim((string) ($params['channel'] ?? 'messenger'));
+        if (!in_array($channel, ['all', 'messenger', 'instagram'], true)) $channel = 'messenger';
         $where = [];
         $bindings = [];
+        if ($channel !== 'all') {
+            $where[] = 'messenger_contacts.channel = :channel';
+            $bindings[':channel'] = $channel;
+        }
         if ($search !== '') {
             $where[] = '(name LIKE :name OR first_name LIKE :first OR last_name LIKE :last OR psid LIKE :psid OR last_message_preview LIKE :preview)';
             foreach ([':name', ':first', ':last', ':psid', ':preview'] as $key) $bindings[$key] = '%' . $search . '%';
@@ -324,6 +394,7 @@ final class MessengerApi extends BaseService
             }, $rows),
             'count' => (int) ($count['total'] ?? 0),
             'configured' => $this->isConfigured($settings),
+            'instagramLinked' => trim((string) ($settings['instagram_business_account_id'] ?? '')) !== '',
         ];
     }
 
@@ -336,7 +407,12 @@ final class MessengerApi extends BaseService
         $contact = $this->database->fetchOne('SELECT * FROM messenger_contacts WHERE id = :id LIMIT 1', [':id' => $contactId]);
         if ($contact === null) throw new RuntimeException('Messenger conversation not found.');
         $settings = $this->settingsRow();
-        $refreshed = $this->findOrCreateContact((string) $contact['psid'], $settings, true);
+        $refreshed = $this->findOrCreateContact(
+            (string) $contact['psid'],
+            $settings,
+            true,
+            (string) ($contact['channel'] ?? 'messenger')
+        );
         return $this->mapContact($refreshed, $settings);
     }
 
@@ -465,7 +541,7 @@ final class MessengerApi extends BaseService
         $this->ensureTables();
         $contact = $this->resolveContact($params);
         try {
-            $this->sendSenderAction((string) $contact['psid'], 'mark_seen');
+            if (($contact['channel'] ?? 'messenger') === 'messenger') $this->sendSenderAction($contact, 'mark_seen');
         } catch (\Throwable $exception) {
             error_log('[MessengerApi] Could not send mark-seen action: ' . $exception->getMessage());
             // Local read state is still valuable if Meta no longer accepts an old action.
@@ -485,7 +561,8 @@ final class MessengerApi extends BaseService
         if (!in_array($action, ['typing_on', 'typing_off', 'mark_seen'], true)) {
             throw new RuntimeException('Unsupported Messenger action.');
         }
-        $this->sendSenderAction((string) $contact['psid'], $action);
+        if (($contact['channel'] ?? 'messenger') !== 'messenger') throw new RuntimeException('Typing indicators are not available for Instagram conversations.');
+        $this->sendSenderAction($contact, $action);
         return ['ok' => true, 'contactId' => (string) $contact['id'], 'senderAction' => $action];
     }
 
@@ -521,28 +598,39 @@ final class MessengerApi extends BaseService
         $uploadMime = $mime;
         $type = $asDocument ? 'file' : $this->mediaMessageType($mime);
         $settings = $this->requireConfiguredSettings();
-        $attachmentId = $this->uploadAttachment($bytes, $mime, $fileName, $type, $settings);
-        $replyToMid = $this->validReplyMid($contact, $params['replyToMid'] ?? null);
-        $response = $this->sendMessagePayload($contact, [
-            'attachment' => ['type' => $type, 'payload' => ['attachment_id' => $attachmentId]],
-        ], $replyToMid);
-        $mid = (string) (($response['message_id'] ?? '') ?: $this->uuid4());
-        $attachmentUrl = '';
-        try {
-            $attachmentResponse = $this->graphRequest('GET', '/' . rawurlencode($mid) . '/attachments', null, $settings, ['fields' => 'id,mime_type,file_url,name']);
-            $firstAttachment = is_array($attachmentResponse['data'][0] ?? null) ? $attachmentResponse['data'][0] : [];
-            $attachmentUrl = trim((string) ($firstAttachment['file_url'] ?? ''));
-            if ($attachmentUrl !== '' && trim((string) ($firstAttachment['mime_type'] ?? '')) !== '') $mime = (string) $firstAttachment['mime_type'];
-        } catch (\Throwable $exception) {
-            // Meta has already accepted the message, so a metadata lookup failure
-            // must not turn a successful send into a duplicate-prone API error.
-            error_log('[MessengerApi] Could not resolve accepted media attachment URL: ' . $exception->getMessage());
-        }
+        $channel = (string) ($contact['channel'] ?? 'messenger');
+        $attachmentId = null;
         $localUrl = '';
-        try {
-            $localUrl = $this->saveUploadedFileFromDataUrl('data:' . $uploadMime . ';base64,' . base64_encode($bytes), 'messenger', $fileName, $asDocument);
-        } catch (\Throwable $exception) {
-            error_log('[MessengerApi] Meta accepted outbound media but local file storage failed: ' . $exception->getMessage());
+        if ($channel === 'instagram') {
+            $localUrl = $this->saveUploadedFileFromDataUrl('data:' . $uploadMime . ';base64,' . base64_encode($bytes), 'instagram', $fileName, true);
+            $attachmentUrl = $this->absolutePublicUploadUrl($localUrl);
+            $payload = ['attachment' => ['type' => $type, 'payload' => ['url' => $attachmentUrl, 'is_reusable' => true]]];
+        } else {
+            $attachmentId = $this->uploadAttachment($bytes, $mime, $fileName, $type, $settings, $channel);
+            $payload = ['attachment' => ['type' => $type, 'payload' => ['attachment_id' => $attachmentId]]];
+        }
+        $replyToMid = $this->validReplyMid($contact, $params['replyToMid'] ?? null);
+        $response = $this->sendMessagePayload($contact, $payload, $replyToMid);
+        $mid = (string) (($response['message_id'] ?? '') ?: $this->uuid4());
+        if ($channel !== 'instagram') {
+            $attachmentUrl = '';
+            try {
+                $attachmentResponse = $this->graphRequest('GET', '/' . rawurlencode($mid) . '/attachments', null, $settings, ['fields' => 'id,mime_type,file_url,name']);
+                $firstAttachment = is_array($attachmentResponse['data'][0] ?? null) ? $attachmentResponse['data'][0] : [];
+                $attachmentUrl = trim((string) ($firstAttachment['file_url'] ?? ''));
+                if ($attachmentUrl !== '' && trim((string) ($firstAttachment['mime_type'] ?? '')) !== '') $mime = (string) $firstAttachment['mime_type'];
+            } catch (\Throwable $exception) {
+                // Meta has already accepted the message, so a metadata lookup failure
+                // must not turn a successful send into a duplicate-prone API error.
+                error_log('[MessengerApi] Could not resolve accepted media attachment URL: ' . $exception->getMessage());
+            }
+        }
+        if ($localUrl === '') {
+            try {
+                $localUrl = $this->saveUploadedFileFromDataUrl('data:' . $uploadMime . ';base64,' . base64_encode($bytes), 'messenger', $fileName, $asDocument);
+            } catch (\Throwable $exception) {
+                error_log('[MessengerApi] Meta accepted outbound media but local file storage failed: ' . $exception->getMessage());
+            }
         }
         $storedUrl = $localUrl !== '' ? $localUrl : $attachmentUrl;
         $storedMime = $localUrl !== '' ? $uploadMime : $mime;
@@ -598,6 +686,7 @@ final class MessengerApi extends BaseService
         $user = $this->currentUser();
         $this->ensureTables();
         $contact = $this->resolveContact($params);
+        if (($contact['channel'] ?? 'messenger') !== 'messenger') throw new RuntimeException('Quick replies are available only for Messenger conversations.');
         $text = trim((string) ($params['text'] ?? ''));
         if ($text === '' || mb_strlen($text) > 2000) throw new RuntimeException('Add a prompt up to 2,000 characters.');
         $options = [];
@@ -620,6 +709,7 @@ final class MessengerApi extends BaseService
         $user = $this->currentUser();
         $this->ensureTables();
         $contact = $this->resolveContact($params);
+        if (($contact['channel'] ?? 'messenger') !== 'messenger') throw new RuntimeException('Cards are available only for Messenger conversations.');
         $title = trim((string) ($params['title'] ?? ''));
         $subtitle = trim((string) ($params['subtitle'] ?? ''));
         $imageUrl = trim((string) ($params['imageUrl'] ?? ''));
@@ -657,7 +747,7 @@ final class MessengerApi extends BaseService
         $contact = $this->resolveContact($params);
         $messageId = trim((string) ($params['messageId'] ?? ''));
         $message = $this->database->fetchOne('SELECT * FROM messenger_messages WHERE id = :id AND contact_id = :contact LIMIT 1', [':id' => $messageId, ':contact' => $contact['id']]);
-        if ($message === null || trim((string) ($message['mid'] ?? '')) === '') throw new RuntimeException('This message cannot be reacted to.');
+        if ($message === null || trim((string) ($message['mid'] ?? '')) === '' || ($contact['channel'] ?? 'messenger') !== 'messenger') throw new RuntimeException('This message cannot be reacted to.');
         $reaction = trim((string) ($params['reaction'] ?? ''));
         $settings = $this->requireConfiguredSettings();
         $payload = ['recipient' => ['id' => (string) $contact['psid']], 'sender_action' => $reaction === '' ? 'unreact' : 'react', 'payload' => ['message_id' => (string) $message['mid']]];
@@ -689,12 +779,13 @@ final class MessengerApi extends BaseService
             throw new RuntimeException('Invalid Messenger webhook signature.');
         }
         $payload = json_decode($rawBody, true);
-        if (!is_array($payload) || (string) ($payload['object'] ?? '') !== 'page') throw new RuntimeException('Invalid Messenger webhook JSON.');
+        if (!is_array($payload) || !in_array((string) ($payload['object'] ?? ''), ['page', 'instagram'], true)) throw new RuntimeException('Invalid Meta messaging webhook JSON.');
+        $channel = (string) $payload['object'] === 'instagram' ? 'instagram' : 'messenger';
         $received = 0;
         $processed = 0;
         $skipped = 0;
         $mismatch = '';
-        $configuredPageId = trim((string) ($settings['page_id'] ?? ''));
+        $configuredPageId = trim((string) ($channel === 'instagram' ? ($settings['instagram_business_account_id'] ?? '') : ($settings['page_id'] ?? '')));
         foreach ((array) ($payload['entry'] ?? []) as $entry) {
             if (!is_array($entry)) continue;
             $entryPageId = trim((string) ($entry['id'] ?? ''));
@@ -709,7 +800,7 @@ final class MessengerApi extends BaseService
                 continue;
             }
             foreach ($events as $event) {
-                $processed += $this->handleMessagingEvent($event, $settings) ? 1 : 0;
+                $processed += $this->handleMessagingEvent($event, $settings, $channel) ? 1 : 0;
             }
         }
         $status = $received . ' event(s) received, ' . $processed . ' processed';
@@ -721,8 +812,9 @@ final class MessengerApi extends BaseService
     private function recordWebhookDiagnostics(?int $received, ?int $processed, string $status): void
     {
         if ($this->settingsRow() === null) return;
-        $bindings = [':status' => mb_substr($status, 0, 500), ':at' => $this->database->nowUtc(), ':id' => self::SETTINGS_ID];
-        $sets = ['last_webhook_status = :status', 'last_webhook_at = :at', 'updated_at = :at'];
+        $now = $this->database->nowUtc();
+        $bindings = [':status' => mb_substr($status, 0, 500), ':at' => $now, ':updated' => $now, ':id' => self::SETTINGS_ID];
+        $sets = ['last_webhook_status = :status', 'last_webhook_at = :at', 'updated_at = :updated'];
         if ($received !== null) {
             $sets[] = 'webhook_events_received = webhook_events_received + ' . max(0, $received);
             $sets[] = 'webhook_events_processed = webhook_events_processed + ' . max(0, (int) $processed);
@@ -730,16 +822,18 @@ final class MessengerApi extends BaseService
         $this->database->execute('UPDATE messenger_settings SET ' . implode(', ', $sets) . ' WHERE id = :id', $bindings);
     }
 
-    private function handleMessagingEvent(array $event, ?array $settings): bool
+    private function handleMessagingEvent(array $event, ?array $settings, string $channel = 'messenger'): bool
     {
-        $pageId = trim((string) ($settings['page_id'] ?? ''));
+        $pageId = trim((string) ($channel === 'instagram'
+            ? ($settings['instagram_business_account_id'] ?? '')
+            : ($settings['page_id'] ?? '')));
         $senderId = trim((string) ($event['sender']['id'] ?? ''));
         $recipientId = trim((string) ($event['recipient']['id'] ?? ''));
         $isEcho = !empty($event['message']['is_echo']);
         $psid = $isEcho || ($pageId !== '' && $senderId === $pageId) ? $recipientId : $senderId;
         if ($psid === '' || ($pageId !== '' && $psid === $pageId)) return false;
         if ($this->isMessengerPsidBlocked($psid)) return false;
-        $contact = $this->findOrCreateContact($psid, $settings);
+        $contact = $this->findOrCreateContact($psid, $settings, false, $channel);
         $at = $this->timestampToDatabase($event['timestamp'] ?? null);
 
         if (is_array($event['message'] ?? null)) {
@@ -771,7 +865,7 @@ final class MessengerApi extends BaseService
             $this->touchConversation($contact, $text ?: $this->attachmentPreview($type), $type, $at, $direction === 'inbound');
             if ($direction === 'inbound') {
                 (new ChatPushService($this->database, $this->config))->notifyInboundMessage(
-                    'messenger', $mid, (string) $contact['id'], (string) ($contact['name'] ?? ''), $text ?: $this->attachmentPreview($type)
+                    $channel, $mid, (string) $contact['id'], (string) ($contact['name'] ?? ''), $text ?: $this->attachmentPreview($type)
                 );
             }
             return true;
@@ -1121,10 +1215,18 @@ final class MessengerApi extends BaseService
     {
         $settings = $this->requireConfiguredSettings();
         $policy = $this->messagingPolicy($contact, $settings);
-        $payload = ['recipient' => ['id' => (string) $contact['psid']], 'messaging_type' => $policy['type'], 'message' => $message];
-        if ($policy['tag'] !== null) $payload['tag'] = $policy['tag'];
-        if ($replyToMid !== null) $payload['reply_to'] = ['mid' => $replyToMid];
-        return $this->graphRequest('POST', '/' . rawurlencode((string) $settings['page_id']) . '/messages', $payload, $settings);
+        $instagram = ($contact['channel'] ?? 'messenger') === 'instagram';
+        $payload = ['recipient' => ['id' => (string) $contact['psid']], 'message' => $message];
+        if (!$instagram) {
+            $payload['messaging_type'] = $policy['type'];
+            if ($policy['tag'] !== null) $payload['tag'] = $policy['tag'];
+            if ($replyToMid !== null) $payload['reply_to'] = ['mid' => $replyToMid];
+        }
+        $assetId = $instagram
+            ? trim((string) ($settings['instagram_business_account_id'] ?? ''))
+            : trim((string) ($settings['page_id'] ?? ''));
+        if ($assetId === '') throw new RuntimeException('This Meta messaging channel is not connected.');
+        return $this->graphRequest('POST', '/' . rawurlencode($assetId) . '/messages', $payload, $settings);
     }
 
     private function messagingPolicy(array $contact, array $settings): array
@@ -1134,6 +1236,7 @@ final class MessengerApi extends BaseService
         $timestamp = strtotime($last . ' UTC');
         $age = $timestamp === false ? PHP_INT_MAX : max(0, time() - $timestamp);
         if ($age <= 86400) return ['type' => 'RESPONSE', 'tag' => null];
+        if (($contact['channel'] ?? 'messenger') === 'instagram') throw new RuntimeException("You can reply to Instagram conversations within 24 hours of the customer's last message.");
         if (!empty($settings['human_agent_enabled']) && $age <= 604800) return ['type' => 'MESSAGE_TAG', 'tag' => 'HUMAN_AGENT'];
         throw new RuntimeException('You can reply after this customer sends a new message.');
     }
@@ -1148,10 +1251,13 @@ final class MessengerApi extends BaseService
         return $last === '' ? null : $last;
     }
 
-    private function sendSenderAction(string $psid, string $action): void
+    private function sendSenderAction(array $contact, string $action): void
     {
         $settings = $this->requireConfiguredSettings();
-        $this->graphRequest('POST', '/' . rawurlencode((string) $settings['page_id']) . '/messages', ['recipient' => ['id' => $psid], 'sender_action' => $action], $settings);
+        $this->graphRequest('POST', '/' . rawurlencode((string) $settings['page_id']) . '/messages', [
+            'recipient' => ['id' => (string) $contact['psid']],
+            'sender_action' => $action,
+        ], $settings);
     }
 
     private function validReplyMid(array $contact, $value): ?string
@@ -1201,6 +1307,10 @@ final class MessengerApi extends BaseService
         return [
             'pageAccessToken' => '',
             'pageId' => (string) ($settings['page_id'] ?? ''),
+            'instagramBusinessAccountId' => (string) ($settings['instagram_business_account_id'] ?? ''),
+            'instagramUsername' => (string) ($settings['instagram_username'] ?? ''),
+            'instagramLinked' => trim((string) ($settings['instagram_business_account_id'] ?? '')) !== '',
+            'instagramSubscribed' => !empty($settings['instagram_subscribed']),
             'verifyToken' => '',
             'appSecret' => '',
             'hasPageAccessToken' => trim((string) ($settings['page_access_token'] ?? '')) !== '',
@@ -1241,6 +1351,24 @@ final class MessengerApi extends BaseService
         $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? '/api/index.php'));
         $directory = trim(str_replace('\\', '/', dirname($script)), '/.');
         return $scheme . '://' . $host . ($directory !== '' ? '/' . $directory : '') . '/messenger-webhook.php';
+    }
+
+    private function absolutePublicUploadUrl(string $path): string
+    {
+        $host = trim((string) (TenantContext::domain()['hostname'] ?? ''));
+        if ($host === '') {
+            $frontendUrl = trim((string) ($this->config->get('APP_FRONTEND_URL', '') ?? ''));
+            $frontendHost = parse_url($frontendUrl, PHP_URL_HOST);
+            $frontendPort = parse_url($frontendUrl, PHP_URL_PORT);
+            if (is_string($frontendHost) && $frontendHost !== '') {
+                $host = $frontendHost . (is_int($frontendPort) ? ':' . $frontendPort : '');
+            }
+        }
+        if ($host === '') throw new RuntimeException('A public tenant domain is required to send Instagram attachments.');
+
+        $url = 'https://' . $host . '/' . ltrim($path, '/');
+        if (filter_var($url, FILTER_VALIDATE_URL) === false) throw new RuntimeException('The tenant upload URL is invalid.');
+        return $url;
     }
 
     private function requireConfiguredSettings(bool $requireWebhook = false): array
@@ -1296,32 +1424,38 @@ final class MessengerApi extends BaseService
         }
     }
 
-    private function findOrCreateContact(string $psid, ?array $settings, bool $throwOnProfileError = false): array
+    private function findOrCreateContact(string $psid, ?array $settings, bool $throwOnProfileError = false, string $channel = 'messenger'): array
     {
+        if (!in_array($channel, ['messenger', 'instagram'], true)) throw new RuntimeException('Unsupported Meta messaging channel.');
         if ($this->isMessengerPsidBlocked($psid)) {
             throw new RuntimeException('This Messenger conversation is blocked.');
         }
-        $existing = $this->database->fetchOne('SELECT * FROM messenger_contacts WHERE psid = :psid LIMIT 1', [':psid' => $psid]);
+        $existing = $this->database->fetchOne('SELECT * FROM messenger_contacts WHERE psid = :psid AND channel = :channel LIMIT 1', [
+            ':psid' => $psid,
+            ':channel' => $channel,
+        ]);
         if ($existing !== null && trim((string) ($existing['profile_picture_url'] ?? '')) !== '' && trim((string) ($existing['name'] ?? '')) !== '' && (string) $existing['name'] !== 'Messenger customer') return $existing;
         $profile = [];
         if (!$this->isConfigured($settings)) {
-            if ($throwOnProfileError) throw new RuntimeException('Messenger Page ID and Page access token are not configured.');
+            if ($throwOnProfileError) throw new RuntimeException('Meta Page ID and Page access token are not configured.');
         } else {
             try {
-                $profile = $this->graphRequest('GET', '/' . rawurlencode($psid), null, $settings, ['fields' => 'first_name,last_name,profile_pic'], 5);
+                $fields = $channel === 'instagram' ? 'name,username,profile_pic' : 'first_name,last_name,profile_pic';
+                $profile = $this->graphRequest('GET', '/' . rawurlencode($psid), null, $settings, ['fields' => $fields], 5);
             } catch (\Throwable $exception) {
-                if ($throwOnProfileError) throw new RuntimeException('Messenger profile lookup failed: ' . $exception->getMessage(), 0, $exception);
+                if ($throwOnProfileError) throw new RuntimeException('Meta profile lookup failed: ' . $exception->getMessage(), 0, $exception);
                 $profile = [];
             }
         }
         $first = trim((string) ($profile['first_name'] ?? ''));
         $last = trim((string) ($profile['last_name'] ?? ''));
-        $name = trim((string) ($profile['name'] ?? trim($first . ' ' . $last))) ?: 'Messenger customer';
+        $name = trim((string) ($profile['name'] ?? $profile['username'] ?? trim($first . ' ' . $last)))
+            ?: ($channel === 'instagram' ? 'Instagram customer' : 'Messenger customer');
         if ($existing !== null) {
             $this->database->execute(
                 'UPDATE messenger_contacts SET name = :name, first_name = :first, last_name = :last, profile_picture_url = :picture, locale = :locale, updated_at = :updated WHERE id = :id',
                 [
-                    ':name' => $name !== 'Messenger customer' ? $name : ($existing['name'] ?? $name),
+                    ':name' => !in_array($name, ['Messenger customer', 'Instagram customer'], true) ? $name : ($existing['name'] ?? $name),
                     ':first' => $first !== '' ? $first : ($existing['first_name'] ?? null),
                     ':last' => $last !== '' ? $last : ($existing['last_name'] ?? null),
                     ':picture' => !empty($profile['profile_pic']) ? $profile['profile_pic'] : ($existing['profile_picture_url'] ?? null),
@@ -1334,14 +1468,14 @@ final class MessengerApi extends BaseService
         $now = $this->database->nowUtc();
         $id = $this->uuid4();
         $this->database->execute(
-            'INSERT INTO messenger_contacts (id, psid, name, first_name, last_name, profile_picture_url, locale, created_at, updated_at)
-             VALUES (:id, :psid, :name, :first, :last, :picture, :locale, :created, :updated)',
+            'INSERT INTO messenger_contacts (id, psid, channel, name, first_name, last_name, profile_picture_url, locale, created_at, updated_at)
+             VALUES (:id, :psid, :channel, :name, :first, :last, :picture, :locale, :created, :updated)',
             [
-                ':id' => $id, ':psid' => $psid, ':name' => $name, ':first' => $this->stringOrNull($first), ':last' => $this->stringOrNull($last),
+                ':id' => $id, ':psid' => $psid, ':channel' => $channel, ':name' => $name, ':first' => $this->stringOrNull($first), ':last' => $this->stringOrNull($last),
                 ':picture' => $this->stringOrNull($profile['profile_pic'] ?? null), ':locale' => $this->stringOrNull($profile['locale'] ?? null), ':created' => $now, ':updated' => $now,
             ]
         );
-        return $this->database->fetchOne('SELECT * FROM messenger_contacts WHERE id = :id', [':id' => $id]) ?: ['id' => $id, 'psid' => $psid, 'name' => $name];
+        return $this->database->fetchOne('SELECT * FROM messenger_contacts WHERE id = :id', [':id' => $id]) ?: ['id' => $id, 'psid' => $psid, 'channel' => $channel, 'name' => $name];
     }
 
     private function touchConversation(array $contact, string $preview, string $type, string $at, bool $inbound): void
@@ -1438,13 +1572,17 @@ final class MessengerApi extends BaseService
         $this->database->execute("UPDATE messenger_messages SET status = :status, updated_at = :updated WHERE contact_id = :contact AND direction = 'outbound' AND message_at <= :at " . $allowed, [':status' => $status, ':updated' => $this->database->nowUtc(), ':at' => $at, ':contact' => $contactId]);
     }
 
-    private function uploadAttachment(string $bytes, string $mime, string $fileName, string $type, array $settings): string
+    private function uploadAttachment(string $bytes, string $mime, string $fileName, string $type, array $settings, string $channel = 'messenger'): string
     {
         if (!function_exists('curl_init')) throw new RuntimeException('PHP cURL is required for Messenger attachments.');
         $temporary = tempnam(sys_get_temp_dir(), 'mamepilot_messenger_');
         if ($temporary === false || file_put_contents($temporary, $bytes) === false) throw new RuntimeException('Could not prepare the Messenger attachment.');
         try {
-            $url = $this->graphBase($settings) . '/' . rawurlencode((string) $settings['page_id']) . '/message_attachments';
+            $assetId = $channel === 'instagram'
+                ? trim((string) ($settings['instagram_business_account_id'] ?? ''))
+                : trim((string) ($settings['page_id'] ?? ''));
+            if ($assetId === '') throw new RuntimeException('This Meta messaging channel is not connected.');
+            $url = $this->graphBase($settings) . '/' . rawurlencode($assetId) . '/message_attachments';
             $handle = curl_init($url);
             curl_setopt_array($handle, [
                 CURLOPT_RETURNTRANSFER => true, CURLOPT_POST => true, CURLOPT_TIMEOUT => 90,
@@ -1585,9 +1723,11 @@ final class MessengerApi extends BaseService
     {
         $lastResolved = $this->resolveLastUserMessageAt($row, $settings);
         $age = $lastResolved === null ? PHP_INT_MAX : max(0, time() - (strtotime($lastResolved . ' UTC') ?: 0));
-        $humanEnabled = !empty($this->settingsWithEnvironment($settings)['human_agent_enabled']);
+        $channel = (string) ($row['channel'] ?? 'messenger');
+        $humanEnabled = $channel === 'messenger' && !empty($this->settingsWithEnvironment($settings)['human_agent_enabled']);
         $window = $age <= 86400 ? 'standard' : (($humanEnabled && $age <= 604800) ? 'human_agent' : 'closed');
-        $name = trim((string) ($row['name'] ?? '')) ?: trim((string) (($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''))) ?: 'Messenger customer';
+        $fallbackName = $channel === 'instagram' ? 'Instagram customer' : 'Messenger customer';
+        $name = trim((string) ($row['name'] ?? '')) ?: trim((string) (($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''))) ?: $fallbackName;
         $preview = (string) ($row['last_message_preview'] ?? '');
         if (($row['last_message_direction'] ?? '') === 'outbound' && $preview !== '') $preview = 'You: ' . $preview;
         $handoff = false;
@@ -1600,7 +1740,7 @@ final class MessengerApi extends BaseService
             $handoff = $handoffRow !== null;
         }
         return [
-            'id' => (string) ($row['id'] ?? ''), 'psid' => $psid, 'name' => $name,
+            'id' => (string) ($row['id'] ?? ''), 'psid' => $psid, 'channel' => $channel, 'name' => $name,
             'firstName' => (string) ($row['first_name'] ?? ''), 'lastName' => (string) ($row['last_name'] ?? ''),
             'profilePictureUrl' => (string) ($row['profile_picture_url'] ?? ''), 'locale' => (string) ($row['locale'] ?? ''),
             'unreadCount' => (int) ($row['unread_count'] ?? 0), 'lastMessagePreview' => $preview,
@@ -1787,8 +1927,8 @@ final class MessengerApi extends BaseService
             return;
         }
         $ensuredForRequest = true;
-        if (!$this->tableExists('messenger_settings')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_settings (id VARCHAR(64) NOT NULL, page_access_token TEXT NULL, page_id VARCHAR(64) NULL, verify_token VARCHAR(255) NULL, app_secret VARCHAR(500) NULL, graph_version VARCHAR(16) NOT NULL DEFAULT 'v25.0', page_name VARCHAR(191) NULL, page_username VARCHAR(191) NULL, page_picture_url VARCHAR(1000) NULL, human_agent_enabled TINYINT(1) NOT NULL DEFAULT 0, subscribed TINYINT(1) NOT NULL DEFAULT 0, subscribed_fields LONGTEXT NULL, greeting VARCHAR(160) NULL, get_started_enabled TINYINT(1) NOT NULL DEFAULT 0, ice_breakers_json LONGTEXT NULL, webhook_events_received INT NOT NULL DEFAULT 0, webhook_events_processed INT NOT NULL DEFAULT 0, last_webhook_at DATETIME NULL, last_webhook_status VARCHAR(500) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        if (!$this->tableExists('messenger_contacts')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_contacts (id VARCHAR(64) NOT NULL, psid VARCHAR(191) NOT NULL, name VARCHAR(191) NULL, first_name VARCHAR(100) NULL, last_name VARCHAR(100) NULL, profile_picture_url VARCHAR(1000) NULL, locale VARCHAR(32) NULL, unread_count INT NOT NULL DEFAULT 0, last_message_preview VARCHAR(500) NULL, last_message_type VARCHAR(32) NULL, last_message_at DATETIME NULL, last_user_message_at DATETIME NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id), UNIQUE KEY uq_messenger_contacts_psid (psid), KEY idx_messenger_contacts_last_message (last_message_at), KEY idx_messenger_contacts_unread (unread_count)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        if (!$this->tableExists('messenger_settings')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_settings (id VARCHAR(64) NOT NULL, page_access_token TEXT NULL, page_id VARCHAR(64) NULL, instagram_business_account_id VARCHAR(64) NULL, instagram_username VARCHAR(191) NULL, verify_token VARCHAR(255) NULL, app_secret VARCHAR(500) NULL, graph_version VARCHAR(16) NOT NULL DEFAULT 'v25.0', page_name VARCHAR(191) NULL, page_username VARCHAR(191) NULL, page_picture_url VARCHAR(1000) NULL, human_agent_enabled TINYINT(1) NOT NULL DEFAULT 0, subscribed TINYINT(1) NOT NULL DEFAULT 0, instagram_subscribed TINYINT(1) NOT NULL DEFAULT 0, subscribed_fields LONGTEXT NULL, greeting VARCHAR(160) NULL, get_started_enabled TINYINT(1) NOT NULL DEFAULT 0, ice_breakers_json LONGTEXT NULL, webhook_events_received INT NOT NULL DEFAULT 0, webhook_events_processed INT NOT NULL DEFAULT 0, last_webhook_at DATETIME NULL, last_webhook_status VARCHAR(500) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        if (!$this->tableExists('messenger_contacts')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_contacts (id VARCHAR(64) NOT NULL, psid VARCHAR(191) NOT NULL, channel ENUM('messenger','instagram') NOT NULL DEFAULT 'messenger', name VARCHAR(191) NULL, first_name VARCHAR(100) NULL, last_name VARCHAR(100) NULL, profile_picture_url VARCHAR(1000) NULL, locale VARCHAR(32) NULL, unread_count INT NOT NULL DEFAULT 0, last_message_preview VARCHAR(500) NULL, last_message_type VARCHAR(32) NULL, last_message_at DATETIME NULL, last_user_message_at DATETIME NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id), UNIQUE KEY uq_messenger_contacts_channel_psid (channel, psid), KEY idx_messenger_contacts_last_message (last_message_at), KEY idx_messenger_contacts_unread (unread_count)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         if (!$this->tableExists('messenger_blocked_psids')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_blocked_psids (psid VARCHAR(191) NOT NULL, reason VARCHAR(255) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (psid)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         if (!$this->tableExists('messenger_messages')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_messages (id VARCHAR(64) NOT NULL, contact_id VARCHAR(64) NOT NULL, mid VARCHAR(255) NULL, direction VARCHAR(16) NOT NULL, message_type VARCHAR(32) NOT NULL DEFAULT 'text', message_text LONGTEXT NULL, attachment_url VARCHAR(1500) NULL, attachment_id VARCHAR(255) NULL, attachments_json LONGTEXT NULL, media_mime_type VARCHAR(127) NULL, file_name VARCHAR(255) NULL, status VARCHAR(32) NOT NULL DEFAULT 'received', error_code VARCHAR(64) NULL, error_message TEXT NULL, reply_to_mid VARCHAR(255) NULL, reaction VARCHAR(64) NULL, reaction_actor VARCHAR(16) NULL, page_reaction VARCHAR(64) NULL, quick_reply_payload VARCHAR(500) NULL, quick_replies_json LONGTEXT NULL, payload_json LONGTEXT NULL, message_at DATETIME NOT NULL, created_by VARCHAR(64) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id), UNIQUE KEY uq_messenger_messages_mid (mid), KEY idx_messenger_messages_contact_time (contact_id, message_at), KEY idx_messenger_messages_status (status)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         if ($this->tableExists('messenger_messages') && !$this->columnExists('messenger_messages', 'page_reaction')) {
@@ -1796,6 +1936,10 @@ final class MessengerApi extends BaseService
             $this->database->execute("UPDATE messenger_messages SET page_reaction = reaction, reaction = NULL, reaction_actor = NULL WHERE reaction_actor = 'page' AND reaction IS NOT NULL AND reaction <> ''");
         }
         if ($this->tableExists('messenger_contacts') && !$this->columnExists('messenger_contacts', 'last_message_direction')) $this->database->execute("ALTER TABLE messenger_contacts ADD COLUMN last_message_direction VARCHAR(16) NULL AFTER last_message_type");
+        if ($this->tableExists('messenger_contacts') && !$this->columnExists('messenger_contacts', 'channel')) $this->database->execute("ALTER TABLE messenger_contacts ADD COLUMN channel ENUM('messenger','instagram') NOT NULL DEFAULT 'messenger' AFTER psid");
+        if ($this->tableExists('messenger_settings') && !$this->columnExists('messenger_settings', 'instagram_business_account_id')) $this->database->execute('ALTER TABLE messenger_settings ADD COLUMN instagram_business_account_id VARCHAR(64) NULL AFTER page_id');
+        if ($this->tableExists('messenger_settings') && !$this->columnExists('messenger_settings', 'instagram_username')) $this->database->execute('ALTER TABLE messenger_settings ADD COLUMN instagram_username VARCHAR(191) NULL AFTER instagram_business_account_id');
+        if ($this->tableExists('messenger_settings') && !$this->columnExists('messenger_settings', 'instagram_subscribed')) $this->database->execute('ALTER TABLE messenger_settings ADD COLUMN instagram_subscribed TINYINT(1) NOT NULL DEFAULT 0 AFTER subscribed');
         if ($this->tableExists('messenger_settings') && !$this->columnExists('messenger_settings', 'webhook_events_received')) $this->database->execute('ALTER TABLE messenger_settings ADD COLUMN webhook_events_received INT NOT NULL DEFAULT 0, ADD COLUMN webhook_events_processed INT NOT NULL DEFAULT 0, ADD COLUMN last_webhook_at DATETIME NULL, ADD COLUMN last_webhook_status VARCHAR(500) NULL');
         @touch($marker);
     }

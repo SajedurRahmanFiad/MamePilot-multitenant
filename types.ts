@@ -2090,6 +2090,10 @@ export interface MessengerSettings {
   graphVersion: string;
   loginAppId?: string;
   loginConfigId?: string;
+  instagramBusinessAccountId?: string;
+  instagramUsername?: string;
+  instagramLinked?: boolean;
+  instagramSubscribed?: boolean;
   pageName: string;
   pageUsername: string;
   pagePictureUrl: string;
@@ -2104,6 +2108,7 @@ export interface MessengerSettings {
   lastWebhookAt: string | null;
   lastWebhookStatus: string;
   connectionWarning?: string | null;
+  instagramWarning?: string | null;
 }
 
 export interface MessengerProfileSettings {
@@ -2114,6 +2119,7 @@ export interface MessengerProfileSettings {
 
 export interface MessengerContact {
   id: string;
+  channel?: 'messenger' | 'instagram';
   handoff?: boolean;
   psid: string;
   name: string;

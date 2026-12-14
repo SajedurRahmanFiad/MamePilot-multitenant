@@ -1518,7 +1518,7 @@ export function useMessengerProfile(enabled: boolean = true): UseQueryResult<Mes
   return useQuery({ queryKey: ['messenger', 'profile'], queryFn: fetchMessengerProfile, staleTime: 60 * 1000, enabled });
 }
 
-export function useMessengerContacts(params?: { search?: string; filter?: 'all' | 'unread' | 'handoff'; page?: number; pageSize?: number }, enabled: boolean = true): UseQueryResult<{ data: MessengerContact[]; count: number; configured: boolean }, Error> {
+export function useMessengerContacts(params?: { search?: string; filter?: 'all' | 'unread' | 'handoff'; channel?: 'all' | 'messenger' | 'instagram'; page?: number; pageSize?: number }, enabled: boolean = true): UseQueryResult<{ data: MessengerContact[]; count: number; configured: boolean; instagramLinked: boolean }, Error> {
   return useQuery({ queryKey: ['messenger', 'contacts', params || {}], queryFn: ({ signal }) => fetchMessengerContacts(params, { signal }), staleTime: 2 * 1000, refetchInterval: enabled ? 5000 : false, enabled });
 }
 

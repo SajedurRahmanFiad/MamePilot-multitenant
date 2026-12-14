@@ -1,12 +1,13 @@
 # Set up Messenger and WhatsApp for MamePilot
 
-This guide explains how the MamePilot team prepares two separate Meta apps and how a business connects its own Facebook Page or WhatsApp Business account from MamePilot Settings. It is written for someone who has not used Meta for Developers before.
+This guide explains how the MamePilot team prepares two separate Meta apps and how a business connects its own Facebook Page, Instagram professional account, or WhatsApp Business account from MamePilot Settings. It is written for someone who has not used Meta for Developers before.
 
 > **Keep the apps separate.** Create one app named for MamePilot Messenger and another named for MamePilot WhatsApp. Use each app's own App ID, App Secret, product permissions, login configuration, and webhook signature. Never paste either App Secret into a client-facing screen, chat, source code, or a public document.
 
 ## What you are setting up
 
 - **Messenger app:** lets a client administrator choose a Facebook Page and authorizes MamePilot to manage its Messenger conversations.
+- **Instagram inbox:** uses the Messenger app to connect an Instagram professional account linked to a Facebook Page and authorizes MamePilot to handle Instagram direct messages.
 - **WhatsApp app:** runs WhatsApp Embedded Signup, so a client administrator can choose or create a WhatsApp Business account and phone number for MamePilot.
 - **MamePilot Settings:** a Developer enters the two app IDs, two secrets, and the matching login configuration IDs once. Tenant admins then use the Connect button in their own channel settings.
 - **Meta approval:** connecting the flow in Development mode is for app-role testers. Serving unrelated client businesses requires business verification/Tech Provider onboarding and the applicable Advanced Access/App Review approvals.
@@ -52,6 +53,17 @@ This section sets up a client-facing Facebook Page connection. It is separate fr
 5. Choose **User access token** for the access-token type. MamePilot asks a person who manages the Page to connect it, then uses the returned user authorization to find the selected Page.
 6. Under assets, include **Pages**. Select the permissions needed by MamePilot's Messenger inbox: `pages_show_list`, `pages_messaging`, `pages_read_engagement`, and `pages_manage_metadata`. Meta currently lists `business_management` as a dependency for several of these Messenger permissions, so include it if Meta requires it in the configuration. Do not select the WhatsApp Embedded Signup variation or unrelated assets such as ad accounts and catalogs. Meta's configuration builder defines the assets and permissions requested during login; the app must also receive the required access through App Review before ordinary client businesses can use it.
 7. Save the configuration and copy its numeric **Configuration ID**. This is the Messenger configuration ID, not the App ID.
+
+### Enable Instagram direct messages
+
+Instagram inbox access is part of the **MamePilot Messenger** app and Login for Business configuration. It is for Instagram professional accounts (Business or Creator) linked to a Facebook Page; it does not connect personal Instagram accounts or manage post comments.
+
+1. In the Messenger app's Login for Business configuration, request `instagram_basic` and `instagram_manage_messages` in addition to the Page permissions above. Meta may also require `pages_show_list` and `pages_manage_metadata` to discover the linked Page and subscribe the Instagram account.
+2. In the app's **Webhooks** configuration, add the **Instagram** object and subscribe to the `messages` field using the MamePilot Messenger webhook URL and verify token. Keep the **Page** object configured for Messenger as well.
+3. Ensure the Instagram account is a professional account linked to the Page the user selects during MamePilot's Connect flow.
+4. Request the required Advanced Access/App Review for the Instagram permissions before enabling connections for businesses that are not app-role testers.
+
+MamePilot displays Instagram conversations in the Inbox separately from Messenger, with replies and media. AI automation, customer profile controls, reactions, and reply-to-message actions are not available for Instagram conversations yet. Meta's permission, account eligibility, and review requirements can change; confirm current requirements in [Instagram Messaging API](https://developers.facebook.com/docs/messenger-platform/instagram/) and [Instagram webhooks](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/webhooks-for-instagram/).
 
 Meta documentation: [Facebook Login for Business](https://developers.facebook.com/documentation/facebook-login/facebook-login-for-business/), [Messenger Platform overview](https://developers.facebook.com/documentation/business-messaging/messenger-platform/overview), and [Messenger webhooks](https://developers.facebook.com/documentation/business-messaging/messenger-platform/webhooks).
 
