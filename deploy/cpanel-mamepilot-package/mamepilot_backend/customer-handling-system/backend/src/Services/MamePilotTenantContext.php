@@ -57,6 +57,11 @@ final class MamePilotTenantContext
         $slugColumn = $hasWorkspaceSlug ? 'slug, ' : '';
         $slugValue = $hasWorkspaceSlug ? ':slug, ' : '';
         $slugUpdate = $hasWorkspaceSlug ? 'slug = VALUES(slug), ' : '';
+        $ownerColumns = $hasWorkspaceSlug ? 'owner_name, owner_email, owner_phone, ' : '';
+        $ownerValues = $hasWorkspaceSlug ? ':owner_name, :owner_email, :owner_phone, ' : '';
+        $ownerUpdate = $hasWorkspaceSlug
+            ? 'owner_name = VALUES(owner_name), owner_email = VALUES(owner_email), owner_phone = VALUES(owner_phone), '
+            : '';
         $workspaceParams = [
             'id' => $tenantId,
             'name' => $name,
@@ -66,11 +71,14 @@ final class MamePilotTenantContext
         ];
         if ($hasWorkspaceSlug) {
             $workspaceParams['slug'] = trim((string) ($tenant['slug'] ?? '')) ?: $tenantId;
+            $workspaceParams['owner_name'] = trim((string) ($tenant['owner_name'] ?? ''));
+            $workspaceParams['owner_email'] = trim((string) ($tenant['owner_email'] ?? ''));
+            $workspaceParams['owner_phone'] = trim((string) ($tenant['owner_phone'] ?? ''));
         }
         Database::run(
-            'INSERT INTO tenants (id, ' . $slugColumn . 'business_name, status, currency_code, timezone)
-             VALUES (:id, ' . $slugValue . ':name, :status, :currency, :timezone)
-             ON DUPLICATE KEY UPDATE ' . $slugUpdate . 'business_name = VALUES(business_name), status = VALUES(status),
+            'INSERT INTO tenants (id, ' . $slugColumn . $ownerColumns . 'business_name, status, currency_code, timezone)
+             VALUES (:id, ' . $slugValue . $ownerValues . ':name, :status, :currency, :timezone)
+             ON DUPLICATE KEY UPDATE ' . $slugUpdate . $ownerUpdate . 'business_name = VALUES(business_name), status = VALUES(status),
                  currency_code = VALUES(currency_code), timezone = VALUES(timezone)',
             $workspaceParams
         );

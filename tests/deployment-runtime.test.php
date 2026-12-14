@@ -35,6 +35,7 @@ $customerHandlingViteSource = (string) file_get_contents($root . '/customer-hand
 $customerHandlingApiClientSource = (string) file_get_contents($root . '/customer-handling-system/src/lib/api.ts');
 $customerHandlingAuthContextSource = (string) file_get_contents($root . '/customer-handling-system/src/context/AuthContext.tsx');
 $customerHandlingTenantContextSource = (string) file_get_contents($root . '/customer-handling-system/backend/src/Services/MamePilotTenantContext.php');
+$tenantResolverSource = (string) file_get_contents($root . '/backend/src/TenantResolver.php');
 $rootViteSource = (string) file_get_contents($root . '/vite.config.ts');
 $customerHandlingModuleSource = (string) file_get_contents($root . '/customer-handling-system/src/MamePilotModule.tsx');
 $sidebarConfigSource = (string) file_get_contents($root . '/src/sidebarConfig.ts');
@@ -133,9 +134,13 @@ assertDeploymentRuntime(
 
 assertDeploymentRuntime(
     str_contains($customerHandlingTenantContextSource, '$hasWorkspaceSlug = !Database::usesSharedConnection();')
-        && str_contains($customerHandlingTenantContextSource, 'INSERT INTO tenants (id, \' . $slugColumn . \'business_name')
-        && str_contains($customerHandlingTenantContextSource, '$workspaceParams[\'slug\'] = trim((string) ($tenant[\'slug\'] ?? \'\')) ?: $tenantId;'),
-    'Dedicated tenant workspace databases must receive their required slug without adding it to the shared workspace table.'
+        && str_contains($customerHandlingTenantContextSource, 'INSERT INTO tenants (id, \' . $slugColumn . $ownerColumns . \'business_name')
+        && str_contains($customerHandlingTenantContextSource, '$workspaceParams[\'slug\'] = trim((string) ($tenant[\'slug\'] ?? \'\')) ?: $tenantId;')
+        && str_contains($customerHandlingTenantContextSource, '$workspaceParams[\'owner_name\'] = trim((string) ($tenant[\'owner_name\'] ?? \'\'));')
+        && str_contains($tenantResolverSource, '\'owner_name\' => (string) ($domain[\'owner_name\'] ?? \'\'),')
+        && str_contains($tenantResolverSource, '\'owner_email\' => (string) ($domain[\'owner_email\'] ?? \'\'),')
+        && str_contains($tenantResolverSource, '\'owner_phone\' => (string) ($domain[\'owner_phone\'] ?? \'\'),'),
+    'Dedicated tenant workspace databases must receive their required tenant identity fields without adding them to the shared workspace table.'
 );
 
 $gitCronEntryMethod = new ReflectionMethod(UpdateScheduler::class, 'gitCronEntry');
