@@ -364,7 +364,7 @@ final class InboxController
         $rows = Database::fetchAll(
             'SELECT id, order_number, external_order_id, status, ordered_at FROM customer_orders
              WHERE tenant_id = :t AND customer_id = :c
-             ORDER BY ordered_at DESC, created_at DESC LIMIT 6',
+             ORDER BY ordered_at DESC, id DESC LIMIT 6',
             ['t' => $tenantId, 'c' => (string) $resolved['customer']['id']]
         );
         $orders = [];

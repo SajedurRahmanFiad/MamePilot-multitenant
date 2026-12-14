@@ -422,7 +422,7 @@ final class MamePilotService
     {
         self::assertTenant($tenantId);
         $order = Database::fetchOne(
-            'SELECT id, order_number, external_order_id, status, ordered_at, created_at
+            'SELECT id, order_number, external_order_id, status, ordered_at
              FROM customer_orders WHERE tenant_id = :tenant_id AND id = :id',
             ['tenant_id' => $tenantId, 'id' => $localOrderId]
         );

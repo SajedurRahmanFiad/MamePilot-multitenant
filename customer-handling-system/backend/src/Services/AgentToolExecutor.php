@@ -1641,7 +1641,7 @@ final class AgentToolExecutor
             if ($appendable !== null) $orderId = (string) $appendable['order_id'];
             if ($orderId === null) {
                 $latest = Database::fetchOne(
-                    'SELECT id FROM customer_orders WHERE tenant_id = :t AND customer_id = :c ORDER BY ordered_at DESC, created_at DESC LIMIT 1',
+                    'SELECT id FROM customer_orders WHERE tenant_id = :t AND customer_id = :c ORDER BY ordered_at DESC, id DESC LIMIT 1',
                     ['t' => $tenantId, 'c' => $resolvedCustomerId]
                 );
                 if ($latest) $orderId = (string) $latest['id'];

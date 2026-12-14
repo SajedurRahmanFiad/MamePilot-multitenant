@@ -639,7 +639,11 @@ const Inbox: React.FC = () => {
       try {
         const orders = await fetchInboxOrders(selected.channel, externalContactId);
         if (active && requestVersion === debugLoadVersionRef.current) setCustomerOrders(orders);
-      } catch { /* keep the last known orders */ }
+      } catch (error) {
+        // Keep the last known orders, but leave a trace: a silent catch here
+        // hid an SQL error that made the sidebar show "no orders" forever.
+        console.warn('Customer orders refresh failed:', error);
+      }
       if (!profileSavingRef.current) {
         try {
           const profilePayload = await fetchConversationProfile(selected.channel, externalContactId);
