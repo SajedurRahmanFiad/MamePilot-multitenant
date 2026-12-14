@@ -8,7 +8,7 @@ final class AgentToolExecutor
     private const HIDDEN_LEGACY_TOOLS = ['create_customer', 'create_order', 'update_order'];
     private const RETIRED_TOOLS = ['inspect_attachment'];
     private const TOOLS = [
-        'search_products' => ['label' => 'Search products', 'description' => 'Search the active tenant catalog by product name, SKU, or natural-language description. Always provide a non-empty phrase based on the customer request or visible attachment; an omitted query is invalid. Use a broad phrase only when the customer explicitly asks to browse the catalog. The configured product-search model ranks candidates; returned IDs still require authoritative detail checks before order or stock claims.', 'requiresModel' => true],
+        'search_products' => ['label' => 'Search products', 'description' => 'Search the active tenant catalog using text, an original customer image attachment ID, or both. Use search_mode=text for text, image for an image-only request, and hybrid when both are present. image_url must be an attachment ID from this conversation, never a description or arbitrary URL. The configured product-search model ranks candidates; verify live facts through get_product_details.', 'requiresModel' => true],
         'search_customers' => ['label' => 'Search customers', 'description' => 'Search tenant MamePilot customers and use the configured customer-search model to rank safe candidate-match indicators; returns tenant customer IDs only when the evidence supports a match.', 'requiresModel' => true],
         'get_product_details' => ['label' => 'Get product details and availability', 'description' => 'Read authoritative current product facts from the active tenant catalog by verified product ID, including its full description and gallery image URLs, live availability, inventory status, stock count, current price, variants, and specifications. Use this to answer product questions; never infer stock from search results or memory.'],
         'search_business_knowledge' => ['label' => 'Search business knowledge', 'description' => 'Retrieve relevant published policies, FAQs, indexed sources, business details, and brand guidance.'],
@@ -46,15 +46,7 @@ final class AgentToolExecutor
                 if (in_array($name, ['create_customer', 'place_order', 'create_order', 'order_status_lookup'], true)) $updates['input_schema'] = Database::json(self::inputSchema($name));
 
                 if ($name === 'search_products') {
-                    $schema = Database::decodeJson($exists['input_schema'] ?? null) ?: self::inputSchema($name);
-                    $schema['properties'] = (array) ($schema['properties'] ?? []);
-                    $schema['properties']['query'] ??= ['type' => 'string', 'description' => 'Optional product description or catalog browse request. Leave blank to list products.'];
-                    $schema['required'] = array_values(array_filter(
-                        (array) ($schema['required'] ?? []),
-                        static fn($field): bool => $field !== 'query'
-                    ));
-                    if ($schema['required'] === []) unset($schema['required']);
-                    $updates['input_schema'] = Database::json($schema);
+                    $updates['input_schema'] = Database::json(self::inputSchema($name));
                 }
                 if ($name === 'create_order') {
                     $updates['input_schema'] = Database::json(self::inputSchema($name));
@@ -134,7 +126,7 @@ final class AgentToolExecutor
     private static function inputSchema(string $name): array
     {
         return match ($name) {
-            'search_products' => ['type' => 'object', 'properties' => ['query' => ['type' => 'string', 'description' => 'Optional product description or catalog browse request. Leave blank to list products.']]],
+            'search_products' => ['type' => 'object', 'properties' => ['query' => ['type' => 'string', 'maxLength' => 500, 'description' => 'Text request or product requirements. Required for text and hybrid mode.'], 'image_url' => ['type' => 'string', 'maxLength' => 128, 'description' => 'Original uploaded image attachment ID from this conversation. Required for image and hybrid mode.'], 'search_mode' => ['type' => 'string', 'enum' => ['text', 'image', 'hybrid']]], 'required' => ['search_mode'], 'additionalProperties' => false],
             'search_business_knowledge' => ['type' => 'object', 'properties' => ['query' => ['type' => 'string']], 'required' => ['query']],
             'search_customers' => ['type' => 'object', 'properties' => ['query' => ['type' => 'string', 'description' => 'Customer name, city, customer number, or other search description.']], 'required' => ['query']],
             'get_product_details' => ['type' => 'object', 'properties' => ['productIds' => ['type' => 'array', 'items' => ['type' => 'string'], 'maxItems' => 5, 'description' => 'Verified product IDs from this tenant catalog'], 'requestedFields' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => ['description', 'image_urls', 'image_description', 'specifications', 'variants', 'compatibility', 'price', 'discounted_price', 'currency', 'inventory_status', 'stock_count', 'warranty_info', 'shipping_restrictions', 'product_url', 'sku', 'category']], 'description' => 'Product description and gallery URLs are available. Ask for inventory_status and stock_count when the customer asks about availability.']], 'required' => ['productIds']],
@@ -166,6 +158,7 @@ final class AgentToolExecutor
 
     public static function safeInputForTrace(array $input): array
     {
+        if (array_key_exists('image_url', $input)) $input['image_url'] = '[attachment reference redacted]';
         foreach (['query', 'location'] as $key) {
             if (!isset($input[$key]) || !is_string($input[$key])) continue;
             $value = mb_substr($input[$key], 0, 240);
@@ -286,8 +279,10 @@ final class AgentToolExecutor
         try {
             $result = match ($toolName) {
                 'search_products' => $playgroundIntelligentTools
-                    ? AgentIntelligentToolService::discoverProducts($tenantId, (string) ($input['query'] ?? ''), $correlationId, $onModelActivity)
-                    : self::searchProducts($tenantId, (string) ($input['query'] ?? '')),
+                    ? AgentIntelligentToolService::discoverProducts($tenantId, (string) ($input['query'] ?? ''), $correlationId, $onModelActivity, (string) ($input['image_url'] ?? ''), (string) ($input['search_mode'] ?? 'text'), $conversationId)
+                    : (in_array((string) ($input['search_mode'] ?? 'text'), ['image', 'hybrid'], true)
+                        ? AgentIntelligentToolService::discoverProducts($tenantId, (string) ($input['query'] ?? ''), $correlationId, $onModelActivity, (string) ($input['image_url'] ?? ''), (string) ($input['search_mode'] ?? 'text'), $conversationId)
+                    : self::searchProducts($tenantId, (string) ($input['query'] ?? ''))),
                 'search_customers' => $playgroundIntelligentTools
                     ? AgentIntelligentToolService::searchCustomers($tenantId, (string) ($input['query'] ?? ''), $correlationId, $onModelActivity)
                     : throw new RuntimeException('Customer search is available only in the Customer Handling Playground.'),
@@ -430,7 +425,7 @@ final class AgentToolExecutor
         if ($toolName === 'update_order') return self::validateOrderUpdateInput($input);
         if ($toolName === 'order_status_lookup') return self::validateOrderStatusLookupInput($input);
         return match ($toolName) {
-            'search_products' => self::validatedStringInput($input, 'query', $requireProductQuery, 500),
+            'search_products' => self::validateProductSearchInput($input, $requireProductQuery),
             'search_customers' => self::validatedStringInput($input, 'query', true, 500),
             'search_business_knowledge' => self::validatedStringInput($input, 'query', true, 500),
             'get_customer_context', 'list_customer_orders' => isset($input['phone']) ? self::validatedStringInput($input, 'phone', false, 32) : [],
@@ -1453,6 +1448,24 @@ final class AgentToolExecutor
         return [$key => mb_substr(trim($value), 0, $max)];
     }
 
+    private static function validateProductSearchInput(array $input, bool $requireProductQuery): array
+    {
+        foreach (['search_mode', 'query', 'image_url'] as $field) if (array_key_exists($field, $input) && !is_string($input[$field])) throw new InvalidArgumentException($field . ' must be a string.');
+        $mode = trim((string) ($input['search_mode'] ?? ''));
+        $query = trim((string) ($input['query'] ?? ''));
+        $image = trim((string) ($input['image_url'] ?? ''));
+        if ($mode === '') $mode = $image !== '' ? ($query !== '' ? 'hybrid' : 'image') : 'text';
+        if ($mode === 'text' && $query === '' && $image === '' && !$requireProductQuery) return ['query' => ''];
+        if (!in_array($mode, ['text', 'image', 'hybrid'], true)) throw new InvalidArgumentException('search_mode must be text, image, or hybrid.');
+        if (($mode === 'text' || $mode === 'hybrid' || ($requireProductQuery && $image === '')) && $query === '') throw new InvalidArgumentException('A non-empty query is required for text or hybrid product search.');
+        if (($mode === 'image' || $mode === 'hybrid') && $image === '') throw new InvalidArgumentException('An original customer image attachment ID is required for image or hybrid search.');
+        if ($image !== '' && (strlen($image) > 128 || preg_match('/^[A-Za-z0-9_-]+$/', $image) !== 1)) throw new InvalidArgumentException('image_url must be a valid customer attachment reference.');
+        $out = ['search_mode' => $mode];
+        if ($query !== '') $out['query'] = mb_substr($query, 0, 500);
+        if ($image !== '') $out['image_url'] = $image;
+        return $out;
+    }
+
     private static function validatedIds(array $input): array
     {
         $ids = $input['productIds'] ?? null;
@@ -1950,6 +1963,18 @@ final class AgentToolExecutor
             $out[] = ['id' => $item['id'], 'name' => (string) $row['name'], 'mimeType' => $mime, 'bytes' => $bytes];
         }
         return $out;
+    }
+
+    public static function productImageBytes(string $tenantId, string $path): ?array
+    {
+        if (!str_starts_with($path, '/uploads/') || str_starts_with($path, '//') || str_contains(rawurldecode($path), '..')) return null;
+        $file = self::resolveTenantUploadPath($path);
+        if ($file === null || !is_file($file) || filesize($file) > 20 * 1024 * 1024) return null;
+        $bytes = file_get_contents($file);
+        if (!is_string($bytes) || $bytes === '') return null;
+        $mime = Uploads::mimeType($file, basename($file));
+        if (!in_array(strtolower($mime), ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true)) return null;
+        return ['bytes' => $bytes, 'mimeType' => $mime];
     }
 
     private static function resolveTenantUploadPath(string $path): ?string

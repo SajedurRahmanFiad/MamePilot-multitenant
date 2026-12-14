@@ -69,6 +69,13 @@ final class PlatformApi
             $settings['metaMessaging']['hasVerifyToken'] = trim((string) ($settings['metaMessaging']['verifyToken'] ?? '')) !== '';
             unset($settings['metaMessaging']['appSecret']);
         }
+        if (isset($settings['llmSettings']['visionEmbeddingConfigurations'])) {
+            foreach ($settings['llmSettings']['visionEmbeddingConfigurations'] as &$profile) {
+                $profile['hasApiKey'] = trim((string) ($profile['apiKey'] ?? '')) !== '';
+                $profile['apiKey'] = '';
+            }
+            unset($profile);
+        }
         return [
             'settings' => $settings,
             'customerHandlingToolsCatalog' => $this->customerHandlingToolsCatalog(),
@@ -89,7 +96,7 @@ final class PlatformApi
             'paymentGateway' => ['piprapayBaseUrl', 'piprapayApiKey', 'piprapayMerchantId', 'piprapayIpnSecret'],
             'fraudChecker' => ['provider', 'apiKey', 'fraudspyApiKey'],
             'email' => ['recipientEmail', 'smtpHost', 'smtpPort', 'smtpUsername', 'smtpPassword', 'smtpEncryption', 'senderEmail', 'senderName'],
-            'llmSettings' => ['configurations', 'assignments', 'multimodalConfigurations', 'multimodalAssignment'],
+            'llmSettings' => ['configurations', 'assignments', 'multimodalConfigurations', 'multimodalAssignment', 'visionEmbeddingConfigurations', 'visionEmbeddingAssignment'],
             'metaMessaging' => ['messengerAppId', 'messengerAppSecret', 'whatsappAppId', 'whatsappAppSecret', 'messengerConfigId', 'whatsappConfigId', 'verifyToken', 'graphVersion'],
             'customerHandlingTools' => ['toolModelAssignments', 'toolSettings'],
             'customerHandlingAgents' => ['agents'],
@@ -146,7 +153,18 @@ final class PlatformApi
         }
         (new CentralPlatformSettings($this->config))->save($key, $value, (string) $admin['id']);
         $this->audit('save_platform_shared_setting', '', ['setting' => $key]);
+        if ($key === 'llmSettings') $value = $this->publicVisionProfileSettings($value);
         return ['ok' => true, 'value' => in_array($key, ['maintenance', 'llmSettings', 'customerHandlingTools', 'customerHandlingAgents'], true) ? $value : null];
+    }
+
+    private function publicVisionProfileSettings(array $settings): array
+    {
+        foreach (($settings['visionEmbeddingConfigurations'] ?? []) as &$profile) {
+            $profile['hasApiKey'] = trim((string) ($profile['apiKey'] ?? '')) !== '';
+            $profile['apiKey'] = '';
+        }
+        unset($profile);
+        return $settings;
     }
 
     private function customerHandlingToolsCatalog(): array
@@ -335,7 +353,8 @@ final class PlatformApi
         $client = new LlmClient(new Database($this->config), $this->config);
         $rawConfigurations = is_array($settings['configurations'] ?? null) ? array_values($settings['configurations']) : [];
         $rawMultimodal = is_array($settings['multimodalConfigurations'] ?? null) ? array_values($settings['multimodalConfigurations']) : [];
-        if (count($rawConfigurations) > 100 || count($rawMultimodal) > 100) throw new RuntimeException('You can save up to 100 profiles in each LLM group.');
+        $rawVision = is_array($settings['visionEmbeddingConfigurations'] ?? null) ? array_values($settings['visionEmbeddingConfigurations']) : [];
+        if (count($rawConfigurations) > 100 || count($rawMultimodal) > 100 || count($rawVision) > 100) throw new RuntimeException('You can save up to 100 profiles in each LLM group.');
         $normalizeList = static function (array $rows, bool $multimodal) use ($client): array {
             $result = []; $ids = [];
             foreach ($rows as $row) {
@@ -358,6 +377,36 @@ final class PlatformApi
         };
         [$configurations, $ids] = $normalizeList($rawConfigurations, false);
         [$multimodalConfigurations, $multimodalIds] = $normalizeList($rawMultimodal, true);
+        $previousVision = (new CentralPlatformSettings($this->config))->get('llmSettings')['visionEmbeddingConfigurations'] ?? [];
+        $previousVisionById = [];
+        foreach ($previousVision as $profile) if (is_array($profile)) $previousVisionById[(string) ($profile['id'] ?? '')] = $profile;
+        $visionConfigurations = []; $visionIds = [];
+        foreach ($rawVision as $row) {
+            if (!is_array($row)) continue;
+            $id = trim((string) ($row['id'] ?? ''));
+            if (!preg_match('/^[A-Za-z0-9_-]{1,64}$/', $id) || isset($visionIds[$id])) throw new RuntimeException('Vision embedding profiles need unique valid ids.');
+            $key = trim((string) ($row['apiKey'] ?? ''));
+            if ($key === '') $key = (string) ($previousVisionById[$id]['apiKey'] ?? '');
+            if (trim((string) ($row['label'] ?? '')) === '' || trim((string) ($row['provider'] ?? '')) === '' || trim((string) ($row['model'] ?? '')) === '') throw new RuntimeException('Every vision embedding profile needs a name, provider, and model.');
+            if (!empty($row['enabled']) && $key === '') throw new RuntimeException('An enabled vision embedding profile needs an API key.');
+            $dimensions = isset($row['dimensions']) && $row['dimensions'] !== '' ? (int) $row['dimensions'] : null;
+            if ($dimensions !== null && ($dimensions < 1 || $dimensions > 65536)) throw new RuntimeException('Embedding dimensions must be between 1 and 65536.');
+            $providerKey = strtolower(trim((string) $row['provider']));
+            $modelKey = strtolower(trim((string) $row['model']));
+            if (($providerKey === 'google' || $providerKey === 'gemini' || $providerKey === 'google_genai') && str_contains($modelKey, 'embedding-2') && $dimensions !== null && ($dimensions < 128 || $dimensions > 3072)) throw new RuntimeException('Gemini Embedding 2 supports output dimensions from 128 through 3072.');
+            $baseUrl = trim((string) ($row['baseUrl'] ?? ''));
+            if (preg_match('/(?:^|[?&])[^=]*(?:key|token|secret|password|credential)[^=]*=/i', (string) (parse_url($baseUrl, PHP_URL_QUERY) ?? '')) === 1) throw new RuntimeException('Keep endpoint authentication out of the endpoint URL and use the encrypted API key field.');
+            $additionalConfig = is_array($row['additionalConfig'] ?? null) ? $row['additionalConfig'] : [];
+            if ($this->containsCredentialField($additionalConfig)) throw new RuntimeException('Additional configuration cannot contain credentials. Use the encrypted API key field.');
+            $profile = [
+                'id' => $id, 'label' => trim((string) $row['label']), 'provider' => trim((string) $row['provider']),
+                'model' => trim((string) $row['model']), 'apiKey' => $key,
+                'baseUrl' => $baseUrl, 'dimensions' => $dimensions,
+                'taskType' => trim((string) ($row['taskType'] ?? '')), 'enabled' => !empty($row['enabled']),
+                'additionalConfig' => $additionalConfig,
+            ];
+            $visionConfigurations[] = $profile; $visionIds[$id] = $profile;
+        }
         $rawAssignments = is_array($settings['assignments'] ?? null) ? $settings['assignments'] : [];
         $assignments = [];
         foreach (LlmClient::features() as $feature) {
@@ -367,7 +416,18 @@ final class PlatformApi
         }
         $multimodalAssignment = trim((string) ($settings['multimodalAssignment'] ?? ''));
         if ($multimodalAssignment !== '' && (!isset($multimodalIds[$multimodalAssignment]) || empty($multimodalIds[$multimodalAssignment]['enabled']))) throw new RuntimeException('The selected multimodal profile is missing or disabled.');
-        return ['configurations' => $configurations, 'assignments' => $assignments, 'multimodalConfigurations' => $multimodalConfigurations, 'multimodalAssignment' => $multimodalAssignment !== '' ? $multimodalAssignment : null];
+        $visionAssignment = trim((string) ($settings['visionEmbeddingAssignment'] ?? ''));
+        if ($visionAssignment !== '' && (!isset($visionIds[$visionAssignment]) || empty($visionIds[$visionAssignment]['enabled']))) throw new RuntimeException('The selected vision embedding profile is missing or disabled.');
+        return ['configurations' => $configurations, 'assignments' => $assignments, 'multimodalConfigurations' => $multimodalConfigurations, 'multimodalAssignment' => $multimodalAssignment !== '' ? $multimodalAssignment : null, 'visionEmbeddingConfigurations' => $visionConfigurations, 'visionEmbeddingAssignment' => $visionAssignment !== '' ? $visionAssignment : null];
+    }
+
+    private function containsCredentialField(array $value): bool
+    {
+        foreach ($value as $key => $item) {
+            if (preg_match('/(?:api.?key|secret|token|password|credential|authorization)/i', (string) $key) === 1) return true;
+            if (is_array($item) && $this->containsCredentialField($item)) return true;
+        }
+        return false;
     }
 
     public function discoverPlatformLlmModels(array $payload): array

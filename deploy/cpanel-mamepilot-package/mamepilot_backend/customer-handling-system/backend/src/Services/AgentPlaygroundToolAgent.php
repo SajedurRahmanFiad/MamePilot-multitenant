@@ -250,7 +250,7 @@ final class AgentPlaygroundToolAgent
         $limits['maxToolCalls'] = min(50, max(self::MAX_TOOL_CALLS, (int) ($limits['maxToolCalls'] ?? self::MAX_TOOL_CALLS)));
         $limits['maxTotalTokens'] = min(200000, max(64000, (int) ($limits['maxTotalTokens'] ?? 64000)));
         $limits['timeoutSeconds'] = 150;
-        $tools = self::toolDefinitions($tenantId, $sharedTools, $executionMode, $isPlaygroundConversation);
+        $tools = self::toolDefinitions($tenantId, $sharedTools, $executionMode, $isPlaygroundConversation, $attachmentIds);
         $allowedAttachments = array_fill_keys(array_values(array_filter($attachmentIds, 'is_string')), true);
         $media = $allowedAttachments ? AgentToolExecutor::attachmentMedia($tenantId, $conversationId, array_keys($allowedAttachments)) : [];
         $attachmentSupplement = '';
@@ -518,6 +518,7 @@ final class AgentPlaygroundToolAgent
             if ($text !== '') $messages[] = ['role' => $message['role'], 'content' => mb_substr($text, 0, 3000)];
         }
         $currentText = trim($question) !== '' ? mb_substr($question, 0, 16000) : 'The customer shared the attached file(s) without additional text.';
+        if ($attachmentIds) $currentText .= "\n\nOriginal customer attachment IDs available for Product Lookup: " . implode(', ', array_slice($attachmentIds, 0, 10)) . '. Pass the exact ID in image_url for image or hybrid search.';
         if ($attachmentSupplement !== '') $currentText .= "\n\n" . $attachmentSupplement;
         if ($media !== []) {
             $content = [['type' => 'text', 'text' => $currentText]];
@@ -599,7 +600,7 @@ final class AgentPlaygroundToolAgent
         return $instructions;
     }
 
-    private static function toolDefinitions(string $tenantId, array $sharedTools, string $executionMode = 'playground', bool $isPlaygroundConversation = true): array
+    private static function toolDefinitions(string $tenantId, array $sharedTools, string $executionMode = 'playground', bool $isPlaygroundConversation = true, array $attachmentIds = []): array
     {
         AgentToolExecutor::ensureCatalog($tenantId);
         $defaults = [];
@@ -619,10 +620,10 @@ final class AgentPlaygroundToolAgent
                 $parameters['properties'] = (array) ($parameters['properties'] ?? []);
                 $parameters['properties']['query'] = [
                     'type' => 'string',
-                    'minLength' => 1,
-                    'description' => 'Required: concise description of the requested product or the item/problem shown in an attachment. Use the customer’s actual request as the search phrase; do not omit it. For an explicit general catalog browse request, use a phrase such as “show all products”.',
+                    'description' => 'Text requirements or catalog description. Required for text and hybrid searches; omit for image-only search.',
                 ];
-                $parameters['required'] = array_values(array_unique(array_merge((array) ($parameters['required'] ?? []), ['query'])));
+                $parameters['properties']['image_url']['description'] = 'Original customer attachment ID. Available current-turn IDs: ' . implode(', ', array_slice($attachmentIds, 0, 10));
+                $parameters['required'] = array_values(array_unique(array_merge((array) ($parameters['required'] ?? []), $attachmentIds ? [] : ['query'])));
             }
             $tools[] = [
                 'name' => $name,

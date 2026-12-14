@@ -1831,11 +1831,27 @@ export interface MultimodalLlmConfiguration extends LlmConfiguration {
   maxTokens?: number;
 }
 
+export interface VisionEmbeddingConfiguration {
+  id: string;
+  label: string;
+  provider: string;
+  model: string;
+  apiKey: string;
+  hasApiKey?: boolean;
+  baseUrl: string;
+  dimensions: number | null;
+  taskType: string;
+  enabled: boolean;
+  additionalConfig: Record<string, unknown>;
+}
+
 export interface LlmSettings {
   configurations: LlmConfiguration[];
   assignments: Record<LlmFeatureKey, string | null>;
   multimodalConfigurations: MultimodalLlmConfiguration[];
   multimodalAssignment: string | null;
+  visionEmbeddingConfigurations?: VisionEmbeddingConfiguration[];
+  visionEmbeddingAssignment?: string | null;
 }
 
 export type LeadStatus = 'new' | 'active' | 'needs_reply' | 'qualified' | 'high_intent' | 'order_pending' | 'confirmed' | 'converted' | 'lost' | 'paused';

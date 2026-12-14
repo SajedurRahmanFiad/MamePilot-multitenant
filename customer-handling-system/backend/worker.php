@@ -69,6 +69,15 @@ do {
         if ($synced > 0) echo '[' . date('c') . "] synchronized $synced channel messages\n";
     }
 
+    if ($tenantId !== null) {
+        try {
+            $indexed = VisionEmbeddingService::processPending((string) $tenantId, 5);
+            if ($indexed > 0) echo '[' . date('c') . "] processed $indexed product image embedding jobs\n";
+        } catch (Throwable $e) {
+            echo '[' . date('c') . "] product image indexing worker error: " . mb_substr($e->getMessage(), 0, 180) . "\n";
+        }
+    }
+
     if (!$daemon || $claimed > 0) echo '[' . date('c') . "] worker tick done ($claimed jobs)\n";
     if ($daemon && $claimed === 0) sleep(1);
 } while ($daemon);

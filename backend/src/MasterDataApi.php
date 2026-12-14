@@ -1685,6 +1685,8 @@ final class MasterDataApi extends BaseService
         $name = trim((string) ($params['name'] ?? ''));
         $slug = $this->generateProductSlug($params['slug'] ?? null, $name);
         $sku = $this->normalizeProductSku($params['sku'] ?? null);
+        $productImage = $this->normalizeUploadedFileValue($params['image'] ?? null, 'product-images', isset($params['imageName']) ? trim((string) $params['imageName']) : null);
+        $productGallery = array_values(array_filter(array_map(fn($image) => $this->normalizeUploadedFileValue(is_string($image) ? $image : null, 'product-images'), (array) ($params['gallery'] ?? []))));
         $this->database->execute(
             'INSERT INTO products (id, name, slug, sku, image, description, gallery, category, unit_id, sale_price, purchase_price, stock, dynamic_pricing, sofa_cover_pricing, manufacturer, batch_lot_number, expiry_date, recommended_dose_sequence, notes, created_by, created_at, updated_at)
              VALUES (:id, :name, :slug, :sku, :image, :description, :gallery, :category, :unit_id, :sale_price, :purchase_price, :stock, :dynamic_pricing, :sofa_cover_pricing, :manufacturer, :batch_lot_number, :expiry_date, :recommended_dose_sequence, :notes, :created_by, :created_at, :updated_at)',
@@ -1693,9 +1695,9 @@ final class MasterDataApi extends BaseService
                 ':name' => $name,
                 ':slug' => $slug,
                 ':sku' => $sku,
-                ':image' => $this->normalizeUploadedFileValue($params['image'] ?? null, 'product-images', isset($params['imageName']) ? trim((string) $params['imageName']) : null),
+                ':image' => $productImage,
                 ':description' => $this->nullableString($params['description'] ?? null),
-                ':gallery' => json_encode(array_values(array_filter(array_map(fn($image) => $this->normalizeUploadedFileValue(is_string($image) ? $image : null, 'product-images'), (array) ($params['gallery'] ?? [])))), JSON_UNESCAPED_SLASHES),
+                ':gallery' => json_encode($productGallery, JSON_UNESCAPED_SLASHES),
                 ':category' => $this->nullableString($params['category'] ?? null),
                 ':unit_id' => $this->nullableString($params['unitId'] ?? null),
                 ':sale_price' => $this->formatMoney($params['salePrice'] ?? 0),
@@ -1713,6 +1715,7 @@ final class MasterDataApi extends BaseService
                 ':updated_at' => $this->database->nowUtc(),
             ]
         );
+        $this->queueProductImageIndexing($id, (string) $productImage, $productGallery, true);
         $this->syncLowStockNotification($id);
 
         return $this->fetchProductById(['id' => $id]) ?? throw new RuntimeException('Failed to create product.');
@@ -1774,7 +1777,7 @@ final class MasterDataApi extends BaseService
         $payload = [];
 
         $existing = $this->database->fetchOne(
-            'SELECT id, name FROM products WHERE id = :id AND deleted_at IS NULL LIMIT 1',
+            'SELECT id, name, image, gallery FROM products WHERE id = :id AND deleted_at IS NULL LIMIT 1',
             [':id' => $id]
         );
         if ($existing === null) {
@@ -1834,6 +1837,11 @@ final class MasterDataApi extends BaseService
         }
 
         $this->touchUpdate('products', $id, $payload);
+        if (array_key_exists('image', $updates) || array_key_exists('gallery', $updates)) {
+            $nextImage = array_key_exists('image', $updates) ? (string) ($payload['image'] ?? '') : (string) ($existing['image'] ?? '');
+            $nextGallery = array_key_exists('gallery', $updates) ? (array) (json_decode((string) ($payload['gallery'] ?? '[]'), true) ?: []) : (array) (json_decode((string) ($existing['gallery'] ?? '[]'), true) ?: []);
+            $this->queueProductImageIndexing($id, $nextImage, $nextGallery, false);
+        }
         if (array_key_exists('stock', $updates) || array_key_exists('name', $updates)) {
             $this->syncLowStockNotification($id);
         }
@@ -1848,8 +1856,40 @@ final class MasterDataApi extends BaseService
             throw new RuntimeException('This product is used by inventory-bearing orders or bills and cannot be deleted. Keep it for history and create a replacement product if needed.');
         }
         $this->softDelete('products', $id);
+        try { $this->database->execute("UPDATE product_image_embeddings SET status = 'deleted', updated_at = :now WHERE product_id = :product", [':now' => $this->database->nowUtc(), ':product' => $id]); } catch (Throwable) { /* Migration may be pending during an upgrade. */ }
         $this->syncLowStockNotification($id);
         return ['success' => true];
+    }
+
+    private function queueProductImageIndexing(string $productId, string $mainImage, array $gallery, bool $newProduct): void
+    {
+        $tenantId = (string) (TenantContext::tenantId() ?? '');
+        if ($tenantId === '') return;
+        $images = [];
+        $main = trim($mainImage);
+        if ($main !== '') $images['main'] = $main;
+        foreach (array_values($gallery) as $url) if (is_string($url) && trim($url) !== '') $images['gallery:' . substr(hash('sha256', trim($url)), 0, 64)] = trim($url);
+        $now = $this->database->nowUtc();
+        try {
+            foreach ($images as $key => $url) {
+                $this->database->execute(
+                    "INSERT INTO product_image_embeddings (tenant_id, product_id, image_key, image_url, content_hash, status, attempts, updated_at, created_at)
+                     VALUES (:tenant, :product, :image_key, :url, :hash, 'pending', 0, :now_updated, :now_created)
+                     ON DUPLICATE KEY UPDATE content_hash = IF(image_url = VALUES(image_url), content_hash, VALUES(content_hash)), attempts = IF(image_url = VALUES(image_url) AND status NOT IN ('failed','deleted'), attempts, 0), status = IF(image_url = VALUES(image_url) AND status IN ('indexed','processing'), status, 'pending'), image_url = VALUES(image_url), last_error = NULL, updated_at = VALUES(updated_at)",
+                    [':tenant' => $tenantId, ':product' => $productId, ':image_key' => $key, ':url' => $url, ':hash' => hash('sha256', $url), ':now_updated' => $now, ':now_created' => $now]
+                );
+            }
+            if (!$newProduct) {
+                $keep = array_keys($images);
+                if ($keep === []) $this->database->execute("UPDATE product_image_embeddings SET status = 'deleted', updated_at = :now WHERE product_id = :product", [':now' => $now, ':product' => $productId]);
+                else {
+                    $marks = [];
+                    $bindings = [':now' => $now, ':product' => $productId];
+                    foreach ($keep as $index => $key) { $mark = ':k' . $index; $marks[] = $mark; $bindings[$mark] = $key; }
+                    $this->database->execute("UPDATE product_image_embeddings SET status = 'deleted', updated_at = :now WHERE product_id = :product AND image_key NOT IN (" . implode(',', $marks) . ')', $bindings);
+                }
+            }
+        } catch (Throwable) { /* Saving catalog data must remain available if indexing is not installed yet. */ }
     }
 
     /** @return array<int, string> */

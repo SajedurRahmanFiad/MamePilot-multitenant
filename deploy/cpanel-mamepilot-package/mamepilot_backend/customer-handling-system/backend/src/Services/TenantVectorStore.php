@@ -105,6 +105,69 @@ final class TenantVectorStore
         return self::searchCollection($tenantId, 'products', $query, $limit);
     }
 
+    public static function upsertProductImage(string $tenantId, string $productId, string $imageKey, string $imageUrl, string $profileId, array $vector): void
+    {
+        $dimensions = count($vector);
+        if ($dimensions < 1) throw new RuntimeException('Vision embedding returned an empty vector.');
+        foreach ($vector as $value) if (!is_numeric($value) || !is_finite((float) $value)) throw new RuntimeException('Vision embedding returned an invalid vector value.');
+        $collection = self::imageCollection($profileId, $dimensions);
+        self::ensureDimensionCollection($collection, $dimensions);
+        $key = $productId . ':' . $imageKey;
+        self::request('PUT', '/collections/' . $collection . '/points?wait=true', ['points' => [[
+            'id' => self::pointId($tenantId, 'product-images-' . $profileId, $key),
+            'vector' => array_values(array_map('floatval', $vector)),
+            'payload' => ['tenantId' => $tenantId, 'productId' => $productId, 'imageKey' => $imageKey, 'imageUrl' => $imageUrl, 'profileId' => $profileId, 'dimensions' => $dimensions],
+        ]]]);
+    }
+
+    public static function searchProductImages(string $tenantId, string $profileId, array $vector, int $limit = 30): array
+    {
+        $dimensions = count($vector);
+        if ($dimensions < 1) return [];
+        $collection = self::imageCollection($profileId, $dimensions);
+        self::ensureDimensionCollection($collection, $dimensions);
+        $response = self::request('POST', '/collections/' . $collection . '/points/query', [
+            'query' => array_values(array_map('floatval', $vector)), 'limit' => max(1, min(100, $limit)), 'with_payload' => true,
+            'filter' => ['must' => [['key' => 'tenantId', 'match' => ['value' => $tenantId]]]],
+        ]);
+        return array_values(array_map(static function (array $point): array {
+            $payload = (array) ($point['payload'] ?? []);
+            return ['productId' => (string) ($payload['productId'] ?? ''), 'imageKey' => (string) ($payload['imageKey'] ?? ''), 'score' => (float) ($point['score'] ?? 0)];
+        }, array_filter((array) ($response['result']['points'] ?? []), 'is_array')));
+    }
+
+    public static function deleteProductImage(string $tenantId, string $productId, string $imageKey, string $profileId, int $dimensions): void
+    {
+        if ($dimensions < 1) return;
+        $collection = self::imageCollection($profileId, $dimensions);
+        self::request('POST', '/collections/' . $collection . '/points/delete?wait=true', ['points' => [self::pointId($tenantId, 'product-images-' . $profileId, $productId . ':' . $imageKey)]], [404]);
+    }
+
+    public static function findProductImageVector(string $tenantId, string $productId, string $imageKey, string $profileId, int $dimensions): ?array
+    {
+        $collection = self::imageCollection($profileId, $dimensions);
+        $response = self::request('POST', '/collections/' . $collection . '/points', ['ids' => [self::pointId($tenantId, 'product-images-' . $profileId, $productId . ':' . $imageKey)], 'with_vector' => true], [404]);
+        if (($response['_status'] ?? 0) === 404) return null;
+        $vector = $response['result'][0]['vector'] ?? null;
+        return is_array($vector) && count($vector) === $dimensions ? array_values(array_map('floatval', $vector)) : null;
+    }
+
+    private static function imageCollection(string $profileId, int $dimensions): string
+    {
+        return 'ch_product_images_' . substr(hash('sha256', $profileId), 0, 16) . '_' . $dimensions;
+    }
+
+    private static function ensureDimensionCollection(string $collection, int $dimensions): void
+    {
+        $response = self::request('GET', '/collections/' . $collection, null, [404]);
+        if (($response['_status'] ?? 0) !== 404) {
+            $size = (int) ($response['result']['config']['params']['vectors']['size'] ?? 0);
+            if ($size !== $dimensions) throw new RuntimeException('Vision vector collection dimension mismatch.');
+            return;
+        }
+        self::request('PUT', '/collections/' . $collection, ['vectors' => ['size' => $dimensions, 'distance' => 'Cosine']], [409]);
+    }
+
     private static function searchCollection(string $tenantId, string $scope, string $query, int $limit): array
     {
         $collection = self::collectionName($tenantId, $scope);

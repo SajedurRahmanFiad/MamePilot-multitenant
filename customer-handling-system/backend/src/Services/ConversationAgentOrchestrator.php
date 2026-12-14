@@ -107,7 +107,15 @@ final class ConversationAgentOrchestrator
             $agent = $dispatchTask['specialistId'] ?? '';
             $taskInput = (array) ($dispatchTask['input'] ?? []);
             $task = ['agent' => $agent, 'taskId' => (string) ($dispatchTask['taskId'] ?? ''), 'task' => (string) ($dispatchTask['task'] ?? ''), 'context' => (string) ($dispatchTask['context'] ?? '')];
-            if ($agent === 'product_discovery') $plans[] = $task + ['tool' => 'search_products', 'input' => ['query' => (string) ($taskInput['query'] ?? $dispatchTask['task'])]];
+            if ($agent === 'product_discovery') {
+                $imageReference = (string) ($knownAttachmentIds[0] ?? '');
+                $productQuery = trim($text) !== '' ? (string) ($taskInput['query'] ?? $text) : '';
+                $searchMode = $imageReference !== '' ? (trim($text) !== '' ? 'hybrid' : 'image') : 'text';
+                $productInput = ['search_mode' => $searchMode];
+                if ($productQuery !== '') $productInput['query'] = $productQuery;
+                if ($imageReference !== '') $productInput['image_url'] = $imageReference;
+                $plans[] = $task + ['tool' => 'search_products', 'input' => $productInput];
+            }
             elseif ($agent === 'business_knowledge') $plans[] = $task + ['tool' => 'search_business_knowledge', 'input' => ['query' => $taskInput['query'] ?? (string) $dispatchTask['task']]];
             elseif ($agent === 'customer_orders') {
                 $identityInput = is_string($taskInput['phone'] ?? null) && trim($taskInput['phone']) !== '' ? ['phone' => trim($taskInput['phone'])] : [];

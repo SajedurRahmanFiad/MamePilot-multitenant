@@ -7,24 +7,36 @@ final class AgentIntelligentToolService
     private const MAX_CANDIDATES = 60;
     private const MAX_RESULTS = 3;
 
-    public static function discoverProducts(string $tenantId, string $query, string $runId, ?callable $onActivity = null): array
+    public static function discoverProducts(string $tenantId, string $query, string $runId, ?callable $onActivity = null, string $imageReference = '', string $searchMode = 'text', string $conversationId = ''): array
     {
-        $retrieval = AgentToolExecutor::discoveryProductCandidates($tenantId, $query);
-        if (($retrieval['searchMode'] ?? '') === 'browse' || trim($query) === '') return $retrieval;
+        $searchMode = in_array($searchMode, ['text', 'image', 'hybrid'], true) ? $searchMode : 'text';
+        $query = trim($query);
+        $retrieval = $query !== '' ? AgentToolExecutor::discoveryProductCandidates($tenantId, $query) : ['matches' => [], 'products' => [], 'candidate_products' => []];
+        if (($retrieval['searchMode'] ?? '') === 'browse' || ($query === '' && $searchMode === 'text')) return $retrieval;
         $products = MamePilotService::catalogueProducts($tenantId);
         if ($products === []) return ['matches' => [], 'product_ids' => [], 'products' => [], 'candidateCount' => 0, 'rankedBy' => null];
         $settings = AgentRegistry::get('product_discovery')['settings'] ?? [];
         $candidateLimit = max(1, min(self::MAX_CANDIDATES, (int) ($settings['maxCandidates'] ?? self::MAX_CANDIDATES)));
-        try {
+        $rankedCandidates = [];
+        $textCandidates = [];
+        $textRetrievalFailed = false;
+        if ($searchMode !== 'image' && $query !== '') try {
             TenantVectorStore::syncTenantProducts($tenantId, $products);
-            $vectorCandidates = TenantVectorStore::searchProductCatalog($tenantId, $query, $candidateLimit);
+            $textCandidates = TenantVectorStore::searchProductCatalog($tenantId, $query, $candidateLimit);
         } catch (Throwable $error) {
+            $textRetrievalFailed = true;
             if ($onActivity) $onActivity([
                 'type' => 'activity', 'stage' => 'tool_fallback', 'status' => 'fallback',
                 'agentId' => 'primary_conversation_agent', 'toolName' => 'search_products',
                 'message' => 'Semantic catalog retrieval was unavailable; using tenant-scoped catalog search results.',
                 'error' => mb_substr($error->getMessage(), 0, 180),
             ]);
+            foreach ((array) ($retrieval['candidate_products'] ?? []) as $index => $candidate) {
+                $productId = (string) ($candidate['productId'] ?? $candidate['id'] ?? '');
+                if ($productId !== '') $rankedCandidates[$productId] = 1 / ($index + 1);
+            }
+        }
+        if ($textRetrievalFailed && $searchMode === 'text') {
             $matches = array_slice((array) ($retrieval['matches'] ?? []), 0, self::MAX_RESULTS);
             $ids = array_values(array_filter(array_map(static fn(array $match): string => (string) ($match['productId'] ?? ''), $matches)));
             return [
@@ -36,6 +48,30 @@ final class AgentIntelligentToolService
                 'scoreMeaning' => 'Database catalog search fallback; scores are lexical relevance estimates.',
             ];
         }
+        foreach ($textCandidates as $index => $candidate) {
+            $id = preg_replace('/^product:/', '', (string) ($candidate['id'] ?? '')) ?? '';
+            if ($id !== '') $rankedCandidates[$id] = ($rankedCandidates[$id] ?? 0) + 1 / ($index + 1);
+        }
+        if ($searchMode !== 'text' && $imageReference !== '' && $conversationId !== '') try {
+            $media = AgentToolExecutor::attachmentMedia($tenantId, $conversationId, [$imageReference]);
+            $image = $media[0] ?? null;
+            if (!is_array($image) || !str_starts_with(strtolower((string) ($image['mimeType'] ?? '')), 'image/')) throw new RuntimeException('The selected customer image is unavailable or is not an image.');
+            $profile = VisionEmbeddingService::profile();
+            $imageVector = VisionEmbeddingService::embedImage((string) $image['bytes'], (string) $image['mimeType'], $profile);
+            $profileKey = VisionEmbeddingService::profileKey($profile);
+            $visual = TenantVectorStore::searchProductImages($tenantId, $profileKey, $imageVector, $candidateLimit);
+            $visual = VisionEmbeddingService::filterIndexedProductImages($tenantId, $visual, $profileKey);
+            foreach ($visual as $index => $candidate) {
+                $id = (string) ($candidate['productId'] ?? '');
+                if ($id !== '') $rankedCandidates[$id] = ($rankedCandidates[$id] ?? 0) + 1 / ($index + 1);
+            }
+        } catch (Throwable $error) {
+            if ($searchMode === 'image' && $query === '') throw new RuntimeException('Visual product search is currently unavailable. Please retry later.', 0, $error);
+            if ($onActivity) $onActivity(['type' => 'activity', 'stage' => 'tool_fallback', 'status' => 'fallback', 'agentId' => 'primary_conversation_agent', 'toolName' => 'search_products', 'message' => 'Visual catalog retrieval was unavailable; continuing with text search.', 'error' => 'visual_search_unavailable']);
+        }
+        arsort($rankedCandidates);
+        $vectorCandidates = [];
+        foreach (array_slice($rankedCandidates, 0, $candidateLimit, true) as $id => $score) $vectorCandidates[] = ['id' => 'product:' . $id, 'score' => min(1, (float) $score / 2)];
         $rowsById = [];
         foreach ($products as $product) $rowsById[(string) $product['id']] = $product;
         $candidates = [];
@@ -86,7 +122,7 @@ final class AgentIntelligentToolService
                 $tenantId,
                 'search_products',
                 'product_discovery',
-                (string) AgentTrace::redact($query),
+                (string) AgentTrace::redact($query !== '' ? $query : 'Find visually similar products to the supplied customer image.'),
                 $candidates,
                 $schema,
                 $runId,

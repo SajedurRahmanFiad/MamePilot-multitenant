@@ -304,6 +304,26 @@ CREATE TABLE IF NOT EXISTS products (
   CONSTRAINT fk_products_unit_id FOREIGN KEY (unit_id) REFERENCES units (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS product_image_embeddings (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  tenant_id VARCHAR(64) NOT NULL,
+  product_id VARCHAR(64) NOT NULL,
+  image_key VARCHAR(160) NOT NULL,
+  image_url VARCHAR(2000) NOT NULL,
+  content_hash CHAR(64) NOT NULL,
+  profile_id VARCHAR(64) NULL,
+  embedding_dimensions INT UNSIGNED NULL,
+  status ENUM('pending','processing','indexed','failed','deleted') NOT NULL DEFAULT 'pending',
+  attempts INT UNSIGNED NOT NULL DEFAULT 0,
+  last_error VARCHAR(500) NULL,
+  updated_at DATETIME NOT NULL,
+  created_at DATETIME NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_product_image_embeddings_source (product_id, image_key),
+  KEY idx_product_image_embeddings_worker (status, updated_at),
+  KEY idx_product_image_embeddings_tenant_product (tenant_id, product_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CALL sp_add_col('units', 'is_fraction', 'TINYINT(1) NOT NULL DEFAULT 0');
 
 CALL sp_add_col('products', 'slug', 'VARCHAR(255) NULL');
@@ -5222,6 +5242,27 @@ CALL sp_add_col('messenger_settings', 'instagram_subscribed', 'TINYINT(1) NOT NU
 CALL sp_add_col('messenger_contacts', 'channel', 'ENUM(''messenger'',''instagram'') NOT NULL DEFAULT ''messenger'' AFTER psid');
 CALL sp_drop_idx('messenger_contacts', 'uq_messenger_contacts_psid');
 CALL sp_create_unique_idx('messenger_contacts', 'uq_messenger_contacts_channel_psid', 'channel, psid');
+
+-- Migration: 2026-12-15_visual_product_embeddings.sql
+CREATE TABLE IF NOT EXISTS product_image_embeddings (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  tenant_id VARCHAR(64) NOT NULL,
+  product_id VARCHAR(64) NOT NULL,
+  image_key VARCHAR(160) NOT NULL,
+  image_url VARCHAR(2000) NOT NULL,
+  content_hash CHAR(64) NOT NULL,
+  profile_id VARCHAR(64) NULL,
+  embedding_dimensions INT UNSIGNED NULL,
+  status ENUM('pending','processing','indexed','failed','deleted') NOT NULL DEFAULT 'pending',
+  attempts INT UNSIGNED NOT NULL DEFAULT 0,
+  last_error VARCHAR(500) NULL,
+  updated_at DATETIME NOT NULL,
+  created_at DATETIME NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_product_image_embeddings_source (product_id, image_key),
+  KEY idx_product_image_embeddings_worker (status, updated_at),
+  KEY idx_product_image_embeddings_tenant_product (tenant_id, product_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 DROP VIEW IF EXISTS orders_with_customer_creator;
 

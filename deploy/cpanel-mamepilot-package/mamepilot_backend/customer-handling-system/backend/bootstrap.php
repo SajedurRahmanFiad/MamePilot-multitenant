@@ -36,6 +36,7 @@ require_once __DIR__ . '/src/Services/LLM/OpenAICompatibleProvider.php';
 require_once __DIR__ . '/src/Services/LLM/AnthropicProvider.php';
 require_once __DIR__ . '/src/Services/LLM/LLMFactory.php';
 require_once __DIR__ . '/src/Services/TenantVectorStore.php';
+require_once __DIR__ . '/src/Services/VisionEmbeddingService.php';
 require_once __DIR__ . '/src/Services/KnowledgeService.php';
 require_once __DIR__ . '/src/Services/PromptBuilder.php';
 require_once __DIR__ . '/src/Services/ModerationService.php';
