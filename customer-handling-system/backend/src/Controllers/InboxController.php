@@ -351,6 +351,42 @@ final class InboxController
         Response::json(self::profileResponse($tenantId, (string) $resolved['customer']['id'], (array) $result['profile']));
     }
 
+    /** Recent orders for the conversation sidebar, with their live MamePilot status. */
+    public static function orders(Request $req): void
+    {
+        $ctx = $req->auth;
+        $tenantId = $ctx->requireTenantId($req);
+        $resolved = self::resolveProfileConversation($tenantId, $req);
+        if (!$resolved) {
+            Response::json(['orders' => []]);
+        }
+
+        $rows = Database::fetchAll(
+            'SELECT id, order_number, external_order_id, status, ordered_at FROM customer_orders
+             WHERE tenant_id = :t AND customer_id = :c
+             ORDER BY ordered_at DESC, created_at DESC LIMIT 6',
+            ['t' => $tenantId, 'c' => (string) $resolved['customer']['id']]
+        );
+        $orders = [];
+        foreach ($rows as $row) {
+            $snapshot = MamePilotService::orderActivitySnapshot($tenantId, (string) $row['id']);
+            $rootId = trim((string) ($snapshot['root_order_id'] ?? ''));
+            $status = trim((string) ($snapshot['status'] ?? ''));
+            if ($status === '') $status = trim((string) ($row['status'] ?? ''));
+            $number = trim((string) ($snapshot['root_order_number'] ?? ''));
+            if ($number === '') $number = trim((string) ($snapshot['order_number'] ?? ''));
+            if ($number === '') $number = trim((string) ($row['order_number'] ?? '')) ?: trim((string) ($row['external_order_id'] ?? ''));
+            $orders[] = [
+                'id' => (string) $row['id'],
+                'orderNumber' => $number,
+                'status' => $status,
+                'url' => $rootId !== '' ? '/#/orders/' . rawurlencode($rootId) : null,
+                'orderedAt' => (string) ($row['ordered_at'] ?? ''),
+            ];
+        }
+        Response::json(['orders' => $orders]);
+    }
+
     private static function resolveProfileConversation(string $tenantId, Request $req): ?array
     {
         $channel = (string) $req->q('channel', '');
@@ -375,10 +411,17 @@ final class InboxController
     private static function profileResponse(string $tenantId, string $customerId, array $profile): array
     {
         $lastOrder = Database::fetchOne(
-            'SELECT external_order_id FROM customer_orders WHERE tenant_id = :t AND customer_id = :c AND external_order_id IS NOT NULL ORDER BY ordered_at DESC LIMIT 1',
+            'SELECT id, external_order_id FROM customer_orders WHERE tenant_id = :t AND customer_id = :c AND external_order_id IS NOT NULL ORDER BY ordered_at DESC LIMIT 1',
             ['t' => $tenantId, 'c' => $customerId]
         );
         $externalOrderId = trim((string) ($lastOrder['external_order_id'] ?? ''));
+        $lastOrderUrl = null;
+        if ($lastOrder) {
+            $snapshot = MamePilotService::orderActivitySnapshot($tenantId, (string) $lastOrder['id']);
+            $rootId = trim((string) ($snapshot['root_order_id'] ?? ''));
+            if ($rootId === '') $rootId = $externalOrderId;
+            if ($rootId !== '') $lastOrderUrl = '/#/orders/' . rawurlencode($rootId);
+        }
         return [
             'profile' => [
                 'name' => (string) ($profile['name'] ?? ''),
@@ -387,7 +430,7 @@ final class InboxController
                 'interested_products' => array_values((array) ($profile['interested_products'] ?? [])),
                 'profile_summary' => (string) ($profile['profile_summary'] ?? ''),
             ],
-            'lastOrderUrl' => $externalOrderId !== '' ? '/#/orders/' . rawurlencode($externalOrderId) : null,
+            'lastOrderUrl' => $lastOrderUrl,
         ];
     }
 

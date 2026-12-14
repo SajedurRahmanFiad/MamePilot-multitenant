@@ -445,6 +445,7 @@ final class MamePilotService
         return [
             'order_id' => (string) $order['id'],
             'order_number' => $orderNumber !== '' ? $orderNumber : (string) ($order['external_order_id'] ?? ''),
+            'root_order_number' => trim((string) ($root['orderNumber'] ?? '')),
             'root_order_id' => $root !== null ? (string) $root['id'] : $rootOrderId,
             'status' => $rootStatus !== '' ? $rootStatus : trim((string) ($order['status'] ?? '')),
             'history' => is_array($root['history'] ?? null) ? $root['history'] : [],

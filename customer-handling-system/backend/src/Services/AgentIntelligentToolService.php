@@ -322,7 +322,7 @@ final class AgentIntelligentToolService
 
     public static function summarizeConversation(string $tenantId, string $conversationId, string $focus, string $runId, ?callable $onActivity = null): array
     {
-        $conversation = Database::fetchOne('SELECT id, summary FROM conversations WHERE tenant_id = :t AND id = :c LIMIT 1', ['t' => $tenantId, 'c' => $conversationId]);
+        $conversation = Database::fetchOne('SELECT id, summary, profile_summary FROM conversations WHERE tenant_id = :t AND id = :c LIMIT 1', ['t' => $tenantId, 'c' => $conversationId]);
         if (!$conversation) throw new RuntimeException('Conversation not found.');
 
         $messages = Database::fetchAll(
@@ -340,16 +340,22 @@ final class AgentIntelligentToolService
         [$providers] = self::providersFor('summarize_conversation');
         $schema = [
             'type' => 'object',
-            'properties' => ['summary' => ['type' => 'string']],
+            'properties' => [
+                'summary' => ['type' => 'string'],
+                'note' => ['type' => 'string', 'description' => 'Short staff-facing special note, or an empty string when nothing significant should be recorded.'],
+            ],
             'required' => ['summary'],
             'additionalProperties' => false,
         ];
-        $instruction = 'Summarize the entire conversation for customer-handling staff. Preserve key facts, requests, decisions, unresolved issues, customer profile details, order intent, and handoff needs. Use concise plain text and do not invent facts.';
+        $instruction = 'Summarize the entire conversation for customer-handling staff. Preserve key facts, requests, decisions, unresolved issues, customer profile details, order intent, and handoff needs. Use concise plain text and do not invent facts.'
+            . ' Also return note: a one or two sentence special note for staff, only when the conversation reveals something significant to remember (a durable preference, constraint, commitment, or unresolved issue).'
+            . ' Return an empty string when nothing significant should be recorded, and never repeat a fact already present in the existing special note.';
         if (trim($focus) !== '') $instruction .= ' Special focus: ' . mb_substr(trim($focus), 0, 300);
         $request = [
             ['role' => 'system', 'content' => $instruction],
             ['role' => 'user', 'content' => json_encode([
                 'existingSummary' => (string) ($conversation['summary'] ?? ''),
+                'existingSpecialNote' => (string) ($conversation['profile_summary'] ?? ''),
                 'messages' => $history,
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)],
         ];
@@ -373,6 +379,8 @@ final class AgentIntelligentToolService
                 );
                 $summary = trim((string) ($result['output']['summary'] ?? ''));
                 if ($summary === '') throw new RuntimeException('Summarization model returned an empty summary.');
+                $note = trim((string) ($result['output']['note'] ?? ''));
+                if ($note !== '') self::appendSpecialNote($tenantId, $conversationId, $note);
                 return [
                     'summary' => mb_substr($summary, 0, 6000),
                     'model' => (string) ($result['completion']['model'] ?? $candidate['modelId']),
@@ -383,6 +391,29 @@ final class AgentIntelligentToolService
             }
         }
         throw new RuntimeException('The assigned summarize_conversation model could not summarize the conversation.', 0, $lastError);
+    }
+
+    /**
+     * Append a significant staff note to the conversation profile shown as the
+     * inbox sidebar Special note. Nothing is written when the note is blank or
+     * already present, so an ordinary summarization leaves the field unchanged.
+     */
+    private static function appendSpecialNote(string $tenantId, string $conversationId, string $note): void
+    {
+        $note = trim((string) preg_replace('/\s+/u', ' ', $note));
+        if ($note === '') return;
+        $current = trim((string) (Database::scalar(
+            'SELECT profile_summary FROM conversations WHERE tenant_id = :t AND id = :c LIMIT 1',
+            ['t' => $tenantId, 'c' => $conversationId]
+        ) ?? ''));
+        if ($current !== '' && mb_stripos($current, $note) !== false) return;
+        $combined = $current === '' ? $note : $current . "\n" . $note;
+        Database::update(
+            'conversations',
+            ['profile_summary' => mb_substr($combined, 0, 2000)],
+            'id = :id AND tenant_id = :t',
+            ['id' => $conversationId, 't' => $tenantId]
+        );
     }
 
     public static function providersFor(string $toolName): array

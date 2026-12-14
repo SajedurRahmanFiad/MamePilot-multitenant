@@ -96,6 +96,7 @@ return function (Router $r): void {
     $r->post('/inbox/conversations/{id}/ai-control', [InboxController::class, 'aiControl']);
     $r->get('/inbox/profile', [InboxController::class, 'profile']);
     $r->patch('/inbox/profile', [InboxController::class, 'updateProfile']);
+    $r->get('/inbox/orders', [InboxController::class, 'orders']);
 
     // Tools
     $r->get('/tools', [ToolsController::class, 'list']);
