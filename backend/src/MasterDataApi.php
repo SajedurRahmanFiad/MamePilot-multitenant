@@ -4322,13 +4322,16 @@ $payload = [
             ],
         ];
         $sharedFraud = $this->centralSharedSetting('fraudChecker');
-        $settings['fraudChecker'] = $sharedFraud ?? ($this->isCentralTenantRequest()
+        $fraudSettings = $sharedFraud ?? ($this->isCentralTenantRequest()
             ? ['provider' => 'bdcourier', 'apiKey' => '', 'fraudspyApiKey' => '']
             : $settings['fraudChecker']);
+        $fraudSettings['apiKeyConfigured'] = trim((string) ($fraudSettings['apiKey'] ?? '')) !== '';
+        $fraudSettings['fraudspyApiKeyConfigured'] = trim((string) ($fraudSettings['fraudspyApiKey'] ?? '')) !== '';
         if ($this->isCentralTenantRequest()) {
-            $settings['fraudChecker']['apiKey'] = '';
-            $settings['fraudChecker']['fraudspyApiKey'] = '';
+            $fraudSettings['apiKey'] = '';
+            $fraudSettings['fraudspyApiKey'] = '';
         }
+        $settings['fraudChecker'] = $fraudSettings;
         return $settings;
     }
 

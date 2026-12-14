@@ -622,6 +622,8 @@ export interface FraudCheckerSettings {
   provider?: 'bdcourier' | 'fraudspy';
   apiKey: string;
   fraudspyApiKey?: string;
+  apiKeyConfigured?: boolean;
+  fraudspyApiKeyConfigured?: boolean;
 }
 
 export interface VoiceSurveySettings {

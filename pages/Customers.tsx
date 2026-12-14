@@ -84,11 +84,10 @@ const Customers: React.FC = () => {
   const canDeleteCustomers = can('customers.delete');
   const canUseFraudChecker = can('fraudChecker.check') && hasCapability('fraud_checker');
   const { data: courierSettings } = useCourierSettings();
-  const fraudCheckerConfigured = Boolean(
-    (courierSettings?.fraudChecker?.provider === 'fraudspy'
-      ? (courierSettings?.fraudChecker?.fraudspyApiKey || courierSettings?.fraudChecker?.apiKey)
-      : courierSettings?.fraudChecker?.apiKey)?.trim()
-  );
+  const fraudSettings = courierSettings?.fraudChecker;
+  const fraudCheckerConfigured = fraudSettings?.provider === 'fraudspy'
+    ? Boolean(fraudSettings.fraudspyApiKeyConfigured || fraudSettings.fraudspyApiKey?.trim() || fraudSettings.apiKeyConfigured || fraudSettings.apiKey?.trim())
+    : Boolean(fraudSettings?.apiKeyConfigured || fraudSettings?.apiKey?.trim());
   const fraudCheckMutation = useCheckFraudCourierHistory();
   const [calculatingCustomerId, setCalculatingCustomerId] = React.useState<string | null>(null);
   const [ratingOverrides, setRatingOverrides] = React.useState<Record<string, number>>({});

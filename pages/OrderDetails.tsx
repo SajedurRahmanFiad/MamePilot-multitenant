@@ -988,11 +988,10 @@ const OrderDetails: React.FC = () => {
   };
   
   const canUseFraudChecker = can('fraudChecker.check') && hasCapability('fraud_checker');
-  const isFraudCheckerConfigured = Boolean(
-    (courierSettings?.fraudChecker?.provider === 'fraudspy'
-      ? (courierSettings?.fraudChecker?.fraudspyApiKey || courierSettings?.fraudChecker?.apiKey)
-      : courierSettings?.fraudChecker?.apiKey)?.trim()
-  );
+  const fraudSettings = courierSettings?.fraudChecker;
+  const isFraudCheckerConfigured = fraudSettings?.provider === 'fraudspy'
+    ? Boolean(fraudSettings.fraudspyApiKeyConfigured || fraudSettings.fraudspyApiKey?.trim() || fraudSettings.apiKeyConfigured || fraudSettings.apiKey?.trim())
+    : Boolean(fraudSettings?.apiKeyConfigured || fraudSettings?.apiKey?.trim());
   const canUseSteadfast = hasSubCapability('steadfast_courier');
   const canUseCarryBee = hasSubCapability('carrybee_courier');
   const canUsePaperfly = hasSubCapability('paperfly_courier');
