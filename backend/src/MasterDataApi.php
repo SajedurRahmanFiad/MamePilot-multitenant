@@ -897,7 +897,7 @@ final class MasterDataApi extends BaseService
     public function fetchCustomers(array $params = []): array
     {
         $rows = $this->database->fetchAll(
-            'SELECT id, name, phone, address, age, gender, weight, height, blood_group, guardian_name, emergency_contact, additional_notes, total_orders, due_amount, created_by, created_at, deleted_at, deleted_by
+            'SELECT id, name, phone, address, age, gender, weight, height, blood_group, guardian_name, emergency_contact, additional_notes, total_orders, due_amount, created_by, created_at, fraud_check_result, fraud_check_percentage, fraud_check_phone, fraud_checked_at, deleted_at, deleted_by
              FROM customers
              WHERE deleted_at IS NULL AND is_walkin = 0
              ORDER BY created_at DESC'
@@ -948,7 +948,7 @@ final class MasterDataApi extends BaseService
 
         $countRow = $this->database->fetchOne("SELECT COUNT(*) AS count FROM customers {$where}", $bindings);
         $rows = $this->database->fetchAll(
-            "SELECT id, name, phone, address, age, gender, weight, height, blood_group, guardian_name, emergency_contact, additional_notes, total_orders, due_amount, created_by, created_at, deleted_at, deleted_by
+            "SELECT id, name, phone, address, age, gender, weight, height, blood_group, guardian_name, emergency_contact, additional_notes, total_orders, due_amount, created_by, created_at, fraud_check_result, fraud_check_percentage, fraud_check_phone, fraud_checked_at, deleted_at, deleted_by
              FROM customers
              {$where}
              ORDER BY created_at DESC, id DESC
