@@ -24,9 +24,7 @@ final class FeatureAccess
         'enterprise_ai_agent' => false,
         'grow_your_business' => false,
         'be_smart' => false,
-        'whatsapp' => false,
-        'messenger' => false,
-        'automatic_leads' => false,
+        'shared_inbox' => false,
         'mamecx' => false,
         'auto_calling' => false,
         'sms' => false,
@@ -54,6 +52,45 @@ final class FeatureAccess
         // views even when the separate HR management capability is disabled.
         'fetchUsersMini',
     ];
+
+    /**
+     * Retired capability keys still present in stored plan/subscription JSON.
+     * whatsapp + messenger were merged into shared_inbox; automatic_leads was
+     * absorbed by mamecx (AI Support System).
+     */
+    private const LEGACY_CAPABILITY_ALIASES = [
+        'whatsapp' => 'shared_inbox',
+        'messenger' => 'shared_inbox',
+        'automatic_leads' => 'mamecx',
+    ];
+
+    /**
+     * Capability dependencies: a capability listed here cannot be enabled unless
+     * every capability in its requirements list is also enabled.
+     * Currently: AI Support System (mamecx) requires Shared Inbox (shared_inbox).
+     */
+    private const CAPABILITY_REQUIREMENTS = [
+        'mamecx' => ['shared_inbox'],
+    ];
+
+    /**
+     * Enforce capability requirements in the *grant* direction: when a
+     * capability is enabled, its requirements are enabled too. Runs on every
+     * read so stored data that lacks the requirement still satisfies
+     * mamecx => shared_inbox.
+     */
+    public static function enforceCapabilityRequirements(array $capabilities): array
+    {
+        foreach (self::CAPABILITY_REQUIREMENTS as $capability => $requirements) {
+            if (empty($capabilities[$capability])) {
+                continue;
+            }
+            foreach ($requirements as $requirement) {
+                $capabilities[$requirement] = true;
+            }
+        }
+        return $capabilities;
+    }
 
     // Maps sub-capability keys to their parent capability keys
     private const SUB_CAPABILITY_PARENTS = [
@@ -110,12 +147,12 @@ final class FeatureAccess
         'fetchOrderCogsBackfillStatus' => 'sales',
         'backfillOrderCogsExpenses' => 'sales',
         'fetchCustomers' => 'sales',
-        'fetchLeadsPage' => 'automatic_leads',
-        'fetchLeadById' => 'automatic_leads',
-        'fetchLeadIntelligence' => 'automatic_leads',
-        'analyzeLead' => 'automatic_leads',
-        'fetchLeadEvents' => 'automatic_leads',
-        'markLeadSuggestionSent' => 'automatic_leads',
+        'fetchLeadsPage' => 'mamecx',
+        'fetchLeadById' => 'mamecx',
+        'fetchLeadIntelligence' => 'mamecx',
+        'analyzeLead' => 'mamecx',
+        'fetchLeadEvents' => 'mamecx',
+        'markLeadSuggestionSent' => 'mamecx',
         'fetchCustomerById' => 'sales',
         'fetchCustomersPage' => 'sales',
         'fetchCustomerFilterOptions' => 'sales',
@@ -268,46 +305,46 @@ final class FeatureAccess
         'fetchSurveySummary' => 'auto_calling',
         'initiateRechargeCheckout' => 'auto_calling',
         'fetchRechargeHistory' => 'auto_calling',
-        'fetchWhatsAppSettings' => 'whatsapp',
-        'updateWhatsAppSettings' => 'whatsapp',
-        'fetchWhatsAppPushSettings' => 'whatsapp',
-        'updateWhatsAppPushPreference' => 'whatsapp',
-        'updateWhatsAppEmbeddedSignupConfiguration' => 'whatsapp',
-        'connectWhatsAppEmbeddedSignup' => 'whatsapp',
-        'syncWhatsAppBusinessAppData' => 'whatsapp',
-        'updateWhatsAppWelcomeExperience' => 'whatsapp',
-        'testWhatsAppConnection' => 'whatsapp',
-        'fetchWhatsAppContacts' => 'whatsapp',
-        'fetchWhatsAppMessages' => 'whatsapp',
-        'createWhatsAppConversation' => 'whatsapp',
-        'markWhatsAppConversationRead' => 'whatsapp',
-        'sendWhatsAppTypingIndicator' => 'whatsapp',
-        'sendWhatsAppMessage' => 'whatsapp',
-        'sendWhatsAppMediaMessage' => 'whatsapp',
-        'sendWhatsAppReaction' => 'whatsapp',
-        'disconnectWhatsAppIntegration' => 'whatsapp',
-        'fetchWhatsAppTemplates' => 'whatsapp',
-        'sendWhatsAppTemplate' => 'whatsapp',
-        'fetchMessengerSettings' => 'messenger',
-        'updateMessengerSettings' => 'messenger',
-        'fetchMessengerPushSettings' => 'messenger',
-        'updateMessengerPushPreference' => 'messenger',
-        'testMessengerConnection' => 'messenger',
-        'subscribeMessengerPage' => 'messenger',
-        'fetchMessengerProfile' => 'messenger',
-        'updateMessengerProfile' => 'messenger',
-        'fetchMessengerContacts' => 'messenger',
-        'refreshMessengerContactProfile' => 'messenger',
-        'fetchMessengerMessages' => 'messenger',
-        'markMessengerConversationRead' => 'messenger',
-        'sendMessengerMessage' => 'messenger',
-        'sendMessengerMediaMessage' => 'messenger',
-        'sendMessengerQuickReplies' => 'messenger',
-        'sendMessengerCard' => 'messenger',
-        'sendMessengerReaction' => 'messenger',
-        'completeMessengerBusinessLogin' => 'messenger',
-        'disconnectMessengerAccount' => 'messenger',
-        'sendMessengerSenderAction' => 'messenger',
+        'fetchWhatsAppSettings' => 'shared_inbox',
+        'updateWhatsAppSettings' => 'shared_inbox',
+        'fetchWhatsAppPushSettings' => 'shared_inbox',
+        'updateWhatsAppPushPreference' => 'shared_inbox',
+        'updateWhatsAppEmbeddedSignupConfiguration' => 'shared_inbox',
+        'connectWhatsAppEmbeddedSignup' => 'shared_inbox',
+        'syncWhatsAppBusinessAppData' => 'shared_inbox',
+        'updateWhatsAppWelcomeExperience' => 'shared_inbox',
+        'testWhatsAppConnection' => 'shared_inbox',
+        'fetchWhatsAppContacts' => 'shared_inbox',
+        'fetchWhatsAppMessages' => 'shared_inbox',
+        'createWhatsAppConversation' => 'shared_inbox',
+        'markWhatsAppConversationRead' => 'shared_inbox',
+        'sendWhatsAppTypingIndicator' => 'shared_inbox',
+        'sendWhatsAppMessage' => 'shared_inbox',
+        'sendWhatsAppMediaMessage' => 'shared_inbox',
+        'sendWhatsAppReaction' => 'shared_inbox',
+        'disconnectWhatsAppIntegration' => 'shared_inbox',
+        'fetchWhatsAppTemplates' => 'shared_inbox',
+        'sendWhatsAppTemplate' => 'shared_inbox',
+        'fetchMessengerSettings' => 'shared_inbox',
+        'updateMessengerSettings' => 'shared_inbox',
+        'fetchMessengerPushSettings' => 'shared_inbox',
+        'updateMessengerPushPreference' => 'shared_inbox',
+        'testMessengerConnection' => 'shared_inbox',
+        'subscribeMessengerPage' => 'shared_inbox',
+        'fetchMessengerProfile' => 'shared_inbox',
+        'updateMessengerProfile' => 'shared_inbox',
+        'fetchMessengerContacts' => 'shared_inbox',
+        'refreshMessengerContactProfile' => 'shared_inbox',
+        'fetchMessengerMessages' => 'shared_inbox',
+        'markMessengerConversationRead' => 'shared_inbox',
+        'sendMessengerMessage' => 'shared_inbox',
+        'sendMessengerMediaMessage' => 'shared_inbox',
+        'sendMessengerQuickReplies' => 'shared_inbox',
+        'sendMessengerCard' => 'shared_inbox',
+        'sendMessengerReaction' => 'shared_inbox',
+        'completeMessengerBusinessLogin' => 'shared_inbox',
+        'disconnectMessengerAccount' => 'shared_inbox',
+        'sendMessengerSenderAction' => 'shared_inbox',
         'fetchWooCommerceStores' => 'woocommerce',
         'saveWooCommerceStore' => 'woocommerce',
         'deleteWooCommerceStore' => 'woocommerce',
@@ -379,6 +416,22 @@ final class FeatureAccess
     public static function defaultCapabilities(): array
     {
         return self::DEFAULT_CAPABILITIES;
+    }
+
+    /**
+     * Fold retired capability keys into their replacement so stored plan and
+     * subscription JSON written before the merge keeps working.
+     */
+    private static function withLegacyCapabilityAliases(array $features): array
+    {
+        foreach (self::LEGACY_CAPABILITY_ALIASES as $legacyKey => $targetKey) {
+            if (!array_key_exists($legacyKey, $features)) {
+                continue;
+            }
+            $features[$targetKey] = !empty($features[$targetKey]) || !empty($features[$legacyKey]);
+            unset($features[$legacyKey]);
+        }
+        return $features;
     }
 
     public function assertActionAllowed(string $action, array $payload = []): void
@@ -499,6 +552,7 @@ final class FeatureAccess
         }
 
         $capabilities = self::DEFAULT_CAPABILITIES;
+        $decoded = self::withLegacyCapabilityAliases($decoded);
         foreach ($capabilities as $key => $default) {
             if (array_key_exists($key, $decoded)) {
                 $capabilities[$key] = (bool) $decoded[$key];
@@ -519,7 +573,7 @@ final class FeatureAccess
         }
 
         if (TenantContext::tenantId() !== null && filter_var($this->database->config()->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN)) {
-            $tenantFeatures = $this->centralTenantFeatures();
+            $tenantFeatures = self::withLegacyCapabilityAliases($this->centralTenantFeatures());
             foreach (self::DEFAULT_CAPABILITIES as $key => $_default) {
                 if (array_key_exists($key, $tenantFeatures)) $capabilities[$key] = (bool) $tenantFeatures[$key];
             }
@@ -528,7 +582,7 @@ final class FeatureAccess
             }
         }
 
-        return $capabilities;
+        return self::enforceCapabilityRequirements($capabilities);
     }
 
     private function centralTenantFeatures(): array

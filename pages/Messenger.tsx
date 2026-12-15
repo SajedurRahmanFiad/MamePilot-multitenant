@@ -204,7 +204,7 @@ const MessengerPage: React.FC = () => {
   const contactCount = contactsQuery.data?.count || 0;
   const contactPageCount = Math.max(1, Math.ceil(contactCount / CONTACT_PAGE_SIZE));
   const messagesQuery = useMessengerMessages(selectedId, Boolean(selectedId));
-  const leadIntelligenceEnabled = hasCapability('automatic_leads');
+  const leadIntelligenceEnabled = hasCapability('mamecx');
   const leadIntelligence = useLeadIntelligence({ channel: 'messenger', contactId: selectedId || undefined }, leadIntelligenceEnabled && infoOpen && Boolean(selectedId));
   const messages = [...(messagesQuery.data?.data || []), ...pendingMessages.filter((message) => message.contactId === selectedId)];
   const selectedContact = messagesQuery.data?.contact || contacts.find((contact) => contact.id === selectedId) || null;

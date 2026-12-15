@@ -734,6 +734,9 @@ final class PlatformApi
         if (!preg_match('/^[a-z0-9][a-z0-9_-]{1,63}$/', $key) || $name === '' || !is_array($features) || !is_array($limits)) {
             throw new RuntimeException('Tier key, name, capability map, and limits are required.');
         }
+        // Enforce capability dependencies (AI Support mamecx requires shared_inbox)
+        // before persisting so stored plans always satisfy the invariant.
+        $features = FeatureAccess::enforceCapabilityRequirements($features);
         $featuresJson = json_encode($features, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         $limitsJson = json_encode($limits, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         $this->platform->execute(

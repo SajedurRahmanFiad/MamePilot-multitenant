@@ -110,7 +110,7 @@ export default function App() {
               MamePilot
             </Link>
             <p className="mt-0.5 text-xs text-slate-500">
-              Customer Handling Agent · {user.tenantName}
+              AI Support · {user.tenantName}
             </p>
           </div>
           <a

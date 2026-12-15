@@ -15,13 +15,11 @@ export const CAPABILITY_LABELS: Record<AppCapabilityKey, string> = {
   custom_roles: 'Custom Roles & Permissions',
   courier_automation: 'Courier Automation',
   marketing: 'Marketing & Ad Management',
-  automatic_leads: 'Automatic Lead & Customer Management',
-  mamecx: 'MameCX',
+  mamecx: 'AI Support System',
   enterprise_ai_agent: 'Mame AI',
   grow_your_business: 'Grow Your Business',
   be_smart: 'Be smart',
-  whatsapp: 'WhatsApp',
-  messenger: 'Messenger',
+  shared_inbox: 'Shared Inbox',
   auto_calling: 'Auto Calling (Voice Survey)',
   sms: 'Automatic SMS Confirmation',
   woocommerce: 'WooCommerce Order Sync',
@@ -44,13 +42,11 @@ export const CAPABILITY_DESCRIPTIONS: Record<AppCapabilityKey, string> = {
   custom_roles: 'Define custom roles with granular permission toggles across orders, customers, inventory, banking, reports, and settings.',
   courier_automation: 'Configure and dispatch shipments directly from orders via Steadfast, CarryBee, Paperfly, or Pathao with tracking IDs.',
   marketing: 'Connect Meta Ads account to view campaign performance — spend, impressions, clicks, conversions, and ROAS with demographic breakdowns.',
-  automatic_leads: 'Leads auto-captured from WhatsApp and Messenger conversations with AI scoring, stage tracking, and conversation history.',
-  mamecx: 'Customer experience suite for feedback collection, support management, and customer engagement. Coming soon.',
+  mamecx: 'AI Support System — the Customer Handling Agent. Automated customer replies across your channels, AI knowledge base, agent configuration, playground, and lead follow-up on the Leads page. Requires the Shared Inbox capability.',
   enterprise_ai_agent: 'Floating AI assistant on every page — ask business questions, get insights, and execute multi-step actions via chat.',
   grow_your_business: 'AI-generated business recommendations for restocking, pricing, ad spend, and product opportunities with actionable cards.',
   be_smart: 'AI-powered smart forms — paste unstructured text (name, phone, address) and let the system extract structured customer or vendor fields automatically.',
-  whatsapp: 'Full WhatsApp Business chat interface — send and receive messages, manage conversations, view lead intelligence alongside chats.',
-  messenger: 'Facebook Messenger chat interface — message customers, send images and files, manage quick replies, with lead insights on the side.',
+  shared_inbox: 'One shared inbox for Messenger, Instagram and WhatsApp — reply to every customer conversation from a single page. Required by the AI Support System.',
   auto_calling: 'Automated voice calls to customers for order confirmation and follow-up, with call history, success rates, and prepaid balance.',
   sms: 'Send campaign SMS and automatically confirm orders by SMS through sms.bd.',
   woocommerce: 'Connect WooCommerce stores to sync orders automatically, manage webhooks, and test connection health from Settings.',
@@ -73,13 +69,11 @@ dashboard: true,
   custom_roles: false,
   courier_automation: false,
   marketing: false,
-  automatic_leads: false,
   mamecx: false,
   enterprise_ai_agent: false,
   grow_your_business: false,
   be_smart: false,
-  whatsapp: false,
-  messenger: false,
+  shared_inbox: false,
   auto_calling: false,
   sms: false,
   woocommerce: false,
@@ -170,11 +164,89 @@ export function resolveSubCapability(
   return Boolean(subCapabilities[subKey]);
 }
 
+/**
+ * Capability keys that were merged or retired. Stored plan/subscription data may
+ * still carry them, so readers fold them into the current key before normalizing.
+ * - whatsapp + messenger were combined into shared_inbox
+ * - automatic_leads was absorbed by mamecx (AI Support System)
+ */
+export const LEGACY_CAPABILITY_ALIASES: Record<string, AppCapabilityKey> = {
+  whatsapp: 'shared_inbox',
+  messenger: 'shared_inbox',
+  automatic_leads: 'mamecx',
+};
+
+export function applyLegacyCapabilityAliases(
+  value: Partial<AppCapabilityMap> | Record<string, unknown> | undefined | null,
+): Partial<AppCapabilityMap> {
+  const source = (value || {}) as Record<string, unknown>;
+  const merged: Partial<AppCapabilityMap> & Record<string, unknown> = { ...source };
+  for (const [legacyKey, targetKey] of Object.entries(LEGACY_CAPABILITY_ALIASES)) {
+    if (typeof source[legacyKey] !== 'boolean') continue;
+    merged[targetKey] = Boolean(merged[targetKey]) || Boolean(source[legacyKey]);
+  }
+  return merged;
+}
+
+/**
+ * Capability dependencies: a capability listed here cannot be enabled unless
+ * every capability in its requirements list is also enabled.
+ * Currently: AI Support System (mamecx) requires Shared Inbox (shared_inbox).
+ */
+export const CAPABILITY_REQUIREMENTS: Partial<Record<AppCapabilityKey, AppCapabilityKey[]>> = {
+  mamecx: ['shared_inbox'],
+};
+
+/**
+ * Enforce capability requirements in the *grant* direction: when a capability
+ * is enabled, ensure all of its requirements are enabled too. This runs on
+ * every read/normalize so stored data that lacks the requirement still
+ * satisfies the invariant (mamecx ⇒ shared_inbox).
+ */
+export function enforceCapabilityRequirements(capabilities: AppCapabilityMap): AppCapabilityMap {
+  const result = { ...capabilities };
+  for (const [capability, requirements] of Object.entries(CAPABILITY_REQUIREMENTS) as Array<[AppCapabilityKey, AppCapabilityKey[]]>) {
+    if (!result[capability]) continue;
+    for (const requirement of requirements) {
+      result[requirement] = true;
+    }
+  }
+  return result;
+}
+
+/**
+ * Toggle a capability while honoring requirements in *both* directions:
+ * - Enabling a capability also enables its requirements (grant).
+ * - Disabling a capability also disables anything that requires it (revoke).
+ */
+export function toggleCapabilityWithRequirements(
+  capabilities: AppCapabilityMap,
+  key: AppCapabilityKey,
+): AppCapabilityMap {
+  const next = { ...capabilities, [key]: !capabilities[key] };
+  // Grant direction: enabling a capability enables its requirements.
+  if (next[key]) {
+    for (const requirement of CAPABILITY_REQUIREMENTS[key] ?? []) {
+      next[requirement] = true;
+    }
+    return enforceCapabilityRequirements(next);
+  }
+  // Revoke direction: disabling a capability disables dependents that require it.
+  for (const [capability, requirements] of Object.entries(CAPABILITY_REQUIREMENTS) as Array<[AppCapabilityKey, AppCapabilityKey[]]>) {
+    if (requirements.includes(key)) {
+      next[capability] = false;
+    }
+  }
+  return enforceCapabilityRequirements(next);
+}
+
 export function normalizeCapabilities(value: Partial<AppCapabilityMap> | undefined | null): AppCapabilityMap {
-  return CAPABILITY_KEYS.reduce((accumulator, key) => {
-    accumulator[key] = typeof value?.[key] === 'boolean' ? Boolean(value[key]) : DEFAULT_CAPABILITIES[key];
+  const source = applyLegacyCapabilityAliases(value);
+  const normalized = CAPABILITY_KEYS.reduce((accumulator, key) => {
+    accumulator[key] = typeof source?.[key] === 'boolean' ? Boolean(source[key]) : DEFAULT_CAPABILITIES[key];
     return accumulator;
   }, {} as AppCapabilityMap);
+  return enforceCapabilityRequirements(normalized);
 }
 
 export const ROUTE_CAPABILITY_RULES: Array<{ pattern: RegExp; capability: AppCapabilityKey }> = [
@@ -186,13 +258,13 @@ export const ROUTE_CAPABILITY_RULES: Array<{ pattern: RegExp; capability: AppCap
   { pattern: /^\/banking(?:\/|$)|^\/transactions(?:\/|$)/, capability: 'banking' },
   { pattern: /^\/users(?:\/|$)|^\/payroll(?:\/|$)|^\/wallet(?:\/|$)|^\/human-resource-dashboard(?:\/|$)/, capability: 'human_resources' },
   { pattern: /^\/social-media-ads(?:\/|$)|^\/meta-ads(?:\/|$)/, capability: 'marketing' },
-  { pattern: /^\/leads(?:\/|$)/, capability: 'automatic_leads' },
+  { pattern: /^\/leads(?:\/|$)/, capability: 'mamecx' },
   { pattern: /^\/reports(?:\/|$)/, capability: 'advanced_reports' },
   { pattern: /^\/recycle-bin(?:\/|$)|^\/undoer(?:\/|$)/, capability: 'recycle_bin_undoer' },
   { pattern: /^\/fraud-checker(?:\/|$)/, capability: 'fraud_checker' },
   { pattern: /^\/grow-your-business(?:\/|$)/, capability: 'grow_your_business' },
-  { pattern: /^\/whatsapp(?:\/|$)/, capability: 'whatsapp' },
-  { pattern: /^\/messenger(?:\/|$)/, capability: 'messenger' },
+  { pattern: /^\/inbox(?:\/|$)|^\/whatsapp(?:\/|$)|^\/messenger(?:\/|$)/, capability: 'shared_inbox' },
+  { pattern: /^\/ai-support(?:\/|$)|^\/customer-handling-agent(?:\/|$)|^\/customer-handling(?:\/|$)/, capability: 'mamecx' },
   { pattern: /^\/auto-calling(?:\/|$)/, capability: 'auto_calling' },
   { pattern: /^\/recurring-transactions(?:\/|$)/, capability: 'recurring_transactions' },
 ];

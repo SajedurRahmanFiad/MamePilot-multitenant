@@ -8,4 +8,4 @@ Captain:
 Everything in Pilot, Human Resources & Payroll, Advanced Reports & Insights, White-label & Branding, Custom Roles & Permissions, Marketing & Ad Management, Woocommerce integration
 
 Autopilot:
-Everything in Captain, Automatic Lead & Customer Management (I'll implement this later in the current leads page), AI Assistant Mame, MameCX (The most exclusive one, a customer handling AI agent for  I'll implement it later as well)
+Everything in Captain, AI Assistant Mame, AI Support System (The most exclusive one — the customer handling AI agent plus the Leads page. Replaces MameCX and Automatic Lead & Customer Management. Shared Inbox replaces the separate Messenger and WhatsApp capabilities)

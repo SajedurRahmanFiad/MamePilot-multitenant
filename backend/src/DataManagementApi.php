@@ -19,7 +19,7 @@ final class DataManagementApi extends BaseService
         'transactions' => 'banking',
         'accounts' => 'banking',
         'users' => 'human_resources',
-        'leads' => 'automatic_leads',
+        'leads' => 'mamecx',
     ];
 
     /**

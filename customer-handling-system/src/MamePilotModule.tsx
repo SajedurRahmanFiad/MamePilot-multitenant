@@ -9,7 +9,7 @@ import { OverviewPage } from './pages/OverviewPage';
 import type { PageId } from './types/navigation';
 import './design-tokens.css';
 
-const CUSTOMER_HANDLING_BASE = '/customer-handling-agent';
+const CUSTOMER_HANDLING_BASE = '/ai-support';
 
 const pagePaths: Partial<Record<PageId, string>> = {
   overview: `${CUSTOMER_HANDLING_BASE}/overview`,
@@ -37,7 +37,7 @@ function CustomerHandlingContent() {
   if (!user) {
     return (
       <section className="mx-auto max-w-lg rounded-2xl border border-slate-200 bg-white p-6 text-slate-900" role="alert">
-        <h1 className="text-lg font-semibold">Customer Handling Agent is unavailable</h1>
+        <h1 className="text-lg font-semibold">AI Support is unavailable</h1>
         <p className="mt-2 text-sm text-slate-600">
           {sessionError ?? 'Your MamePilot session could not be verified.'}
         </p>

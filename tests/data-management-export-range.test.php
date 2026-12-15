@@ -25,7 +25,7 @@ if (($definitions['orders']['capability'] ?? null) !== 'sales'
     || ($definitions['bills']['capability'] ?? null) !== 'purchases'
     || ($definitions['transactions']['capability'] ?? null) !== 'banking'
     || ($definitions['users']['capability'] ?? null) !== 'human_resources'
-    || ($definitions['leads']['capability'] ?? null) !== 'automatic_leads'
+    || ($definitions['leads']['capability'] ?? null) !== 'mamecx'
 ) {
     throw new RuntimeException('Data-management capability metadata is incomplete.');
 }

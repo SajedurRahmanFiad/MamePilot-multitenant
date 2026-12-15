@@ -205,10 +205,8 @@ const AppRouter: React.FC<{ user: any; profile: any }> = ({ user, profile }) => 
                           ? '/recycle-bin'
           : can('users.view') && hasSubCapability('hr_management')
             ? '/users'
-            : hasCapability('messenger')
-              ? '/messenger'
-              : hasCapability('whatsapp')
-                ? '/whatsapp'
+            : hasCapability('shared_inbox')
+              ? '/inbox'
             : isAdmin
               ? '/subscriptions'
             : '/dashboard';
@@ -314,18 +312,24 @@ const AppRouter: React.FC<{ user: any; profile: any }> = ({ user, profile }) => 
   return (
     <>
       <PipraPayReturnHandler />
-      <Suspense fallback={<RouteFallback />}>
-        <Routes key={location.pathname}>
+      <Suspense fallback={<Layout deferDockNavigationCleanup><RouteFallback /></Layout>}>
+        <Routes>
         <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
-        <Route path="/customer-handling" element={<Navigate to="/customer-handling-agent/overview" replace />} />
-        <Route path="/customer-handling/overview" element={<Navigate to="/customer-handling-agent/overview" replace />} />
-        <Route path="/customer-handling/knowledge" element={<Navigate to="/customer-handling-agent/knowledge" replace />} />
-        <Route path="/customer-handling/agent" element={<Navigate to="/customer-handling-agent/agent" replace />} />
-        <Route path="/customer-handling/ai-playground" element={<Navigate to="/customer-handling-agent/ai-playground" replace />} />
-        <Route path="/customer-handling/*" element={<Navigate to="/customer-handling-agent/overview" replace />} />
-        <Route path="/customer-handling-agent/*" element={
+        <Route path="/customer-handling" element={<Navigate to="/ai-support/overview" replace />} />
+        <Route path="/customer-handling/overview" element={<Navigate to="/ai-support/overview" replace />} />
+        <Route path="/customer-handling/knowledge" element={<Navigate to="/ai-support/knowledge" replace />} />
+        <Route path="/customer-handling/agent" element={<Navigate to="/ai-support/agent" replace />} />
+        <Route path="/customer-handling/ai-playground" element={<Navigate to="/ai-support/ai-playground" replace />} />
+        <Route path="/customer-handling/*" element={<Navigate to="/ai-support/overview" replace />} />
+        <Route path="/customer-handling-agent" element={<Navigate to="/ai-support/overview" replace />} />
+        <Route path="/customer-handling-agent/overview" element={<Navigate to="/ai-support/overview" replace />} />
+        <Route path="/customer-handling-agent/knowledge" element={<Navigate to="/ai-support/knowledge" replace />} />
+        <Route path="/customer-handling-agent/agent" element={<Navigate to="/ai-support/agent" replace />} />
+        <Route path="/customer-handling-agent/ai-playground" element={<Navigate to="/ai-support/ai-playground" replace />} />
+        <Route path="/customer-handling-agent/*" element={<Navigate to="/ai-support/overview" replace />} />
+        <Route path="/ai-support/*" element={
           isAuthenticated
-            ? (hasCapability('messenger') || hasCapability('whatsapp')
+            ? (hasCapability('mamecx')
               ? <Layout><CustomerHandlingAgent /></Layout>
               : <Navigate to={defaultProtectedRoute} replace />)
             : <Navigate to="/login" replace />
@@ -419,13 +423,13 @@ const AppRouter: React.FC<{ user: any; profile: any }> = ({ user, profile }) => 
         <Navigate to="/inbox" replace />
       } />
       <Route path="/inbox" element={
-        isAuthenticated ? (hasCapability('messenger') || hasCapability('whatsapp') ? <Layout><InboxPage /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
+        isAuthenticated ? (hasCapability('shared_inbox') ? <Layout><InboxPage /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
       } />
       <Route path="/leads" element={
-        isAuthenticated ? (can('leads.view') ? <Layout><Leads /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
+        isAuthenticated ? (can('leads.view') && hasCapability('mamecx') ? <Layout><Leads /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
       } />
       <Route path="/leads/:id" element={
-        isAuthenticated ? (can('leads.view') ? <Layout><LeadDetails /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
+        isAuthenticated ? (can('leads.view') && hasCapability('mamecx') ? <Layout><LeadDetails /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
       } />
       <Route path="/auto-calling" element={
         isAuthenticated ? (hasCapability('auto_calling') ? <Layout><AutoCalling /></Layout> : <Navigate to={defaultProtectedRoute} replace />) : <Navigate to="/login" replace />
@@ -661,7 +665,7 @@ const AppContent: React.FC = () => {
 
 function legacyCustomerHandlingPage(): string | null {
   if (window.location.hash) return null;
-  const match = window.location.pathname.match(/^\/customer-handling(?:\/(overview|knowledge|agent|ai-playground))?\/?$/);
+  const match = window.location.pathname.match(/^\/(?:customer-handling|customer-handling-agent|ai-support)(?:\/(overview|knowledge|agent|ai-playground))?\/?$/);
   return match ? match[1] || 'overview' : null;
 }
 
@@ -670,7 +674,7 @@ const App: React.FC = () => {
 
   useEffect(() => {
     if (legacyCustomerHandlingPath === null) return;
-    window.location.replace(`/#/customer-handling-agent/${legacyCustomerHandlingPath}${window.location.search}`);
+    window.location.replace(`/#/ai-support/${legacyCustomerHandlingPath}${window.location.search}`);
   }, [legacyCustomerHandlingPath]);
 
   if (legacyCustomerHandlingPath !== null) return <RouteFallback />;

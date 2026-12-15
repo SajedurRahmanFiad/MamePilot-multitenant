@@ -8,8 +8,8 @@ import DeveloperSettings from './DeveloperSettings';
 import DeveloperNotes from './DeveloperNotes';
 import DeveloperSubscriptions from './DeveloperSubscriptions';
 import DeveloperWebhooks from './DeveloperWebhooks';
-import { CAPABILITY_KEYS, CAPABILITY_LABELS, CAPABILITY_DESCRIPTIONS, getSubCapabilities, SUB_CAPABILITY_LABELS, normalizeCapabilities, normalizeSubCapabilities } from '../src/utils/capabilities';
-import type { AppCapabilityKey, SubCapabilityKey, SubCapabilityMap } from '../types';
+import { CAPABILITY_KEYS, CAPABILITY_LABELS, CAPABILITY_DESCRIPTIONS, getSubCapabilities, SUB_CAPABILITY_LABELS, normalizeCapabilities, normalizeSubCapabilities, toggleCapabilityWithRequirements } from '../src/utils/capabilities';
+import type { AppCapabilityKey, AppCapabilityMap, SubCapabilityKey, SubCapabilityMap } from '../types';
 import { compressImage } from '../utils';
 import MobileActionFab from '../components/MobileActionFab';
 import MobileTableEmptyState from '../components/MobileTableEmptyState';
@@ -368,9 +368,9 @@ function PlanManagementPanel({ plans, onSaved }: { plans: Plan[]; onSaved: () =>
     finally { setBusy(false); }
   }
   const toggleCapability = (key: AppCapabilityKey) => setForm((current) => {
-    const capabilities = { ...current.features, [key]: !current.features[key] };
-    const rawSubs = (current.features.subCapabilities || {}) as SubCapabilityMap;
-    return { ...current, features: { ...capabilities, subCapabilities: normalizeSubCapabilities(rawSubs, capabilities as Record<AppCapabilityKey, boolean>) } };
+    const { subCapabilities: rawSubs, ...capabilityFlags } = current.features as Record<string, any>;
+    const capabilities = toggleCapabilityWithRequirements(capabilityFlags as AppCapabilityMap, key) as Record<string, any>;
+    return { ...current, features: { ...capabilities, subCapabilities: normalizeSubCapabilities(rawSubs || {}, capabilities as AppCapabilityMap) } };
   });
   const toggleSubCapability = (key: SubCapabilityKey) => setForm((current) => ({ ...current, features: { ...current.features, subCapabilities: { ...(current.features.subCapabilities || {}), [key]: !current.features.subCapabilities?.[key] } } }));
   const selectedCapabilities = CAPABILITY_KEYS.filter((key) => Boolean(form.features[key])).length;

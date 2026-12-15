@@ -479,8 +479,8 @@ const Inbox: React.FC = () => {
   const { user: currentUser } = useAuth();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const canMessenger = hasCapability('messenger');
-  const canWhatsApp = hasCapability('whatsapp');
+  const canMessenger = hasCapability('shared_inbox');
+  const canWhatsApp = canMessenger;
   const [channelFilter, setChannelFilter] = useState<'all' | Channel>('all');
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [handoffOnly, setHandoffOnly] = useState(false);

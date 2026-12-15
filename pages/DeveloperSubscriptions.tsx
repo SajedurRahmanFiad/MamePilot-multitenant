@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CalendarDays, ChevronDown, RotateCcw, Save } from 'lucide-react';
-import { CAPABILITY_KEYS, CAPABILITY_LABELS, CAPABILITY_DESCRIPTIONS, getSubCapabilities, normalizeCapabilities, normalizeSubCapabilities, SUB_CAPABILITY_LABELS } from '../src/utils/capabilities';
+import { CAPABILITY_KEYS, CAPABILITY_LABELS, CAPABILITY_DESCRIPTIONS, getSubCapabilities, normalizeCapabilities, normalizeSubCapabilities, toggleCapabilityWithRequirements, SUB_CAPABILITY_LABELS } from '../src/utils/capabilities';
 import { fetchDeveloperTenantSubscriptions, saveDeveloperTenantSubscriptionOverrides, updateDeveloperTenantSubscriptionPricing, updateDeveloperTenantSubscriptionRenewalDate } from '../src/services/supabaseQueries';
 import { useToastNotifications } from '../src/contexts/ToastContext';
-import type { AppCapabilityKey, SubCapabilityKey, SubCapabilityMap } from '../types';
+import type { AppCapabilityKey, AppCapabilityMap, SubCapabilityKey, SubCapabilityMap } from '../types';
 
 type TenantSubscription = {
   slug: string; name: string; domain: string; tenantStatus: string; subscriptionStatus: string;
@@ -72,8 +72,9 @@ export default function DeveloperSubscriptions({ tenantSlug }: { tenantSlug?: st
   }, [selected]);
 
   const toggleCapability = (key: AppCapabilityKey) => setFeatures((current) => {
-    const next = { ...current, [key]: !current[key] };
-    next.subCapabilities = normalizeSubCapabilities(current.subCapabilities as SubCapabilityMap, next);
+    const { subCapabilities, ...capabilityFlags } = current as AppCapabilityMap & { subCapabilities?: SubCapabilityMap };
+    const next = toggleCapabilityWithRequirements(capabilityFlags as AppCapabilityMap, key) as AppCapabilityMap & { subCapabilities?: SubCapabilityMap };
+    next.subCapabilities = normalizeSubCapabilities(subCapabilities, next);
     return next;
   });
   const toggleSubCapability = (key: SubCapabilityKey) => setFeatures((current) => ({

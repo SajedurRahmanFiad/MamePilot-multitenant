@@ -249,7 +249,7 @@ final class AgentToolRegistry
                 'actions' => ['createOrder', 'updateOrder', 'completePickedOrder', 'confirmPartialDelivery', 'processOrderReturnExchange', 'deleteOrder', 'createCustomer', 'updateCustomer', 'deleteCustomer'],
             ],
             'leads' => [
-                'capability' => 'automatic_leads',
+                'capability' => 'mamecx',
                 'reads' => ['fetchLeadsPage', 'fetchLeadById', 'fetchLeadIntelligence', 'fetchLeadEvents'],
                 'actions' => ['analyzeLead', 'markLeadSuggestionSent'],
             ],
@@ -274,12 +274,12 @@ final class AgentToolRegistry
                 'actions' => ['markPayrollPaid', 'payEmployeeWallet'],
             ],
             'whatsapp' => [
-                'capability' => 'whatsapp',
+                'capability' => 'shared_inbox',
                 'reads' => ['fetchWhatsAppContacts', 'fetchWhatsAppMessages', 'fetchWhatsAppTemplates'],
                 'actions' => ['createWhatsAppConversation', 'markWhatsAppConversationRead', 'sendWhatsAppMessage', 'sendWhatsAppMediaMessage', 'sendWhatsAppTemplate'],
             ],
             'messenger' => [
-                'capability' => 'messenger',
+                'capability' => 'shared_inbox',
                 'reads' => ['fetchMessengerContacts', 'fetchMessengerMessages', 'fetchMessengerProfile'],
                 'actions' => ['markMessengerConversationRead', 'sendMessengerMessage', 'sendMessengerMediaMessage', 'sendMessengerQuickReplies', 'sendMessengerCard', 'sendMessengerReaction'],
             ],

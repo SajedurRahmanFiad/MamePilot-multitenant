@@ -13,10 +13,14 @@ DirectoryIndex index.html
   # Keep the customer-handling API mounted while the UI lives in MamePilot.
   RewriteRule ^customer-handling/api/index\.php$ - [L]
   RewriteRule ^customer-handling/api(?:/.*)?$ customer-handling/api/index.php [QSA,L]
-  RewriteRule ^customer-handling(?:/overview)?/?$ /#/customer-handling-agent/overview [R=302,L,NE]
-  RewriteRule ^customer-handling/knowledge/?$ /#/customer-handling-agent/knowledge [R=302,L,NE]
-  RewriteRule ^customer-handling/agent/?$ /#/customer-handling-agent/agent [R=302,L,NE]
-  RewriteRule ^customer-handling/ai-playground/?$ /#/customer-handling-agent/ai-playground [R=302,L,NE]
+  RewriteRule ^customer-handling(?:/overview)?/?$ /#/ai-support/overview [R=302,L,NE]
+  RewriteRule ^customer-handling/knowledge/?$ /#/ai-support/knowledge [R=302,L,NE]
+  RewriteRule ^customer-handling/agent/?$ /#/ai-support/agent [R=302,L,NE]
+  RewriteRule ^customer-handling/ai-playground/?$ /#/ai-support/ai-playground [R=302,L,NE]
+  RewriteRule ^customer-handling-agent(?:/overview)?/?$ /#/ai-support/overview [R=302,L,NE]
+  RewriteRule ^customer-handling-agent/knowledge/?$ /#/ai-support/knowledge [R=302,L,NE]
+  RewriteRule ^customer-handling-agent/agent/?$ /#/ai-support/agent [R=302,L,NE]
+  RewriteRule ^customer-handling-agent/ai-playground/?$ /#/ai-support/ai-playground [R=302,L,NE]
   RewriteRule ^customer-handling(?:/|$) - [R=404,L]
 
   RewriteCond %{REQUEST_FILENAME} -f [OR]

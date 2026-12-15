@@ -12,8 +12,8 @@ const MetaConnectionsSettingsPanel: React.FC = () => {
       <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Connect the Facebook Page and WhatsApp Business account that this tenant is authorized to use. Meta handles account consent in its own secure login window.</p>
     </header>
     <div className="grid gap-5 lg:grid-cols-2">
-      {hasCapability('messenger') && <MessengerSettingsPanel connectionOnly />}
-      {hasCapability('whatsapp') && <WhatsAppSettingsPanel connectionOnly />}
+      {hasCapability('shared_inbox') && <MessengerSettingsPanel connectionOnly />}
+      {hasCapability('shared_inbox') && <WhatsAppSettingsPanel connectionOnly />}
     </div>
   </div>;
 };

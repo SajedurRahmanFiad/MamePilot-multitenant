@@ -2551,6 +2551,15 @@ final class MasterDataApi extends BaseService
     {
         $defaults = FeatureAccess::defaultCapabilities();
         $raw = is_array($value) ? $value : $this->jsonDecodeAssoc($value);
+        if (!is_array($raw)) $raw = [];
+        // Fold retired capability keys (whatsapp/messenger -> shared_inbox,
+        // automatic_leads -> mamecx) into their replacement keys.
+        foreach (['whatsapp' => 'shared_inbox', 'messenger' => 'shared_inbox', 'automatic_leads' => 'mamecx'] as $legacyKey => $targetKey) {
+            if (array_key_exists($legacyKey, $raw)) {
+                $raw[$targetKey] = !empty($raw[$targetKey]) || !empty($raw[$legacyKey]);
+                unset($raw[$legacyKey]);
+            }
+        }
         foreach ($defaults as $key => $default) {
             if (array_key_exists($key, $raw)) {
                 $defaults[$key] = (bool) $raw[$key];
@@ -2562,7 +2571,28 @@ final class MasterDataApi extends BaseService
             $defaults['subCapabilities'] = $this->normalizeSubCapabilities($rawSubCapabilities, $defaults);
         }
 
-        return $defaults;
+        // Enforce capability dependencies (AI Support mamecx requires shared_inbox).
+        return FeatureAccess::enforceCapabilityRequirements($defaults);
+    }
+
+    /**
+     * Fold retired capability keys into their replacement inside stored plan or
+     * subscription feature JSON (whatsapp + messenger -> shared_inbox,
+     * automatic_leads -> mamecx).
+     */
+    private function foldLegacyCapabilityFeatures(array $features): array
+    {
+        if (isset($features['capabilities']) && is_array($features['capabilities'])) {
+            $features['capabilities'] = $this->foldLegacyCapabilityFeatures($features['capabilities']);
+        }
+        foreach (['whatsapp' => 'shared_inbox', 'messenger' => 'shared_inbox', 'automatic_leads' => 'mamecx'] as $legacyKey => $targetKey) {
+            if (array_key_exists($legacyKey, $features)) {
+                $features[$targetKey] = !empty($features[$targetKey]) || !empty($features[$legacyKey]);
+                unset($features[$legacyKey]);
+            }
+        }
+        // Enforce capability dependencies (AI Support mamecx requires shared_inbox).
+        return FeatureAccess::enforceCapabilityRequirements($features);
     }
 
     private function normalizeSubCapabilities($value, array $parentCapabilities): array
@@ -6913,7 +6943,10 @@ PROMPT;
             }
             $overrides = json_decode((string) ($row['feature_overrides_json'] ?? ''), true);
             if (!is_array($overrides)) $overrides = null;
+            $planFeatures = $this->foldLegacyCapabilityFeatures($planFeatures);
+            if ($overrides !== null) $overrides = $this->foldLegacyCapabilityFeatures($overrides);
             $effectiveFeatures = $overrides !== null ? array_replace_recursive($planFeatures, $overrides) : $planFeatures;
+            $effectiveFeatures = FeatureAccess::enforceCapabilityRequirements($effectiveFeatures);
             $tenants[] = [
                 'slug' => (string) $row['slug'],
                 'name' => (string) $row['tenant_name'],
@@ -7985,6 +8018,7 @@ PROMPT;
             }
             $features = array_replace_recursive($features, $overrides);
         }
+        $features = $this->foldLegacyCapabilityFeatures($features);
         return [
             'plan_id' => (string) $row['plan_id'],
             'plan_key' => (string) $row['plan_key'],

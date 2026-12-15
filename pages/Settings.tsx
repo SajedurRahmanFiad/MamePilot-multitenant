@@ -1251,7 +1251,7 @@ const SettingsPage: React.FC = () => {
     capabilities.be_smart && hasAdminAccess(user?.role) ? { id: 'be-smart', label: 'Be Smart', icon: ICONS.Bell } : null,
     canUsePayroll && canEditWalletSettings ? { id: 'wallet', label: 'Wallet', icon: ICONS.Payroll } : null,
     hasCapability('marketing') && canSyncAds ? { id: 'meta-ads', label: 'Meta Ads', icon: ICONS.Bell } : null,
-    (hasCapability('whatsapp') || hasCapability('messenger')) && hasAdminAccess(user?.role) ? { id: 'connections', label: 'Connections', icon: ICONS.Messenger } : null,
+    hasCapability('shared_inbox') && hasAdminAccess(user?.role) ? { id: 'connections', label: 'Connections', icon: ICONS.Messenger } : null,
     hasCapability('woocommerce') && hasAdminAccess(user?.role) ? { id: 'woocommerce', label: 'WooCommerce', icon: ICONS.Sales } : null,
     hasCapability('shopify') && hasAdminAccess(user?.role) ? { id: 'shopify', label: 'Shopify', icon: ICONS.Sales } : null,
     hasAdminAccess(user?.role) ? { id: 'dashboard', label: 'Dashboard', icon: ICONS.Dashboard } : null,

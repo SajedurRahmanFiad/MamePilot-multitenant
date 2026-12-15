@@ -105,29 +105,36 @@ const SidebarItem: React.FC<SidebarItemProps> = ({
           {iconNode}
           <span className={`${labelClasses} overflow-hidden`}>{label}</span>
           <span className={`ml-auto transition-opacity duration-200 motion-reduce:transition-none ${expanded ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}>
-            <span className={`transition-transform duration-200 ${isOpen ? 'rotate-90' : ''}`}>
+            <span className={`block transition-transform duration-300 ease-in-out motion-reduce:transition-none ${isOpen && expanded ? 'rotate-90' : ''}`}>
               {ICONS.ChevronRight}
             </span>
           </span>
         </button>
-        {isOpen && expanded && (
-          <div className="pl-9 pb-1 space-y-0.5">
-            {children.map((child) => (
-              <Link
-                key={child.key}
-                to={child.to ?? '#'}
-                onClick={onClick}
-                className={`block px-3 py-2 text-sm font-medium ${theme.radius.sm} ${theme.transitions.colors} ${
-                  child.active
-                    ? `${theme.colors.primary[600]} text-white`
-                    : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900'
-                }`}
-              >
-                {child.label}
-              </Link>
-            ))}
+        <div
+          className={`grid transition-[grid-template-rows,opacity] duration-300 ease-in-out motion-reduce:transition-none ${isOpen && expanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}
+          aria-hidden={!isOpen || !expanded}
+        >
+          <div className="min-h-0 overflow-hidden">
+            <div className="pl-9 pb-1 space-y-0.5">
+              {children.map((child) => (
+                <Link
+                  key={child.key}
+                  to={child.to ?? '#'}
+                  onClick={onClick}
+                  tabIndex={isOpen && expanded ? 0 : -1}
+                  className={`flex items-center gap-2 px-3 py-2 text-sm font-medium ${theme.radius.sm} ${theme.transitions.colors} ${
+                    child.active
+                      ? `${theme.colors.primary[600]} text-white`
+                      : 'text-gray-500 hover:bg-gray-100 hover:text-gray-900'
+                  }`}
+                >
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center [&_svg]:h-4 [&_svg]:w-4">{child.icon}</span>
+                  <span>{child.label}</span>
+                </Link>
+              ))}
+            </div>
           </div>
-        )}
+        </div>
       </div>
     );
   }
@@ -165,7 +172,7 @@ const SidebarItem: React.FC<SidebarItemProps> = ({
   );
 };
 
-const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = ({ children, hideSidebar = false }) => {
+const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean; deferDockNavigationCleanup?: boolean }> = ({ children, hideSidebar = false, deferDockNavigationCleanup = false }) => {
   const location = useLocation();
   const navigate = useNavigate();
   const { signOut, profile } = useAuth();
@@ -177,9 +184,21 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
   const translateInventoryText = (text: string) => translateBusinessInventoryTerms(text, capabilitySettings?.businessMode);
   const footerCopyrightName = (capabilitySettings?.copyrightName ?? '').trim() || (branding.name || 'Mame Pilot');
   const { isReadOnly, showReadOnlyWarning } = useSubscriptionReadOnly();
-  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
-  const [isDockPinned, setIsDockPinned] = useState(false);
-  const [isDockHovered, setIsDockHovered] = useState(false);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() => {
+    try { return window.sessionStorage.getItem('mamepilot-sidebar-open') === 'true'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { window.sessionStorage.setItem('mamepilot-sidebar-open', String(isSidebarOpen)); } catch { /* storage may be unavailable */ }
+  }, [isSidebarOpen]);
+  const [isDockPinned, setIsDockPinned] = useState(() => {
+    try { return window.sessionStorage.getItem('mamepilot-dock-pinned') === 'true'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { window.sessionStorage.setItem('mamepilot-dock-pinned', String(isDockPinned)); } catch { /* storage may be unavailable */ }
+  }, [isDockPinned]);
+  const [isDockHovered, setIsDockHovered] = useState(() => {
+    try { return window.sessionStorage.getItem('mamepilot-dock-hovered') === 'true'; } catch { return false; }
+  });
   const [focusedGroupKey, setFocusedGroupKey] = useState<string | null>(null);
   const [isPlusOpen, setIsPlusOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -219,10 +238,21 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
   }, [location.pathname]);
 
   React.useEffect(() => {
-    setIsDockPinned(false);
-    setIsDockHovered(false);
-    setFocusedGroupKey(null);
-  }, [location.pathname]);
+    if (deferDockNavigationCleanup) return;
+    let navigating = false;
+    try { navigating = window.sessionStorage.getItem('mamepilot-dock-navigation') === 'true'; } catch { /* storage may be unavailable */ }
+    if (!navigating) return;
+    const timer = window.setTimeout(() => {
+      try { window.sessionStorage.removeItem('mamepilot-dock-navigation'); } catch { /* storage may be unavailable */ }
+      const dock = document.querySelector('[data-mamepilot-sidebar-dock]');
+      const pointerStillOverDock = dock?.matches(':hover') ?? false;
+      if (!pointerStillOverDock && !isDockPinned) {
+        try { window.sessionStorage.removeItem('mamepilot-dock-hovered'); } catch { /* storage may be unavailable */ }
+        setIsDockHovered(false);
+      }
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [location.pathname, isDockPinned, deferDockNavigationCleanup]);
 
   const pageHeader = useMemo(() => {
     const pathname = location.pathname;
@@ -383,6 +413,9 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
     if (pathname.startsWith('/inbox')) {
       return { title: 'Inbox', subtitle: `Reply to ${terminology.customersLower} across Messenger and WhatsApp.` };
     }
+    if (pathname.startsWith('/ai-support')) {
+      return { title: 'AI Support', subtitle: 'Automated customer replies, AI knowledge, and agent configuration.' };
+    }
     if (pathname === '/pos') {
       return { title: 'Point of Sale', subtitle: 'Walk-in sales, holds, and instant receipts.' };
     }
@@ -490,7 +523,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
     <div className={`${theme.colors.bg.secondary} flex overflow-hidden`} style={isConversationPage ? { minHeight: '0', height: 'var(--conversation-viewport-height, 100dvh)' } : { minHeight: '100vh' }}>
       <div
         className={`fixed inset-0 z-[45] bg-gray-900/40 backdrop-blur-sm transition-opacity duration-300 md:duration-200 ease-in-out motion-reduce:transition-none ${
-          isSidebarOpen || isDockPinned ? 'opacity-100' : 'opacity-0 invisible pointer-events-none'
+          isSidebarOpen || isDockExpanded ? 'opacity-100' : 'opacity-0 invisible pointer-events-none'
         }`}
         onClick={closeSidebar}
       />
@@ -567,7 +600,6 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                         label={item.label}
                         active={item.active}
                         children={item.children}
-                        onClick={() => setIsSidebarOpen(false)}
                       />
                     </div>
                   );
@@ -603,7 +635,6 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                         label={item.label}
                         active={item.active}
                         children={item.children}
-                        onClick={() => setIsSidebarOpen(false)}
                       />
                     </div>
                   ))}
@@ -614,8 +645,15 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
 
           {/* Desktop & tablet floating pill dock (>= md) */}
           <aside
-            onMouseEnter={() => setIsDockHovered(true)}
-            onMouseLeave={() => setIsDockHovered(false)}
+            onMouseEnter={() => { try { window.sessionStorage.setItem('mamepilot-dock-hovered', 'true'); } catch { /* storage may be unavailable */ } setIsDockHovered(true); }}
+            onMouseLeave={() => {
+              let navigating = false;
+              try { navigating = window.sessionStorage.getItem('mamepilot-dock-navigation') === 'true'; } catch { /* storage may be unavailable */ }
+              if (navigating) return;
+              try { window.sessionStorage.removeItem('mamepilot-dock-hovered'); } catch { /* storage may be unavailable */ }
+              setIsDockHovered(false);
+            }}
+            data-mamepilot-sidebar-dock
             className={`hidden md:flex fixed left-4 top-8 bottom-8 z-50 flex-col bg-white border border-gray-100 rounded-[36px] shadow-xl shadow-gray-900/10 overflow-hidden transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none ${
               isDockExpanded ? 'w-[288px]' : 'w-[76px]'
             }`}
@@ -629,47 +667,37 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                     onClick={toggleDock}
                     title={isDockExpanded ? 'Collapse navigation' : 'Expand navigation'}
                     aria-expanded={isDockExpanded}
-                    className={`flex items-center w-full h-11 ${theme.radius.md} ${theme.transitions.colors} hover:bg-gray-100 ${
-                      isDockExpanded ? '' : 'justify-center'
-                    }`}
+                    className={`flex items-center w-full h-11 px-1 ${theme.radius.md} ${theme.transitions.colors} hover:bg-gray-100`}
                   >
-                    {brandLoading || brandUnavailable ? (
-                      <div className={`w-10 h-10 rounded-full bg-gray-200 shrink-0 ${brandLoading ? 'animate-pulse' : ''}`} />
-                    ) : whiteLabelEnabled ? (
-                      branding.logo ? (
-                        <img
-                          src={branding.logo}
-                          alt={branding.name || 'Company logo'}
-                          className="w-10 h-10 rounded-full object-cover shrink-0"
-                          onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }}
-                        />
+                    <span className="relative z-10 flex h-8 w-11 shrink-0 items-center justify-center">
+                      {brandLoading || brandUnavailable ? (
+                        <div className={`w-10 h-10 rounded-full bg-gray-200 shrink-0 ${brandLoading ? 'animate-pulse' : ''}`} />
+                      ) : whiteLabelEnabled ? (
+                        branding.logo ? (
+                          <img
+                            src={branding.logo}
+                            alt={branding.name || 'Company logo'}
+                            className="w-10 h-10 rounded-full object-cover shrink-0"
+                            onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }}
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-full bg-gray-200 shrink-0" />
+                        )
                       ) : (
-                        <div className="w-10 h-10 rounded-full bg-gray-200 shrink-0" />
-                      )
-                    ) : (
-                      <img
-                        src={branding.compactLogo}
-                        alt="Mame Pilot"
-                        className="w-10 h-10 rounded-full object-cover shrink-0"
-                        onError={(e) => { (e.currentTarget as HTMLImageElement).src = '/uploads/Avatar.png'; }}
-                      />
-                    )}
+                        <img
+                          src={branding.compactLogo}
+                          alt="Mame Pilot"
+                          className="w-10 h-10 rounded-full object-cover shrink-0"
+                          onError={(e) => { (e.currentTarget as HTMLImageElement).src = '/uploads/Avatar.png'; }}
+                        />
+                      )}
+                    </span>
                     {isDockExpanded && (
                       <span className={`ml-1 min-w-0 block text-base font-black ${theme.colors.text.primary} tracking-tight leading-none truncate`}>
                         {branding.name || (whiteLabelEnabled ? 'Management' : 'Mame Pilot')}
                       </span>
                     )}
                   </button>
-                  {isDockExpanded && (
-                    <button
-                      type="button"
-                      onClick={closeSidebar}
-                      title="Collapse navigation"
-                      className="shrink-0 ml-1 w-8 h-8 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 hover:text-gray-900 transition-colors duration-200"
-                    >
-                      <ChevronLeft size={20} />
-                    </button>
-                  )}
                 </div>
               </div>
 
@@ -688,6 +716,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                           active={item.active}
                           children={item.children}
                           expandOnFocus={focusedGroupKey === item.key}
+                          onClick={() => { try { window.sessionStorage.setItem('mamepilot-dock-hovered', 'true'); window.sessionStorage.setItem('mamepilot-dock-navigation', 'true'); } catch { /* storage may be unavailable */ } setIsDockHovered(true); }}
                           onCollapsedGroupClick={() => { setFocusedGroupKey(item.key); setIsDockPinned(true); }}
                         />
                       </div>
@@ -709,6 +738,7 @@ const Layout: React.FC<{ children: React.ReactNode; hideSidebar?: boolean }> = (
                         active={item.active}
                         children={item.children}
                         expandOnFocus={focusedGroupKey === item.key}
+                        onClick={() => { try { window.sessionStorage.setItem('mamepilot-dock-hovered', 'true'); window.sessionStorage.setItem('mamepilot-dock-navigation', 'true'); } catch { /* storage may be unavailable */ } setIsDockHovered(true); }}
                         onCollapsedGroupClick={() => { setFocusedGroupKey(item.key); setIsDockPinned(true); }}
                       />
                     </div>
