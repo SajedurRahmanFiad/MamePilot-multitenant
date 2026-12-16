@@ -63,7 +63,7 @@ final class VisionEmbeddingService
         if ((int) ($profile['dimensions'] ?? 0) > 0) $body['outputDimensionality'] = (int) $profile['dimensions'];
         elseif (trim((string) ($profile['taskType'] ?? '')) !== '' && !str_contains(strtolower($model), 'embedding-2')) $body['taskType'] = strtoupper((string) $profile['taskType']);
         $body = array_replace_recursive($body, (array) ($profile['additionalConfig']['requestOptions'] ?? []));
-        return self::send($base . '/models/' . rawurlencode($model) . ':embedContent', $body, $profile, 'embeddings.0.values', 'x-goog-api-key');
+        return self::send($base . '/models/' . rawurlencode($model) . ':embedContent', $body, $profile, 'embedding.values', 'x-goog-api-key');
     }
 
     public static function profileKey(array $profile): string
@@ -86,6 +86,11 @@ final class VisionEmbeddingService
     private static function loadProductImage(string $tenantId, string $url): ?array
     {
         $path = parse_url($url, PHP_URL_PATH);
+        if (is_string($path) && $path === '/api/') {
+            $query = [];
+            parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+            if (($query['action'] ?? '') === 'serveTenantUpload' && is_string($query['path'] ?? null)) $path = $query['path'];
+        }
         if (is_string($path) && str_starts_with($path, '/uploads/')) return AgentToolExecutor::productImageBytes($tenantId, $path);
         $parts = parse_url($url);
         if (!is_array($parts) || strtolower((string) ($parts['scheme'] ?? '')) !== 'https' || empty($parts['host']) || (isset($parts['port']) && (int) $parts['port'] !== 443) || isset($parts['user']) || isset($parts['pass'])) return null;
