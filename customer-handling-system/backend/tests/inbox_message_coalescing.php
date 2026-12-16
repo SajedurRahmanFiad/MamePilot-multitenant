@@ -6,9 +6,16 @@ final class Database
     public static array $conversation;
     public static array $messages = [];
     public static array $attachments = [];
+    public static array $sources = [];
 
     public static function transaction(callable $callback): mixed { return $callback(); }
     public static function driver(): string { return 'sqlite'; }
+    public static function run(string $sql, array $params = []): bool
+    {
+        if (str_contains($sql, 'DELETE FROM messages')) self::$messages = array_values(array_filter(self::$messages, static fn(array $message): bool => ($message['id'] ?? '') !== ($params['m'] ?? '')));
+        if (str_contains($sql, 'DELETE FROM message_sources')) self::$sources = array_values(array_filter(self::$sources, static fn(array $source): bool => ($source['message_id'] ?? '') !== ($params['m'] ?? '')));
+        return true;
+    }
 
     public static function fetchOne(string $sql, array $params = []): ?array
     {
@@ -119,17 +126,35 @@ if (!$hasUnprocessed->invoke(null, $savedBuffer, ['message-1'])
     throw new RuntimeException('The final reply must wait for newly buffered messages, but may commit once they are included.');
 }
 
-Database::$conversation['ai_processing_buffer'] = Database::json([['_finalizing' => true]]);
-if ($append->invoke(null, 'tenant-1', 'conversation-1', [
+Database::$messages[] = ['id' => 'reply-finalizing', 'tenant_id' => 'tenant-1', 'sender' => 'ai', 'text' => 'First reply'];
+Database::$sources[] = ['message_id' => 'reply-finalizing'];
+Database::$conversation['ai_processing_buffer'] = Database::json([['_finalizing' => true, 'replyMessageId' => 'reply-finalizing']]);
+if (!$append->invoke(null, 'tenant-1', 'conversation-1', [
     'text' => 'A later message',
     'externalMessageId' => 'external-finalizing',
 ])) {
-    throw new RuntimeException('A message arriving during atomic reply finalization must be left for the next worker turn.');
+    throw new RuntimeException('A message arriving during reply finalization must join the active response before it is sent.');
+}
+$reopen = new ReflectionMethod(Orchestrator::class, 'reopenFinalizedReplyForBufferedMessages');
+$reopen->setAccessible(true);
+if (!$reopen->invoke(null, 'tenant-1', 'conversation-1', 'processing-1', 'reply-finalizing')
+    || count(array_filter(Database::$messages, static fn(array $message): bool => ($message['id'] ?? '') === 'reply-finalizing')) !== 0
+    || Database::$sources !== []) {
+    throw new RuntimeException('A superseded unsent reply and its sources must be removed before the combined response is generated.');
+}
+$lateTurns = $persist->invoke(null, 'tenant-1', ['id' => 'conversation-1'], $customer, 'processing-1');
+if (count($lateTurns) !== 1 || $lateTurns[0]['text'] !== 'A later message') {
+    throw new RuntimeException('The message buffered during finalization must be included in the next combined agent input.');
+}
+
+Database::$conversation['ai_processing_buffer'] = Database::json([['_deliveryReady' => true, 'replyMessageId' => 'reply-finalizing']]);
+if ($append->invoke(null, 'tenant-1', 'conversation-1', ['text' => 'After completion', 'externalMessageId' => 'external-after-completion'])) {
+    throw new RuntimeException('A message arriving after the finalization barrier must start a subsequent turn.');
 }
 $release = new ReflectionMethod(Orchestrator::class, 'releaseProcessingLease');
 $release->setAccessible(true);
 $release->invoke(null, 'tenant-1', 'conversation-1', 'processing-1', false);
-if (Database::$conversation['ai_processing_token'] !== null || Database::$conversation['ai_processing_buffer'] !== null) {
+if (Database::$conversation['ai_processing_token'] !== null || Database::decodeJson(Database::$conversation['ai_processing_buffer']) !== []) {
     throw new RuntimeException('A stranded finalization marker must be cleared when the processing lease is released.');
 }
 

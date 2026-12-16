@@ -25,6 +25,22 @@ final class VisionEmbeddingService
         $provider = strtolower(trim((string) ($profile['provider'] ?? '')));
         $protocol = strtolower(trim((string) (($profile['additionalConfig']['protocol'] ?? '') ?: $provider)));
         if (in_array($protocol, ['google', 'gemini', 'google_genai'], true)) {
+            if (!in_array($mime, ['image/jpeg', 'image/png'], true)) {
+                if (!function_exists('imagecreatefromstring') || !function_exists('imagepng')) throw new RuntimeException('This Google embedding profile requires JPEG/PNG images and GD image conversion is unavailable.');
+                $image = @imagecreatefromstring($bytes);
+                if ($image === false) throw new RuntimeException('The image could not be decoded for Google visual embeddings.');
+                ob_start();
+                try {
+                    if (!imagepng($image, null, 6)) throw new RuntimeException('The image could not be converted for Google visual embeddings.');
+                    $converted = ob_get_contents();
+                } finally {
+                    ob_end_clean();
+                    imagedestroy($image);
+                }
+                if (!is_string($converted) || $converted === '' || strlen($converted) > 20 * 1024 * 1024) throw new RuntimeException('The converted image is empty or exceeds the 20 MB embedding limit.');
+                $bytes = $converted;
+                $mime = 'image/png';
+            }
             return self::embedGoogle($bytes, $mime, $profile);
         }
         $endpoint = trim((string) ($profile['baseUrl'] ?? ''));

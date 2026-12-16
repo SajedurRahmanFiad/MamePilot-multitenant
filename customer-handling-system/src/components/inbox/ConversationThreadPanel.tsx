@@ -129,6 +129,7 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
           <h2 className="text-sm sm:text-base font-bold text-slate-900 truncate">
             {conversation.customer.name}
           </h2>
+          {(conversation.orderActionRequest || conversation.handoff) && <span className="shrink-0 rounded-full bg-amber-100 px-2 py-1 text-[9px] font-bold uppercase text-amber-800">Action required</span>}
 
           <img
             src={isWhatsApp ? '/uploads/whatsapp.png' : '/uploads/messenger.png'}

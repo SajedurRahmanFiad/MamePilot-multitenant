@@ -378,14 +378,13 @@ final class MamePilotService
 
     public static function isAppendableOrderStatus(string $status): bool
     {
-        return in_array(trim($status), ['Draft', 'Processing'], true);
+        return trim($status) === 'Draft';
     }
 
     public static function selectAppendableOrder(array $orders): ?array
     {
         foreach ($orders as $order) {
-            if (!is_array($order) || !self::isAppendableOrderStatus((string) ($order['status'] ?? ''))) continue;
-            return $order;
+            if (is_array($order)) return $order;
         }
         return null;
     }
@@ -398,19 +397,17 @@ final class MamePilotService
 
     /**
      * How an item edit must treat an order that already exists in MamePilot:
-     *  - append    : the order is still being prepared (before a courier holds it), so requested items are added in place;
-     *  - handoff   : a courier already holds the order, so nothing may change without staff;
+     *  - append    : only a Draft order may be changed in place;
+     *  - handoff   : Processing or Courier assigned orders require staff review;
      *  - new_order : the order moved past the courier stage, so it stays untouched and a new order is created.
      */
     public static function orderEditDisposition(string $status): string
     {
         $status = trim($status);
         if ($status === '') return 'append';
-        if (stripos($status, 'courier') !== false) return 'handoff';
+        if (in_array(strtolower($status), ['processing', 'courier assigned'], true)) return 'handoff';
         $normalized = strtolower($status);
-        if (in_array($normalized, ['draft', 'processing', 'created', 'on hold', 'cutting and sewing', 'ready', 'confirmed', 'pending'], true)) {
-            return 'append';
-        }
+        if ($normalized === 'draft') return 'append';
         return 'new_order';
     }
 

@@ -94,6 +94,7 @@ return function (Router $r): void {
     $r->get('/inbox/conversations/{id}/debug', [InboxController::class, 'conversationDebug']);
     $r->delete('/inbox/conversations/{id}/debug', [InboxController::class, 'clearDebug']);
     $r->post('/inbox/conversations/{id}/ai-control', [InboxController::class, 'aiControl']);
+    $r->post('/inbox/conversations/{id}/order-action', [InboxController::class, 'resolveOrderAction']);
     $r->get('/inbox/profile', [InboxController::class, 'profile']);
     $r->patch('/inbox/profile', [InboxController::class, 'updateProfile']);
     $r->get('/inbox/orders', [InboxController::class, 'orders']);

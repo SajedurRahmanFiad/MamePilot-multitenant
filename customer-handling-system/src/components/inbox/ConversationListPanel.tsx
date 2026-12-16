@@ -250,6 +250,7 @@ export const ConversationListPanel: React.FC<ConversationListPanelProps> = ({
                       )}
                       {conv.customer.name}
                     </span>
+                    {(conv.orderActionRequest || conv.handoff) && <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[8px] font-bold uppercase text-amber-800">Action required</span>}
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span className="text-[10px] text-slate-400 font-mono">

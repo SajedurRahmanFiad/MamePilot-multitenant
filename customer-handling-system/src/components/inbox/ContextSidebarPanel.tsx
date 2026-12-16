@@ -17,6 +17,7 @@ interface ContextSidebarPanelProps {
   onHistoryCleared: (conversationId: string) => void;
   onCloseMobileDrawer?: () => void;
   isMobile?: boolean;
+  onOrderAction: (action: 'create_new' | 'append_last') => void;
 }
 
 export const ContextSidebarPanel: React.FC<ContextSidebarPanelProps> = ({
@@ -25,6 +26,7 @@ export const ContextSidebarPanel: React.FC<ContextSidebarPanelProps> = ({
   onHistoryCleared,
   onCloseMobileDrawer,
   isMobile,
+  onOrderAction,
 }) => {
   const customer = conversation.customer;
 
@@ -48,6 +50,11 @@ export const ContextSidebarPanel: React.FC<ContextSidebarPanelProps> = ({
       </div>
 
       <div className="p-4 sm:p-5 space-y-5 overflow-y-auto overflow-x-hidden flex-1">
+        {conversation.orderActionRequest && <section className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4" aria-label="Action required order request">
+          <div><span className="text-[10px] font-bold uppercase tracking-wider text-amber-800">Action required</span><p className="mt-1 text-xs font-semibold text-slate-900">{conversation.orderActionRequest.summary}</p></div>
+          <div className="space-y-1 text-[11px] text-slate-700"><p><b>Customer:</b> {conversation.orderActionRequest.customer.name || 'Not provided'}</p><p><b>Phone:</b> {conversation.orderActionRequest.customer.phone || 'Not provided'}</p><p><b>Address:</b> {conversation.orderActionRequest.customer.address || 'Not provided'}</p><p><b>Products:</b> {conversation.orderActionRequest.items.map((item) => `${item.name || item.product_id} × ${item.quantity}`).join(', ')}</p></div>
+          <div className="grid grid-cols-2 gap-2"><button type="button" onClick={() => onOrderAction('create_new')} className="rounded-lg bg-slate-900 px-2 py-2 text-[10px] font-semibold text-white">Create new order</button><button type="button" onClick={() => onOrderAction('append_last')} className="rounded-lg border border-slate-300 bg-white px-2 py-2 text-[10px] font-semibold text-slate-800">Append to last order</button></div>
+        </section>}
         <AgentDebugLogPanel conversationId={conversation.id} onHistoryCleared={onHistoryCleared} />
         <section className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
           <div><h4 className="text-sm font-semibold text-slate-900">Conversation profile</h4><p className="mt-0.5 text-xs text-slate-500">Details the assistant can reuse for this conversation.</p></div>

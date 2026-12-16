@@ -705,6 +705,38 @@ final class InboxController
         Response::json(['ok' => true, 'message' => self::shapeMessage($m)]);
     }
 
+    public static function resolveOrderAction(Request $req): void
+    {
+        $ctx = $req->auth;
+        $ctx->require('send_messages');
+        $tenantId = $ctx->requireTenantId($req);
+        $conv = self::findConversation($tenantId, $req->params['id']);
+        $pending = Database::decodeJson((string) ($conv['order_action_request'] ?? ''));
+        if (!is_array($pending) || empty($pending['items'])) Response::error('There is no pending order request.', 409);
+        $action = (string) $req->input('action', '');
+        if (!in_array($action, ['create_new', 'append_last'], true)) Response::error('action must be create_new or append_last', 422);
+        $input = (array) ($pending['order'] ?? []);
+        $input['items'] = (array) $pending['items'];
+        $input['name'] = (string) ($pending['customer']['name'] ?? $conv['profile_name'] ?? $conv['customer_name'] ?? '');
+        $input['phone'] = (string) ($pending['customer']['phone'] ?? $conv['profile_phone'] ?? '');
+        $input['delivery_address'] = (string) ($pending['customer']['address'] ?? $conv['profile_address'] ?? '');
+        $input['customer_id'] = (string) $conv['customer_id'];
+        $input['idempotency_key'] = 'staff-' . substr(hash('sha256', $tenantId . ':' . $conv['id'] . ':' . ($pending['request_id'] ?? '') . ':' . $action), 0, 48);
+        if ($action === 'append_last') {
+            $input['order_reference'] = (string) ($pending['order_reference'] ?? '');
+            if ($input['order_reference'] === '') Response::error('The order to append to is missing.', 409);
+            $tool = 'place_order';
+        } else {
+            unset($input['order_reference']);
+            $tool = 'create_order';
+        }
+        $result = AgentToolExecutor::execute($tenantId, $conv['id'], $conv['customer_id'], $tool, $input, Util::correlationId(), 'staff_order_action', false, true, false, null, false, '', false, $action === 'append_last');
+        if (empty($result['ok']) || !empty($result['data']['clarification_needed'])) Response::error((string) ($result['data']['error'] ?? 'Order action could not be completed.'), 422);
+        Database::update('conversations', ['order_action_request' => null, 'handoff' => 0, 'handover_reason' => null, 'ai_status' => 'active', 'status' => 'ai_handling'], 'id = :id AND tenant_id = :t', ['id' => $conv['id'], 't' => $tenantId]);
+        self::systemEvent($tenantId, $conv['id'], 'order_action_resolved', $action === 'create_new' ? 'Staff created a new order from the customer request.' : 'Staff appended the requested items to the last order.');
+        Response::json(['ok' => true, 'result' => $result['data']]);
+    }
+
     public static function assign(Request $req): void
     {
         $ctx = $req->auth;
@@ -895,6 +927,7 @@ final class InboxController
             'handoff' => !empty($c['handoff']),
             'isAiProcessing' => !empty($c['ai_processing_token']),
             'handoverReason' => $c['handover_reason'],
+            'orderActionRequest' => Database::decodeJson((string) ($c['order_action_request'] ?? '')),
             'unreadCount' => (int) $c['unread_count'],
             'assignedStaff' => $c['staff_name'] ?? ($c['assigned_staff_id'] ? Database::scalar('SELECT name FROM users WHERE id = :id', ['id' => $c['assigned_staff_id']]) : null),
             'assignedStaffId' => $c['assigned_staff_id'],

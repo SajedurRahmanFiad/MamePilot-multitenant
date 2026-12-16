@@ -469,6 +469,7 @@ CREATE TABLE conversations (
   ai_status TEXT NOT NULL DEFAULT 'active',
   handoff INTEGER NOT NULL DEFAULT 0,
   handover_reason TEXT,
+  order_action_request TEXT,
   unread_count INTEGER NOT NULL DEFAULT 0,
   tags TEXT,
   last_message_preview TEXT,

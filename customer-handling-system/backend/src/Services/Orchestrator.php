@@ -277,6 +277,7 @@ final class Orchestrator
                 throw $e;
             }
             if (!empty($result['pendingMessages'])) continue;
+            if (self::reopenFinalizedReplyForBufferedMessages($tenantId, (string) $conversation['id'], $processingToken, (string) ($result['replyMessageId'] ?? ''))) continue;
             break;
         }
         if (!empty($result['suppressed'])) {
@@ -416,7 +417,9 @@ final class Orchestrator
             }
 
             $buffer = Database::decodeJson($conversation['ai_processing_buffer'] ?? null) ?: [];
-            if (self::isFinalizingProcessingBuffer($buffer)) return false;
+            if (is_array($buffer[0] ?? null) && !empty($buffer[0]['_deliveryReady'])) return false;
+            $finalizing = null;
+            if (self::isFinalizingProcessingBuffer($buffer)) $finalizing = array_shift($buffer);
             if (count($buffer) >= self::MAX_BUFFERED_INBOUND_MESSAGES) return false;
             $attachmentCount = count((array) ($payload['attachments'] ?? []));
             foreach ($buffer as $item) $attachmentCount += count((array) ($item['attachments'] ?? []));
@@ -426,12 +429,37 @@ final class Orchestrator
             }
             $payload['_bufferId'] = Util::id('inbound');
             $buffer[] = $payload;
+            if ($finalizing !== null) array_unshift($buffer, $finalizing);
             Database::update(
                 'conversations',
                 ['ai_processing_buffer' => Database::json($buffer)],
                 'id = :id AND tenant_id = :t AND ai_processing_token = :token',
                 ['id' => $conversationId, 't' => $tenantId, 'token' => $conversation['ai_processing_token']],
             );
+            return true;
+        });
+    }
+
+    /** Reopen an unsent reply if a customer message arrived during reply finalization. */
+    private static function reopenFinalizedReplyForBufferedMessages(string $tenantId, string $conversationId, string $processingToken, string $replyMessageId): bool
+    {
+        if ($replyMessageId === '') return false;
+        return Database::transaction(static function () use ($tenantId, $conversationId, $processingToken, $replyMessageId): bool {
+            $query = 'SELECT ai_processing_token, ai_processing_buffer FROM conversations WHERE id = :id AND tenant_id = :t';
+            if (Database::driver() === 'mysql') $query .= ' FOR UPDATE';
+            $row = Database::fetchOne($query, ['id' => $conversationId, 't' => $tenantId]);
+            if (!$row || ($row['ai_processing_token'] ?? '') !== $processingToken) return false;
+            $buffer = Database::decodeJson($row['ai_processing_buffer'] ?? null) ?: [];
+            if (!self::isFinalizingProcessingBuffer($buffer)) return false;
+            $marker = array_shift($buffer);
+            if ((string) ($marker['replyMessageId'] ?? '') !== $replyMessageId) return false;
+            if ($buffer === []) {
+                Database::update('conversations', ['ai_processing_buffer' => Database::json([['_deliveryReady' => true, 'replyMessageId' => $replyMessageId]])], 'id = :id AND tenant_id = :t AND ai_processing_token = :token', ['id' => $conversationId, 't' => $tenantId, 'token' => $processingToken]);
+                return false;
+            }
+            Database::run('DELETE FROM message_sources WHERE tenant_id = :t AND message_id = :m', ['t' => $tenantId, 'm' => $replyMessageId]);
+            Database::run('DELETE FROM messages WHERE tenant_id = :t AND conversation_id = :c AND id = :m AND sender = :sender', ['t' => $tenantId, 'c' => $conversationId, 'm' => $replyMessageId, 'sender' => 'ai']);
+            Database::update('conversations', ['ai_processing_buffer' => Database::json(array_values($buffer))], 'id = :id AND tenant_id = :t AND ai_processing_token = :token', ['id' => $conversationId, 't' => $tenantId, 'token' => $processingToken]);
             return true;
         });
     }
@@ -447,6 +475,11 @@ final class Orchestrator
             $buffer = Database::decodeJson($row['ai_processing_buffer'] ?? null) ?: [];
             $turns = [];
             $changed = false;
+            $finalizing = [];
+            $buffer = array_values(array_filter($buffer, static function ($entry) use (&$finalizing): bool {
+                if (is_array($entry) && (!empty($entry['_finalizing']) || !empty($entry['_deliveryReady']))) { $finalizing[] = $entry; return false; }
+                return true;
+            }));
             foreach ($buffer as &$entry) {
                 if (!is_array($entry)) throw new RuntimeException('An inbox processing buffer entry is malformed.');
                 $messageId = (string) ($entry['_savedMessageId'] ?? '');
@@ -491,7 +524,7 @@ final class Orchestrator
             if ($changed) {
                 Database::update(
                     'conversations',
-                    ['ai_processing_buffer' => Database::json($buffer)],
+                    ['ai_processing_buffer' => Database::json(array_merge($finalizing, $buffer))],
                     'id = :id AND tenant_id = :t AND ai_processing_token = :token',
                     ['id' => $conversation['id'], 't' => $tenantId, 'token' => $processingToken],
                 );
@@ -519,9 +552,13 @@ final class Orchestrator
             if (!$row) return;
 
             $buffer = Database::decodeJson($row['ai_processing_buffer'] ?? null) ?: [];
-            $clearBuffer = $completed || self::isFinalizingProcessingBuffer($buffer);
+            $clearBuffer = $completed;
             $data = ['ai_processing_token' => null, 'ai_processing_started_at' => null];
             if ($clearBuffer) $data['ai_processing_buffer'] = null;
+            else {
+                $queued = array_values(array_filter($buffer, static fn($entry): bool => !is_array($entry) || (empty($entry['_finalizing']) && empty($entry['_deliveryReady']))));
+                if (count($queued) !== count($buffer)) $data['ai_processing_buffer'] = Database::json($queued);
+            }
             Database::update('conversations', $data, 'id = :id AND tenant_id = :t AND ai_processing_token = :token', [
                 'id' => $conversationId,
                 't' => $tenantId,
@@ -581,7 +618,7 @@ final class Orchestrator
 
     private static function isFinalizingProcessingBuffer(array $buffer): bool
     {
-        return count($buffer) === 1 && is_array($buffer[0] ?? null) && !empty($buffer[0]['_finalizing']);
+        return is_array($buffer[0] ?? null) && !empty($buffer[0]['_finalizing']);
     }
 
     private static function recentMessagesExcluding(string $conversationId, array $inboundIds): array
@@ -899,7 +936,7 @@ final class Orchestrator
             ]);
             Database::update(
                 'conversations',
-                ['ai_processing_buffer' => Database::json([['_finalizing' => true]])],
+                ['ai_processing_buffer' => Database::json([['_finalizing' => true, 'replyMessageId' => $replyId]])],
                 'id = :id AND tenant_id = :t AND ai_processing_token = :token',
                 ['id' => $conversation['id'], 't' => $tenantId, 'token' => $processingToken],
             );

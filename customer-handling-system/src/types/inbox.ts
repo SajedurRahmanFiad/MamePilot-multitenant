@@ -103,6 +103,7 @@ export interface Conversation {
   aiStatus: AiControlStatus;
   handoff: boolean;
   handoverReason: string | null;
+  orderActionRequest?: { summary: string; customer: { name: string; phone: string; address: string }; items: Array<{ product_id: string; quantity: number; name?: string }>; order_reference?: string } | null;
   retrievedSources: RetrievedSource[];
   isAiProcessing?: boolean;
   profileName?: string;

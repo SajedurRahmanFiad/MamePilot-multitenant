@@ -335,6 +335,17 @@ export const InboxPage: React.FC = () => {
     unreadQ.reload();
   };
 
+  const handleOrderAction = async (action: 'create_new' | 'append_last') => {
+    if (!selectedConvId) return;
+    try {
+      await api.post(`/inbox/conversations/${selectedConvId}/order-action`, { action });
+      const { conversation } = await api.get<{ conversation: Record<string, any> }>(`/inbox/conversations/${selectedConvId}`);
+      setConversations((rows) => rows.map((row) => row.id === selectedConvId ? { ...row, ...conversation } as Conversation : row));
+      listQ.reload(); handoffQ.reload();
+      showToast(action === 'create_new' ? 'New order created' : 'Items appended to the order');
+    } catch (err) { showToast(err instanceof Error ? err.message : 'Could not complete order action'); }
+  };
+
   // 4. Update Priority
   const handleUpdatePriority = (priority: PriorityType) => {
     api.post(`/inbox/conversations/${selectedConvId}/priority`, { priority }).then(refreshThread).catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not update priority'));
@@ -460,6 +471,7 @@ export const InboxPage: React.FC = () => {
             conversation={currentConversation}
             onUpdatePriority={handleUpdatePriority}
             onHistoryCleared={handleHistoryCleared}
+            onOrderAction={handleOrderAction}
           />
         )}
       </div>
@@ -476,6 +488,7 @@ export const InboxPage: React.FC = () => {
               conversation={currentConversation}
               onUpdatePriority={handleUpdatePriority}
               onHistoryCleared={handleHistoryCleared}
+              onOrderAction={handleOrderAction}
               onCloseMobileDrawer={() => setIsMobileContextOpen(false)}
               isMobile={true}
             />

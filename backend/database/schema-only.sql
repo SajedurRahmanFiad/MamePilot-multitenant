@@ -5326,6 +5326,10 @@ CREATE TABLE IF NOT EXISTS product_image_embeddings (
   KEY idx_product_image_embeddings_tenant_product (tenant_id, product_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Migration: 2026-12-16_inbox_order_action_request.sql
+-- Store staff actions requested by the customer during order handoff.
+CALL sp_add_col('ch_conversations', 'order_action_request', 'JSON NULL');
+
 DROP VIEW IF EXISTS orders_with_customer_creator;
 
 CREATE VIEW orders_with_customer_creator AS

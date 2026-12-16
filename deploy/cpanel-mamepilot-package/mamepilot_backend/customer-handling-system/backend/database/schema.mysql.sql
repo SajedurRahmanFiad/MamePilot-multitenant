@@ -537,6 +537,7 @@ CREATE TABLE conversations (
   ai_status            ENUM('active','paused','human_controlled') NOT NULL DEFAULT 'active',
   handoff              TINYINT(1) NOT NULL DEFAULT 0,
   handover_reason      VARCHAR(255) NULL,
+  order_action_request JSON NULL,
   unread_count         INT UNSIGNED NOT NULL DEFAULT 0,
   tags                 JSON NULL,
   last_message_preview VARCHAR(255) NULL,
