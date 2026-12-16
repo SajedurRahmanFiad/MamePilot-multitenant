@@ -153,7 +153,11 @@ final class Orchestrator
             return ['conversationId' => $conversation['id'], 'inboundMessageId' => $inboundId, 'reply' => null, 'agentDisabled' => true];
         }
 
-        $processingTurns = [['id' => $inboundId, 'text' => $text]];
+        $processingTurns = [[
+            'id' => $inboundId,
+            'text' => $text,
+            'channelSourceMessageId' => (string) ($payload['_channelSourceMessageId'] ?? ''),
+        ]];
         $bufferedTurns = self::persistBufferedMessages($tenantId, $conversation, $customer, $processingToken);
         foreach ($bufferedTurns as $turn) $processingTurns[] = $turn;
         if (count($processingTurns) > 1) {
@@ -194,6 +198,13 @@ final class Orchestrator
         }
 
         while (true) {
+            if ($channelContactId !== '' && !empty($payload['_channelSourceMessageAt'])) {
+                if (!empty($result['pendingMessages'])) {
+                    MamePilotChannelSyncService::queuePendingMessagesForActiveTurn($tenantId, (string) $conversation['id'], $payload);
+                } else {
+                    self::collectChannelMessagesUntilQuiet($tenantId, (string) $conversation['id'], $payload);
+                }
+            }
             $bufferedTurns = self::persistBufferedMessages($tenantId, $conversation, $customer, $processingToken);
             $newTurns = array_values(array_filter(
                 $bufferedTurns,
@@ -275,6 +286,13 @@ final class Orchestrator
             } catch (Throwable $e) {
                 Database::update('orchestration_runs', ['status' => 'failed', 'error_message' => mb_substr($e->getMessage(), 0, 500)], 'id = :id', ['id' => $agentWork['runId']]);
                 throw $e;
+            }
+            if ($channelContactId !== '' && !empty($payload['_channelSourceMessageAt'])) {
+                MamePilotChannelSyncService::queuePendingMessagesForActiveTurn(
+                    $tenantId,
+                    (string) $conversation['id'],
+                    $payload,
+                );
             }
             if (!empty($result['pendingMessages'])) continue;
             if (self::reopenFinalizedReplyForBufferedMessages($tenantId, (string) $conversation['id'], $processingToken, (string) ($result['replyMessageId'] ?? ''))) continue;
@@ -364,6 +382,10 @@ final class Orchestrator
             'status' => !empty($result['suggestionMode']) ? 'suggestion' : ($result['handoff'] ? 'send' : ($result['clarify'] ? 'clarify' : 'send')),
             'sources' => $result['sources'],
             'orchestrationRunId' => $agentWork['runId'],
+            'coalescedSourceMessageIds' => array_values(array_unique(array_filter(array_map(
+                static fn(array $turn): string => (string) ($turn['channelSourceMessageId'] ?? ''),
+                array_slice($processingTurns, 1),
+            )))),
         ];
         } finally {
             if ($channelPresenceStarted && !$replyDeliveryPending) {
@@ -391,6 +413,20 @@ final class Orchestrator
             'duration' => $attachment['duration'] ?? null,
             'insights' => Database::json($insights),
         ];
+    }
+
+    private static function collectChannelMessagesUntilQuiet(string $tenantId, string $conversationId, array $payload): void
+    {
+        $startedAt = microtime(true);
+        $quietSince = $startedAt;
+        $quietWindowSeconds = 0.8;
+        $maximumWaitSeconds = 3.0;
+        do {
+            $added = MamePilotChannelSyncService::queuePendingMessagesForActiveTurn($tenantId, $conversationId, $payload);
+            if ($added > 0) $quietSince = microtime(true);
+            if (microtime(true) - $quietSince >= $quietWindowSeconds || microtime(true) - $startedAt >= $maximumWaitSeconds) break;
+            usleep(200_000);
+        } while (true);
     }
 
     private static function appendProcessingMessage(string $tenantId, string $conversationId, array $payload): bool
@@ -518,6 +554,7 @@ final class Orchestrator
                 $turns[] = [
                     'id' => $messageId,
                     'text' => trim((string) ($entry['text'] ?? $entry['message'] ?? '')),
+                    'channelSourceMessageId' => (string) ($entry['_channelSourceMessageId'] ?? ''),
                 ];
             }
             unset($entry);

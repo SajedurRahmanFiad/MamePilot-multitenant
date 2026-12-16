@@ -82,6 +82,7 @@ $payload = [
     'channel' => 'messenger',
     'text' => 'Also, show me the medium blue one.',
     'externalMessageId' => 'external-2',
+    '_channelSourceMessageId' => 'source-2',
     'senderName' => 'Customer',
     'attachments' => [['type' => 'image', 'url' => '/uploads/example.webp', 'name' => 'example.webp']],
 ];
@@ -93,16 +94,25 @@ if (!$append->invoke(null, 'tenant-1', 'conversation-1', $payload)) {
 }
 $buffer = Database::decodeJson(Database::$conversation['ai_processing_buffer']);
 if (count($buffer) !== 1) throw new RuntimeException('A repeated provider delivery must not duplicate a buffered inbound.');
+if (!$append->invoke(null, 'tenant-1', 'conversation-1', [
+    'channel' => 'messenger',
+    'text' => 'And please include the price.',
+    'externalMessageId' => 'external-3',
+    '_channelSourceMessageId' => 'source-3',
+])) {
+    throw new RuntimeException('A second distinct inbound must append to the same in-flight response.');
+}
 
 $persist = new ReflectionMethod(Orchestrator::class, 'persistBufferedMessages');
 $persist->setAccessible(true);
 $customer = ['name' => 'Customer'];
 $turns = $persist->invoke(null, 'tenant-1', ['id' => 'conversation-1'], $customer, 'processing-1');
-if (count($turns) !== 1 || count(Database::$messages) !== 1 || count(Database::$attachments) !== 1) {
-    throw new RuntimeException('Buffered message text and attachments must be persisted exactly once.');
+if (count($turns) !== 2 || count(Database::$messages) !== 2 || count(Database::$attachments) !== 1
+    || $turns[0]['channelSourceMessageId'] !== 'source-2' || $turns[1]['channelSourceMessageId'] !== 'source-3') {
+    throw new RuntimeException('Every buffered inbound and its channel source id must be persisted exactly once.');
 }
 $persist->invoke(null, 'tenant-1', ['id' => 'conversation-1'], $customer, 'processing-1');
-if (count(Database::$messages) !== 1 || count(Database::$attachments) !== 1) {
+if (count(Database::$messages) !== 2 || count(Database::$attachments) !== 1) {
     throw new RuntimeException('Retrying a run must reuse its already persisted buffered message and attachment.');
 }
 
@@ -111,9 +121,11 @@ $combine->setAccessible(true);
 $combined = $combine->invoke(null, [
     ['id' => 'message-1', 'text' => 'Hello'],
     ['id' => $turns[0]['id'], 'text' => $turns[0]['text']],
+    ['id' => $turns[1]['id'], 'text' => $turns[1]['text']],
 ]);
 if (!str_contains($combined, "Customer message 1:\nHello")
-    || !str_contains($combined, "Customer message 2:\nAlso, show me the medium blue one.")) {
+    || !str_contains($combined, "Customer message 2:\nAlso, show me the medium blue one.")
+    || !str_contains($combined, "Customer message 3:\nAnd please include the price.")) {
     throw new RuntimeException('Messages received during processing must be passed together as one combined agent input.');
 }
 
@@ -122,7 +134,7 @@ $hasUnprocessed->setAccessible(true);
 $savedId = $turns[0]['id'];
 $savedBuffer = Database::decodeJson(Database::$conversation['ai_processing_buffer']);
 if (!$hasUnprocessed->invoke(null, $savedBuffer, ['message-1'])
-    || $hasUnprocessed->invoke(null, $savedBuffer, ['message-1', $savedId])) {
+    || $hasUnprocessed->invoke(null, $savedBuffer, ['message-1', $savedId, $turns[1]['id']])) {
     throw new RuntimeException('The final reply must wait for newly buffered messages, but may commit once they are included.');
 }
 

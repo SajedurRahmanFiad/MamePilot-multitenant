@@ -134,6 +134,94 @@ final class MamePilotChannelSyncService
         return $completed;
     }
 
+    /** Queue newly ingested messages from the same contact into the active AI turn. */
+    public static function queuePendingMessagesForActiveTurn(string $tenantId, string $conversationId, array $activePayload): int
+    {
+        $channel = ($activePayload['channel'] ?? '') === 'messenger' ? 'messenger' : 'whatsapp';
+        $contactId = trim((string) ($activePayload['channelContactId'] ?? ''));
+        $startedAt = trim((string) ($activePayload['_channelSourceMessageAt'] ?? ''));
+        $primarySourceId = trim((string) ($activePayload['_channelSourceMessageId'] ?? ''));
+        if ($contactId === '' || $startedAt === '' || $primarySourceId === '') return 0;
+
+        $root = $GLOBALS['mamepilot_database'] ?? null;
+        if (!$root instanceof \App\Database) return 0;
+        $conversation = Database::fetchOne(
+            'SELECT ai_processing_buffer, ai_processing_token FROM conversations WHERE id = :id AND tenant_id = :t',
+            ['id' => $conversationId, 't' => $tenantId],
+        );
+        if (!$conversation || empty($conversation['ai_processing_token'])) return 0;
+        $buffer = Database::decodeJson($conversation['ai_processing_buffer'] ?? null) ?: [];
+        $alreadyQueued = [$primarySourceId => true];
+        foreach ($buffer as $entry) {
+            if (is_array($entry) && !empty($entry['_channelSourceMessageId'])) {
+                $alreadyQueued[(string) $entry['_channelSourceMessageId']] = true;
+            }
+        }
+
+        if ($channel === 'messenger') {
+            $messages = $root->fetchAll(
+                "SELECT m.id AS source_row_id, m.mid AS source_message_id, m.contact_id,
+                        m.message_text, m.message_type, m.attachment_url, m.attachments_json,
+                        m.media_mime_type, m.file_name, m.message_at, m.reply_to_mid AS reply_to_id,
+                        c.psid AS external_contact_id, c.name AS sender_name, NULL AS customer_phone,
+                        s.status AS processing_status
+                 FROM messenger_messages m
+                 JOIN messenger_contacts c ON c.id = m.contact_id
+                 LEFT JOIN channel_message_states s ON s.channel = 'messenger' AND s.source_message_id = m.mid
+                 WHERE m.direction = 'inbound' AND m.mid IS NOT NULL AND m.mid <> ''
+                   AND m.message_type NOT IN ('reaction','unsent') AND m.contact_id = :contact_id
+                   AND m.message_at >= :started_at AND m.mid <> :primary_id
+                 ORDER BY m.message_at ASC, m.id ASC LIMIT 30",
+                ['contact_id' => $contactId, 'started_at' => $startedAt, 'primary_id' => $primarySourceId],
+            );
+        } else {
+            $messages = $root->fetchAll(
+                "SELECT m.id AS source_row_id, m.wa_message_id AS source_message_id, m.contact_id,
+                        COALESCE(NULLIF(m.message_text, ''), m.caption) AS message_text,
+                        m.message_type, m.media_url AS attachment_url, NULL AS attachments_json,
+                        m.media_mime_type, m.file_name, m.message_at, m.reply_to_message_id AS reply_to_id,
+                        c.wa_id AS external_contact_id, c.name AS sender_name, c.phone_number AS customer_phone,
+                        s.status AS processing_status
+                 FROM whatsapp_messages m
+                 JOIN whatsapp_contacts c ON c.id = m.contact_id
+                 LEFT JOIN channel_message_states s ON s.channel = 'whatsapp' AND s.source_message_id = m.wa_message_id
+                 WHERE m.direction = 'inbound' AND m.wa_message_id IS NOT NULL AND m.wa_message_id <> ''
+                   AND m.message_type <> 'reaction' AND m.contact_id = :contact_id
+                   AND m.message_at >= :started_at AND m.wa_message_id <> :primary_id
+                 ORDER BY m.message_at ASC, m.id ASC LIMIT 30",
+                ['contact_id' => $contactId, 'started_at' => $startedAt, 'primary_id' => $primarySourceId],
+            );
+        }
+
+        $queued = 0;
+        foreach ($messages as $message) {
+            $sourceId = (string) ($message['source_message_id'] ?? '');
+            if ($sourceId === '' || isset($alreadyQueued[$sourceId])) continue;
+            if (in_array((string) ($message['processing_status'] ?? ''), ['sent', 'skipped', 'handoff', 'ready', 'sending'], true)) continue;
+            if (empty($message['processing_status'])) {
+                Database::run(
+                    "INSERT IGNORE INTO channel_message_states (channel, source_message_id, source_row_id, contact_id, status)
+                     VALUES (:channel, :source_id, :row_id, :contact_id, 'pending')",
+                    ['channel' => $channel, 'source_id' => $sourceId, 'row_id' => (string) $message['source_row_id'], 'contact_id' => $contactId],
+                );
+            }
+            $candidate = self::orchestratorPayload($channel, $message);
+            $candidate['_channelSourceMessageId'] = $sourceId;
+            $candidate['_channelSourceMessageAt'] = (string) $message['message_at'];
+            $result = Orchestrator::processInbound($tenantId, $candidate);
+            if (!empty($result['queued']) || !empty($result['processing'])) {
+                Database::run(
+                    "UPDATE channel_message_states SET status = 'pending', updated_at = UTC_TIMESTAMP()
+                     WHERE channel = :channel AND source_message_id = :source_id AND status = 'processing'",
+                    ['channel' => $channel, 'source_id' => $sourceId],
+                );
+                $alreadyQueued[$sourceId] = true;
+                $queued++;
+            }
+        }
+        return $queued;
+    }
+
     private static function inboundMessages(string $channel, string $cursorAt, int $limit): array
     {
         if ($channel === 'messenger') {
@@ -266,7 +354,7 @@ final class MamePilotChannelSyncService
         if (!empty($result['queued']) || !empty($result['processing'])) {
             Database::run(
                 "UPDATE channel_message_states SET status = 'pending', updated_at = UTC_TIMESTAMP()
-                 WHERE channel = :channel AND source_message_id = :source_id",
+                 WHERE channel = :channel AND source_message_id = :source_id AND status = 'processing'",
                 ['channel' => $channel, 'source_id' => $sourceId]
             );
             return 'waiting';
@@ -275,10 +363,12 @@ final class MamePilotChannelSyncService
         $duplicate = !empty($result['duplicate'])
             ? self::duplicateOutcome($channel, $sourceId)
             : ['reply' => null, 'replyMessageId' => null, 'handoff' => false];
+        $coalescedSourceIds = array_values(array_unique(array_filter(array_map('strval', (array) ($result['coalescedSourceMessageIds'] ?? [])))));
         $reply = trim((string) ($duplicate['reply'] ?? $result['reply'] ?? ''));
         $replyMessageId = $duplicate['replyMessageId'] ?? $result['replyMessageId'] ?? null;
         $handoff = !empty($result['handoff']) || !empty($duplicate['handoff']);
         if ($handoff) {
+            self::markCoalescedMessages($channel, $coalescedSourceIds, 'handoff', $replyMessageId, null);
             Database::run(
                 "UPDATE channel_message_states SET status = :status, reply_message_id = :reply_id,
                         reply_text = :reply_text, updated_at = UTC_TIMESTAMP()
@@ -298,6 +388,7 @@ final class MamePilotChannelSyncService
         }
 
         if ($reply === '') {
+            self::markCoalescedMessages($channel, $coalescedSourceIds, 'skipped', null, null);
             Database::run(
                 "UPDATE channel_message_states SET status = 'skipped', updated_at = UTC_TIMESTAMP()
                  WHERE channel = :channel AND source_message_id = :source_id",
@@ -306,6 +397,7 @@ final class MamePilotChannelSyncService
             return 'done';
         }
 
+        self::markCoalescedMessages($channel, $coalescedSourceIds, 'skipped', $replyMessageId, $reply);
         Database::run(
             "UPDATE channel_message_states SET status = 'ready', reply_message_id = :reply_id,
                     reply_text = :reply_text, updated_at = UTC_TIMESTAMP()
@@ -320,6 +412,31 @@ final class MamePilotChannelSyncService
         $state['status'] = 'ready';
         $state['reply_text'] = $reply;
         return self::publishReply($channel, $message, $state) ? 'done' : 'waiting';
+    }
+
+    private static function markCoalescedMessages(string $channel, array $sourceIds, string $status, ?string $replyMessageId, ?string $replyText): void
+    {
+        foreach ($sourceIds as $sourceId) {
+            $sourceId = (string) $sourceId;
+            if ($sourceId === '') continue;
+            Database::run(
+                'UPDATE channel_message_states SET status = :status, reply_message_id = :reply_id,
+                        reply_text = :reply_text, error_message = :note, updated_at = UTC_TIMESTAMP()
+                 WHERE channel = :channel AND source_message_id = :source_id
+                   AND status IN (:pending, :processing, :failed)',
+                [
+                    'status' => $status,
+                    'reply_id' => $replyMessageId,
+                    'reply_text' => $replyText,
+                    'note' => null,
+                    'channel' => $channel,
+                    'source_id' => $sourceId,
+                    'pending' => 'pending',
+                    'processing' => 'processing',
+                    'failed' => 'failed',
+                ],
+            );
+        }
     }
 
     private static function orchestratorPayload(string $channel, array $message): array
@@ -342,6 +459,8 @@ final class MamePilotChannelSyncService
             'customerPhone' => (string) ($message['customer_phone'] ?? ''),
             'senderName' => trim((string) ($message['sender_name'] ?? '')) ?: 'Customer',
             'attachments' => $attachments,
+            '_channelSourceMessageId' => (string) $message['source_message_id'],
+            '_channelSourceMessageAt' => (string) ($message['message_at'] ?? ''),
         ];
     }
 
