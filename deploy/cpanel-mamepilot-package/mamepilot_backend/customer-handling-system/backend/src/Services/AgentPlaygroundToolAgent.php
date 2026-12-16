@@ -162,6 +162,7 @@ final class AgentPlaygroundToolAgent
             $calls = AgentTrace::redact((array) ($result['toolCalls'] ?? []));
             $sources = [];
             $handover = null;
+            $handoffReply = null;
             $handoffActivated = !empty($result['handoffActivated']);
             foreach ($calls as $call) {
                 if (($call['name'] ?? '') === 'handover_to_human' && !empty($call['ok'])) {
@@ -175,6 +176,7 @@ final class AgentPlaygroundToolAgent
                 }
                 if (!empty($call['result']['handoff_text'])) {
                     $handover = (string) $call['result']['handoff_text'];
+                    $handoffReply = $handover;
                 }
                 if (($call['name'] ?? '') !== 'search_business_knowledge' || empty($call['ok'])) continue;
                 foreach ((array) ($call['result']['sources'] ?? []) as $source) if (is_array($source)) $sources[] = $source + ['sourceType' => 'knowledge'];
@@ -193,6 +195,7 @@ final class AgentPlaygroundToolAgent
                 'recentMessages' => $history,
                 'specialistInstructions' => [], 'specialistOutputs' => [], 'gaps' => [],
                 'handover' => $handover,
+                'handoffReply' => $handoffReply,
                 'handoffActivated' => $handoffActivated,
                 'plan' => ['engine' => 'shared-tool-loop-v1', 'plannerError' => null, 'taskGraph' => ['response_requirements' => ['needs_human_handover' => $handover !== null]]],
                 'agentExecution' => true,

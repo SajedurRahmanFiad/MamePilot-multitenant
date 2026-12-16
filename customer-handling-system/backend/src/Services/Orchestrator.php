@@ -238,7 +238,7 @@ final class Orchestrator
                         (string) ($agentWork['handover'] ?? $liveState['handover_reason'] ?? 'Staff review requested.'),
                         (string) $customer['name'],
                         count($inboundIds),
-                        self::failureReply($agentCfg, $customer, $recentMessages, $text),
+                        trim((string) ($agentWork['handoffReply'] ?? '')) ?: self::failureReply($agentCfg, $customer, $recentMessages, $text),
                     );
                 }
                 $conversation['summary'] = self::refreshConversationSummary($tenantId, $conversation, (string) $lastTurn['id']);
@@ -278,7 +278,7 @@ final class Orchestrator
                     (string) ($agentWork['handover'] ?? $liveState['handover_reason'] ?? 'Staff review requested.'),
                     (string) $customer['name'],
                     count($inboundIds),
-                    self::failureReply($agentCfg, $customer, $recentMessages, $text),
+                    trim((string) ($agentWork['handoffReply'] ?? '')) ?: self::failureReply($agentCfg, $customer, $recentMessages, $text),
                 );
             }
             try {
@@ -313,7 +313,7 @@ final class Orchestrator
                 (string) ($liveState['handover_reason'] ?? 'Staff review requested.'),
                 (string) $customer['name'],
                 count($inboundIds),
-                self::failureReply($agentCfg, $customer, $recentMessages, $text),
+                trim((string) ($agentWork['handoffReply'] ?? '')) ?: self::failureReply($agentCfg, $customer, $recentMessages, $text),
             );
         }
         $processingFinished = true;
@@ -720,6 +720,15 @@ final class Orchestrator
             ['count' => max(1, $inboundCount), 'preview' => mb_substr($text, 0, 250), 'now' => Database::now(), 'id' => $conversation['id'], 't' => $tenantId],
         );
         if ($updated->rowCount() !== 1) throw new RuntimeException('Conversation could not be updated after suppressing an AI reply.');
+
+        if ($handoff) {
+            Database::update('conversations', [
+                'handoff' => 1,
+                'ai_status' => 'human_controlled',
+                'status' => 'needs_human',
+                'handover_reason' => mb_substr(trim($reason) ?: 'Staff review requested.', 0, 255),
+            ], 'id = :id AND tenant_id = :t', ['id' => $conversation['id'], 't' => $tenantId]);
+        }
 
         $reply = null;
         $replyMessageId = null;
