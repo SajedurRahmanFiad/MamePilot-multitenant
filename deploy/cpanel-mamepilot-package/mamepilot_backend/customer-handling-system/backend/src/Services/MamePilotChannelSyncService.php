@@ -163,11 +163,9 @@ final class MamePilotChannelSyncService
                 "SELECT m.id AS source_row_id, m.mid AS source_message_id, m.contact_id,
                         m.message_text, m.message_type, m.attachment_url, m.attachments_json,
                         m.media_mime_type, m.file_name, m.message_at, m.reply_to_mid AS reply_to_id,
-                        c.psid AS external_contact_id, c.name AS sender_name, NULL AS customer_phone,
-                        s.status AS processing_status
+                        c.psid AS external_contact_id, c.name AS sender_name, NULL AS customer_phone
                  FROM messenger_messages m
                  JOIN messenger_contacts c ON c.id = m.contact_id
-                 LEFT JOIN channel_message_states s ON s.channel = 'messenger' AND s.source_message_id = m.mid
                  WHERE m.direction = 'inbound' AND m.mid IS NOT NULL AND m.mid <> ''
                    AND m.message_type NOT IN ('reaction','unsent') AND m.contact_id = :contact_id
                    AND m.message_at >= :started_at AND m.mid <> :primary_id
@@ -180,11 +178,9 @@ final class MamePilotChannelSyncService
                         COALESCE(NULLIF(m.message_text, ''), m.caption) AS message_text,
                         m.message_type, m.media_url AS attachment_url, NULL AS attachments_json,
                         m.media_mime_type, m.file_name, m.message_at, m.reply_to_message_id AS reply_to_id,
-                        c.wa_id AS external_contact_id, c.name AS sender_name, c.phone_number AS customer_phone,
-                        s.status AS processing_status
+                        c.wa_id AS external_contact_id, c.name AS sender_name, c.phone_number AS customer_phone
                  FROM whatsapp_messages m
                  JOIN whatsapp_contacts c ON c.id = m.contact_id
-                 LEFT JOIN channel_message_states s ON s.channel = 'whatsapp' AND s.source_message_id = m.wa_message_id
                  WHERE m.direction = 'inbound' AND m.wa_message_id IS NOT NULL AND m.wa_message_id <> ''
                    AND m.message_type <> 'reaction' AND m.contact_id = :contact_id
                    AND m.message_at >= :started_at AND m.wa_message_id <> :primary_id
@@ -197,8 +193,13 @@ final class MamePilotChannelSyncService
         foreach ($messages as $message) {
             $sourceId = (string) ($message['source_message_id'] ?? '');
             if ($sourceId === '' || isset($alreadyQueued[$sourceId])) continue;
-            if (in_array((string) ($message['processing_status'] ?? ''), ['sent', 'skipped', 'handoff', 'ready', 'sending'], true)) continue;
-            if (empty($message['processing_status'])) {
+            $state = Database::fetchOne(
+                'SELECT status FROM channel_message_states WHERE channel = :channel AND source_message_id = :source_id LIMIT 1',
+                ['channel' => $channel, 'source_id' => $sourceId],
+            );
+            $processingStatus = (string) ($state['status'] ?? '');
+            if (in_array($processingStatus, ['sent', 'skipped', 'handoff', 'ready', 'sending'], true)) continue;
+            if ($processingStatus === '') {
                 Database::run(
                     "INSERT IGNORE INTO channel_message_states (channel, source_message_id, source_row_id, contact_id, status)
                      VALUES (:channel, :source_id, :row_id, :contact_id, 'pending')",

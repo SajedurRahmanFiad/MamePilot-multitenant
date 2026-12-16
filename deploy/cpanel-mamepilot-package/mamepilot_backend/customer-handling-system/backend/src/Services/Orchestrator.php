@@ -200,7 +200,7 @@ final class Orchestrator
         while (true) {
             if ($channelContactId !== '' && !empty($payload['_channelSourceMessageAt'])) {
                 if (!empty($result['pendingMessages'])) {
-                    MamePilotChannelSyncService::queuePendingMessagesForActiveTurn($tenantId, (string) $conversation['id'], $payload);
+                    self::queueChannelMessagesSafely($tenantId, (string) $conversation['id'], $payload);
                 } else {
                     self::collectChannelMessagesUntilQuiet($tenantId, (string) $conversation['id'], $payload);
                 }
@@ -288,11 +288,7 @@ final class Orchestrator
                 throw $e;
             }
             if ($channelContactId !== '' && !empty($payload['_channelSourceMessageAt'])) {
-                MamePilotChannelSyncService::queuePendingMessagesForActiveTurn(
-                    $tenantId,
-                    (string) $conversation['id'],
-                    $payload,
-                );
+                self::queueChannelMessagesSafely($tenantId, (string) $conversation['id'], $payload);
             }
             if (!empty($result['pendingMessages'])) continue;
             if (self::reopenFinalizedReplyForBufferedMessages($tenantId, (string) $conversation['id'], $processingToken, (string) ($result['replyMessageId'] ?? ''))) continue;
@@ -415,6 +411,16 @@ final class Orchestrator
         ];
     }
 
+    private static function queueChannelMessagesSafely(string $tenantId, string $conversationId, array $payload): int
+    {
+        try {
+            return MamePilotChannelSyncService::queuePendingMessagesForActiveTurn($tenantId, $conversationId, $payload);
+        } catch (Throwable $error) {
+            error_log('[Inbox coalescing] Could not collect new channel messages: ' . mb_substr($error->getMessage(), 0, 300));
+            return 0;
+        }
+    }
+
     private static function collectChannelMessagesUntilQuiet(string $tenantId, string $conversationId, array $payload): void
     {
         $startedAt = microtime(true);
@@ -422,7 +428,7 @@ final class Orchestrator
         $quietWindowSeconds = 0.8;
         $maximumWaitSeconds = 3.0;
         do {
-            $added = MamePilotChannelSyncService::queuePendingMessagesForActiveTurn($tenantId, $conversationId, $payload);
+            $added = self::queueChannelMessagesSafely($tenantId, $conversationId, $payload);
             if ($added > 0) $quietSince = microtime(true);
             if (microtime(true) - $quietSince >= $quietWindowSeconds || microtime(true) - $startedAt >= $maximumWaitSeconds) break;
             usleep(200_000);
