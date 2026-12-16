@@ -1075,7 +1075,7 @@ final class AgentToolExecutor
             'channel' => (string) ($input['channel'] ?? ''), 'language' => (string) ($input['language'] ?? ''),
         ];
         if (array_key_exists('city', $input)) $customerInput['city'] = (string) $input['city'];
-        $order = Database::transaction(static function () use ($tenantId, $conversationId, $customerInput, $items, $subtotal, $shipping, $zoneName, $orderedAt, $timezone, $key, $dryRun, $shippingInput, $input): array {
+        $order = Database::transaction(static function () use ($tenantId, $conversationId, $customerInput, $items, $subtotal, $shipping, $zoneName, $orderedAt, $timezone, $key, $dryRun, $shippingInput, $input, $staffOrderAction): array {
             $customer = self::upsertCustomer($tenantId, $conversationId, $customerInput, $dryRun, false);
             if (!empty($customer['clarification_needed']) || !is_string($customer['customer_id'] ?? null) || $customer['customer_id'] === '') {
                 return ['customer' => $customer, 'order' => null];
