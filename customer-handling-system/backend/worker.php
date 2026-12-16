@@ -2,9 +2,8 @@
 declare(strict_types=1);
 
 /**
- * Background worker. Run via cron every minute:
- *   * * * * * MAMEPILOT_TENANT_HOST=abc.app.fiad.me php /path/to/backend/worker.php >> /path/to/backend/storage/worker.log 2>&1
- * Or pass --tenant-host=abc.app.fiad.me. The first run records channel cursors
+ * Background worker. Production runs one supervised regular worker per active tenant.
+ * For a manual one-off tick, pass --tenant-host=abc.app.fiad.me. The first run records channel cursors
  * without importing or replying to historical messages.
  * For Playground's long-running jobs, use a dedicated persistent process:
  *   php /path/to/backend/worker.php --playground --daemon
@@ -79,5 +78,5 @@ do {
     }
 
     if (!$daemon || $claimed > 0) echo '[' . date('c') . "] worker tick done ($claimed jobs)\n";
-    if ($daemon && $claimed === 0) sleep(1);
+    if ($daemon && $claimed === 0) sleep($regularOnly ? 15 : 1);
 } while ($daemon);

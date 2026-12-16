@@ -140,7 +140,7 @@ docker compose ps vector-db vector-embeddings
 
 Do not open ports `6333` or `8081` in the VPS firewall, and do not change the Compose port bindings to `0.0.0.0`. PHP reads the same private `.env` file. Playground knowledge retrieval reports an error if either vector service or the Qdrant API key is unavailable; Inbox knowledge retrieval continues to use its existing SQL-backed path.
 
-The release also installs and starts `mamepilot-playground-worker.service`. Its supervisor reads active, fully provisioned tenant domains from the platform database and starts one persistent `--playground --daemon` worker per tenant. It refreshes tenant membership every 15 seconds, starts workers automatically after tenant provisioning completes, and stops them when tenants are suspended or removed. The systemd unit runs as `fiad:www-data`; worker output is available with `sudo journalctl -u mamepilot-playground-worker.service -f`.
+The release installs and starts `mamepilot-playground-worker.service` and `mamepilot-regular-worker.service`. Each supervisor reads active, fully provisioned tenant domains from the platform database and starts one persistent worker of its type per tenant. They refresh tenant membership every 15 seconds, start workers automatically after tenant provisioning completes, and stop them when tenants are suspended or removed. The regular worker runs channel sync and normal queued jobs; the Playground worker handles Playground jobs. The systemd units run as `fiad:www-data`; inspect them with `sudo systemctl status mamepilot-regular-worker.service mamepilot-playground-worker.service --no-pager` and follow logs with `sudo journalctl -u mamepilot-regular-worker.service -f`.
 
 ## 8. First-time central platform setup
 
