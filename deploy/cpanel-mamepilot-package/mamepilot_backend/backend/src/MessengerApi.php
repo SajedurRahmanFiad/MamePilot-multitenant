@@ -78,7 +78,7 @@ final class MessengerApi extends BaseService
             if ($appId === '' || $appSecret === '' || $configId === '') {
                 throw new RuntimeException('Instagram Unified Login is not configured. Ask the platform administrator to add the shared Meta app credentials and Instagram Unified Login configuration ID.');
             }
-            return $this->completeInstagramUnifiedLogin($code, $appId, $appSecret, $configId, $graphVersion);
+            return $this->completeInstagramUnifiedLogin($code, $appId, $appSecret, $configId, $graphVersion, $redirectUri);
         }
         $appId = trim((string) ($shared['appId'] ?? $shared['messengerAppId'] ?? ''));
         $appSecret = trim((string) ($shared['appSecret'] ?? $shared['messengerAppSecret'] ?? ''));
@@ -160,13 +160,14 @@ final class MessengerApi extends BaseService
         ];
     }
 
-    private function completeInstagramUnifiedLogin(string $code, string $appId, string $appSecret, string $configId, string $graphVersion): array
+    private function completeInstagramUnifiedLogin(string $code, string $appId, string $appSecret, string $configId, string $graphVersion, string $redirectUri): array
     {
         try {
             $tokenResponse = $this->graphRequestWithToken('GET', '/oauth/access_token', null, null, $graphVersion, [
                 'client_id' => $appId,
                 'client_secret' => $appSecret,
                 'code' => $code,
+                'redirect_uri' => $redirectUri,
             ]);
         } catch (\Throwable $exception) {
             error_log('[Instagram connect] Unified Login code exchange failed: ' . $exception->getMessage());
