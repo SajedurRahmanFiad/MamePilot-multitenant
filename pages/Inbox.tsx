@@ -1475,7 +1475,7 @@ const Inbox: React.FC = () => {
             <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
               <img src={channelIcon(selected.channel)} alt="" className="h-4 w-4 shrink-0 rounded-full object-cover" />
               {selected.channel === 'whatsapp'
-                ? ` · +${(selectedContact as WhatsAppContact).phoneNumber}`
+                ? ` · ${/^\d+$/.test((selectedContact as WhatsAppContact).phoneNumber) ? '+' : ''}${(selectedContact as WhatsAppContact).phoneNumber}`
                 : (selectedContact as MessengerContact).canReply ? ' · Ready to reply' : ' · Waiting for customer'}
             </p>
           </div>

@@ -85,10 +85,14 @@ try {
         ':phone' => '8801700000000', ':platform' => 'CLOUD_API', ':id' => 'whatsapp-default',
     ]);
 
+    $bsuid = 'US.' . str_repeat('7', 128);
     $payload = [
         'entry' => [[
             'changes' => [
-                ['field' => 'messages', 'value' => ['contacts' => [['wa_id' => '8801800000000', 'profile' => ['name' => 'Inbound customer']]], 'messages' => [['from' => '8801800000000', 'id' => 'wamid.in.' . $stamp, 'timestamp' => (string) time(), 'type' => 'text', 'text' => ['body' => 'Hello from customer']]]]],
+                ['field' => 'messages', 'value' => ['contacts' => [['wa_id' => '8801800000000', 'profile' => ['name' => 'Inbound customer']], ['user_id' => $bsuid, 'username' => 'bsuid-customer']], 'messages' => [
+                    ['from' => '8801800000000', 'id' => 'wamid.in.' . $stamp, 'timestamp' => (string) time(), 'type' => 'text', 'text' => ['body' => 'Hello from customer']],
+                    ['from_user_id' => $bsuid, 'id' => 'wamid.bsuid.' . $stamp, 'timestamp' => (string) time(), 'type' => 'text', 'text' => ['body' => 'Hello from BSUID customer']],
+                ]]],
                 ['field' => 'smb_message_echoes', 'value' => ['messages' => [['from' => '8801700000000', 'to' => '8801800000000', 'id' => 'wamid.echo.' . $stamp, 'timestamp' => (string) time(), 'type' => 'text', 'text' => ['body' => 'Sent from Business app']]]]],
             ],
         ]],
@@ -101,11 +105,16 @@ try {
     catch (RuntimeException $exception) { $rejected = str_contains($exception->getMessage(), 'signature'); }
     whatsappCoexistenceAssert($rejected, 'Invalid WhatsApp signature was accepted or failed for the wrong reason.');
     $result = $whatsapp->handleWebhook($raw, $signature);
-    whatsappCoexistenceAssert((int) ($result['processed'] ?? 0) === 2, 'Inbound and Business app echo messages were not both processed.');
+    whatsappCoexistenceAssert((int) ($result['processed'] ?? 0) === 3, 'Phone-number inbound, BSUID inbound, and Business app echo messages were not all processed.');
     $whatsapp->handleWebhook($raw, $signature);
-    $rows = $database->fetchAll('SELECT direction, message_text FROM whatsapp_messages WHERE wa_message_id LIKE :prefix ORDER BY direction ASC', [':prefix' => 'wamid.%.' . $stamp]);
+    $rows = $database->fetchAll('SELECT direction, message_text FROM whatsapp_messages WHERE wa_message_id IN (:inbound, :echo) ORDER BY direction ASC', [':inbound' => 'wamid.in.' . $stamp, ':echo' => 'wamid.echo.' . $stamp]);
     whatsappCoexistenceAssert(count($rows) === 2, 'WhatsApp webhook messages were not persisted exactly once.');
     whatsappCoexistenceAssert(($rows[0]['direction'] ?? '') === 'inbound' && ($rows[1]['direction'] ?? '') === 'outbound', 'Business app echo direction was not preserved.');
+    $bsuidContact = $database->fetchOne('SELECT id, wa_id, phone_number, profile_name FROM whatsapp_contacts WHERE wa_id = :wa_id LIMIT 1', [':wa_id' => $bsuid]);
+    whatsappCoexistenceAssert(($bsuidContact['wa_id'] ?? '') === $bsuid && ($bsuidContact['phone_number'] ?? null) === '', 'Business-Scoped User ID was not preserved separately from a phone number.');
+    whatsappCoexistenceAssert(($bsuidContact['profile_name'] ?? '') === 'bsuid-customer', 'WhatsApp contact username was not used as the BSUID profile name.');
+    $bsuidMessage = $database->fetchOne('SELECT direction, message_text FROM whatsapp_messages WHERE wa_message_id = :message_id LIMIT 1', [':message_id' => 'wamid.bsuid.' . $stamp]);
+    whatsappCoexistenceAssert(($bsuidMessage['direction'] ?? '') === 'inbound' && ($bsuidMessage['message_text'] ?? '') === 'Hello from BSUID customer', 'BSUID-only webhook message was not persisted.');
 
     $disconnectPayload = ['entry' => [['changes' => [['field' => 'account_update', 'value' => ['event' => 'PARTNER_REMOVED']]]]]];
     $disconnectRaw = json_encode($disconnectPayload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);

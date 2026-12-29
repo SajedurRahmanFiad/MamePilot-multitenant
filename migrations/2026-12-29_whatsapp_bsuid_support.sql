@@ -1,0 +1,3 @@
+ALTER TABLE whatsapp_contacts
+  MODIFY COLUMN wa_id VARCHAR(191) NOT NULL,
+  MODIFY COLUMN phone_number VARCHAR(191) NOT NULL;

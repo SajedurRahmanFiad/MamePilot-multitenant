@@ -842,9 +842,7 @@ final class WhatsAppApi extends BaseService
                 $this->database->execute('UPDATE whatsapp_settings SET last_webhook_at = :webhook_at, updated_at = :updated_at WHERE id = :id', [':webhook_at' => $now, ':updated_at' => $now, ':id' => self::SETTINGS_ID]);
 
                 $profiles = $this->extractWebhookProfiles($value);
-                foreach ($profiles as $waId => $profileName) {
-                    // PHP converts all-digit array keys to integers; restore
-                    // the phone identifier's string contract before binding it.
+                foreach ($profiles['contacts'] as $waId => $profileName) {
                     $this->upsertInboundContact((string) $waId, $profileName);
                 }
                 if ($field === 'smb_app_state_sync') continue;
@@ -856,13 +854,28 @@ final class WhatsAppApi extends BaseService
                 foreach ($messages as $message) {
                     $isEcho = in_array($field, ['smb_message_echoes', 'message_echoes'], true);
                     $direction = $isEcho ? 'outbound' : ($field === 'history' ? $this->historyMessageDirection($message, $settings) : 'inbound');
-                    $contactWaId = $direction === 'outbound'
-                        ? trim((string) ($message['to'] ?? $message['recipient_id'] ?? ''))
-                        : trim((string) ($message['from'] ?? ''));
-                    if ($contactWaId === '' || $contactWaId === (string) ($settings['phone_number_id'] ?? '')) {
-                        $contactWaId = trim((string) ($message['from'] ?? ''));
+                    $peerFields = $direction === 'outbound'
+                        ? ['to', 'to_user_id', 'to_parent_user_id', 'recipient_id', 'recipient_user_id', 'recipient_parent_user_id']
+                        : ['from', 'from_user_id', 'from_parent_user_id'];
+                    $contactWaId = '';
+                    foreach ($peerFields as $peerField) {
+                        $candidate = $this->normalizeWhatsAppUserId((string) ($message[$peerField] ?? ''));
+                        if ($candidate !== '' && $candidate !== (string) ($settings['phone_number_id'] ?? '')) {
+                            $contactWaId = $candidate;
+                            break;
+                        }
                     }
-                    $profileName = $profiles[$contactWaId] ?? null;
+                    if ($contactWaId === '') {
+                        foreach (['from', 'from_user_id', 'from_parent_user_id', 'to', 'to_user_id', 'to_parent_user_id', 'recipient_id', 'recipient_user_id', 'recipient_parent_user_id'] as $peerField) {
+                            $candidate = $this->normalizeWhatsAppUserId((string) ($message[$peerField] ?? ''));
+                            if ($candidate !== '' && $candidate !== (string) ($settings['phone_number_id'] ?? '')) {
+                                $contactWaId = $candidate;
+                                break;
+                            }
+                        }
+                    }
+                    $contactWaId = $profiles['canonicalIds'][$contactWaId] ?? $contactWaId;
+                    $profileName = $profiles['names'][$contactWaId] ?? null;
                     $this->handleWebhookMessage($message, $contactWaId, $profileName, $settings, $direction, $field === 'messages');
                     $processed++;
                 }
@@ -1267,22 +1280,50 @@ final class WhatsAppApi extends BaseService
         ]);
     }
 
-    /** @return array<string, string> */
+    /**
+     * @return array{
+     *   contacts: array<string, string|null>,
+     *   names: array<string, string|null>,
+     *   canonicalIds: array<string, string>
+     * }
+     */
     private function extractWebhookProfiles(array $value): array
     {
-        $profiles = [];
+        $profiles = ['contacts' => [], 'names' => [], 'canonicalIds' => []];
         $walk = function ($node) use (&$walk, &$profiles): void {
             if (!is_array($node)) return;
-            $waId = trim((string) ($node['wa_id'] ?? $node['phone_number'] ?? ''));
+            $waId = $this->normalizeWhatsAppUserId((string) ($node['wa_id'] ?? ''));
+            if ($waId === '') $waId = $this->normalizeWhatsAppUserId((string) ($node['phone_number'] ?? ''));
+            $userId = $this->normalizeWhatsAppUserId((string) ($node['user_id'] ?? ''));
+            $parentUserId = $this->normalizeWhatsAppUserId((string) ($node['parent_user_id'] ?? ''));
             $profile = is_array($node['profile'] ?? null) ? $node['profile'] : [];
-            $name = trim((string) ($profile['name'] ?? $node['name'] ?? $node['contact_name'] ?? ''));
-            if ($waId !== '' && preg_match('/^\d{7,20}$/', preg_replace('/\D+/', '', $waId) ?: '') === 1) {
-                $profiles[preg_replace('/\D+/', '', $waId) ?: $waId] = $name;
+            $name = trim((string) ($profile['name'] ?? ''));
+            if ($name === '') $name = trim((string) ($node['username'] ?? $profile['username'] ?? $node['name'] ?? $node['contact_name'] ?? ''));
+            $canonicalId = $waId !== '' ? $waId : ($parentUserId !== '' ? $parentUserId : $userId);
+            if ($canonicalId !== '') {
+                $profiles['contacts'][$canonicalId] = $name !== '' ? $name : null;
+                foreach (array_unique(array_filter([$waId, $userId, $parentUserId])) as $alias) {
+                    $profiles['names'][$alias] = $name !== '' ? $name : null;
+                    $profiles['canonicalIds'][$alias] = $canonicalId;
+                }
             }
             foreach ($node as $child) if (is_array($child)) $walk($child);
         };
         $walk($value);
         return $profiles;
+    }
+
+    private function normalizeWhatsAppUserId(string $value): string
+    {
+        $value = trim($value);
+        if ($value === '') return '';
+        if (preg_match('/^\d{7,20}$/', $value) === 1) return $value;
+
+        $digits = preg_replace('/\D+/', '', $value) ?: '';
+        if ($digits !== '' && preg_match('/^\d{7,20}$/', $digits) === 1) return $digits;
+        if (preg_match('/^[A-Za-z]{2}\.(?:ENT\.)?[A-Za-z0-9]{1,128}$/', $value) === 1) return $value;
+
+        return '';
     }
 
     /** @return array<int, array<string, mixed>> */
@@ -1292,7 +1333,7 @@ final class WhatsAppApi extends BaseService
         $walk = function ($node) use (&$walk, &$messages): void {
             if (!is_array($node)) return;
             $messageId = trim((string) ($node['id'] ?? $node['message_id'] ?? ''));
-            $hasPeer = trim((string) ($node['from'] ?? $node['to'] ?? $node['recipient_id'] ?? '')) !== '';
+            $hasPeer = trim((string) ($node['from'] ?? $node['from_user_id'] ?? $node['from_parent_user_id'] ?? $node['to'] ?? $node['to_user_id'] ?? $node['to_parent_user_id'] ?? $node['recipient_id'] ?? $node['recipient_user_id'] ?? $node['recipient_parent_user_id'] ?? '')) !== '';
             $type = trim((string) ($node['type'] ?? ''));
             if ($messageId !== '' && $hasPeer && $type !== '') {
                 if (!isset($node['id'])) $node['id'] = $messageId;
@@ -1320,7 +1361,7 @@ final class WhatsAppApi extends BaseService
 
     private function handleWebhookMessage(array $message, string $contactWaId, ?string $profileName, ?array $settings, string $direction, bool $isLiveInbound): void
     {
-        $contactWaId = preg_replace('/\D+/', '', $contactWaId) ?: '';
+        $contactWaId = $this->normalizeWhatsAppUserId($contactWaId);
         $messageId = trim((string) ($message['id'] ?? $message['message_id'] ?? ''));
         if ($contactWaId === '' || $messageId === '') return;
         $type = trim((string) ($message['type'] ?? 'text')) ?: 'text';
@@ -1436,14 +1477,17 @@ final class WhatsAppApi extends BaseService
 
     private function upsertInboundContact(string $waId, ?string $profileName): array
     {
+        $waId = $this->normalizeWhatsAppUserId($waId);
+        if ($waId === '') throw new RuntimeException('WhatsApp contact identifier is invalid.');
         $existing = $this->database->fetchOne('SELECT * FROM whatsapp_contacts WHERE wa_id = :wa_id LIMIT 1', [':wa_id' => $waId]);
         if ($existing !== null) {
             if ($profileName !== null && trim($profileName) !== '') $this->database->execute('UPDATE whatsapp_contacts SET profile_name = :profile, name = IF(name IS NULL OR name = \'\', :name, name), updated_at = :updated WHERE id = :id', [':profile' => $profileName, ':name' => $profileName, ':updated' => $this->database->nowUtc(), ':id' => $existing['id']]);
             return $existing;
         }
         $now = $this->database->nowUtc(); $id = $this->uuid4();
-        $this->database->execute('INSERT INTO whatsapp_contacts (id, wa_id, phone_number, name, profile_name, created_at, updated_at) VALUES (:id, :wa_id, :phone, :name, :profile, :created, :updated)', [':id' => $id, ':wa_id' => $waId, ':phone' => $waId, ':name' => $profileName, ':profile' => $profileName, ':created' => $now, ':updated' => $now]);
-        return $this->database->fetchOne('SELECT * FROM whatsapp_contacts WHERE id = :id LIMIT 1', [':id' => $id]) ?: ['id' => $id, 'wa_id' => $waId, 'phone_number' => $waId, 'name' => $profileName];
+        $phoneNumber = ctype_digit($waId) ? $waId : '';
+        $this->database->execute('INSERT INTO whatsapp_contacts (id, wa_id, phone_number, name, profile_name, created_at, updated_at) VALUES (:id, :wa_id, :phone, :name, :profile, :created, :updated)', [':id' => $id, ':wa_id' => $waId, ':phone' => $phoneNumber, ':name' => $profileName, ':profile' => $profileName, ':created' => $now, ':updated' => $now]);
+        return $this->database->fetchOne('SELECT * FROM whatsapp_contacts WHERE id = :id LIMIT 1', [':id' => $id]) ?: ['id' => $id, 'wa_id' => $waId, 'phone_number' => $phoneNumber, 'name' => $profileName];
     }
 
     private function downloadMedia(string $mediaId, string $mime, string $fileName): ?string
@@ -1512,7 +1556,7 @@ final class WhatsAppApi extends BaseService
             );
             $handoff = $handoffRow !== null;
         }
-        return ['id' => (string) ($row['id'] ?? ''), 'waId' => (string) ($row['wa_id'] ?? ''), 'phoneNumber' => (string) ($row['phone_number'] ?? $row['wa_id'] ?? ''), 'name' => $name, 'profileName' => (string) ($row['profile_name'] ?? ''), 'unreadCount' => (int) ($row['unread_count'] ?? 0), 'handoff' => $handoff, 'lastMessagePreview' => $preview, 'lastMessageType' => (string) ($row['last_message_type'] ?? ''), 'lastMessageDirection' => (string) ($row['last_message_direction'] ?? ''), 'lastMessageAt' => $this->toIso($row['last_message_at'] ?? null), 'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null)];
+        return ['id' => (string) ($row['id'] ?? ''), 'waId' => (string) ($row['wa_id'] ?? ''), 'phoneNumber' => (string) (($row['phone_number'] ?? '') !== '' ? $row['phone_number'] : ($row['wa_id'] ?? '')), 'name' => $name, 'profileName' => (string) ($row['profile_name'] ?? ''), 'unreadCount' => (int) ($row['unread_count'] ?? 0), 'handoff' => $handoff, 'lastMessagePreview' => $preview, 'lastMessageType' => (string) ($row['last_message_type'] ?? ''), 'lastMessageDirection' => (string) ($row['last_message_direction'] ?? ''), 'lastMessageAt' => $this->toIso($row['last_message_at'] ?? null), 'createdAt' => $this->toIso($row['created_at'] ?? null), 'updatedAt' => $this->toIso($row['updated_at'] ?? null)];
     }
 
     /** @return array<string, mixed> */
@@ -1560,7 +1604,7 @@ final class WhatsAppApi extends BaseService
         }
         $ensuredForRequest = true;
         if (!$this->tableExists('whatsapp_settings')) $this->database->execute("CREATE TABLE IF NOT EXISTS whatsapp_settings (id VARCHAR(64) NOT NULL, access_token TEXT NULL, phone_number_id VARCHAR(64) NULL, business_account_id VARCHAR(64) NULL, embedded_signup_app_id VARCHAR(64) NULL, embedded_signup_config_id VARCHAR(64) NULL, verify_token VARCHAR(255) NULL, app_secret VARCHAR(500) NULL, webhook_url VARCHAR(500) NULL, graph_version VARCHAR(16) NOT NULL DEFAULT 'v26.0', display_phone_number VARCHAR(64) NULL, verified_name VARCHAR(191) NULL, quality_rating VARCHAR(32) NULL, platform_type VARCHAR(32) NULL, is_on_biz_app TINYINT(1) NULL, connection_status VARCHAR(32) NOT NULL DEFAULT 'disconnected', contacts_sync_request_id VARCHAR(255) NULL, contacts_sync_requested_at DATETIME NULL, history_sync_request_id VARCHAR(255) NULL, history_sync_requested_at DATETIME NULL, last_webhook_at DATETIME NULL, welcome_message TEXT NULL, get_started_enabled TINYINT(1) NOT NULL DEFAULT 0, ice_breakers_json LONGTEXT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        if (!$this->tableExists('whatsapp_contacts')) $this->database->execute("CREATE TABLE IF NOT EXISTS whatsapp_contacts (id VARCHAR(64) NOT NULL, wa_id VARCHAR(32) NOT NULL, phone_number VARCHAR(32) NOT NULL, name VARCHAR(191) NULL, profile_name VARCHAR(191) NULL, unread_count INT NOT NULL DEFAULT 0, last_message_preview VARCHAR(500) NULL, last_message_type VARCHAR(32) NULL, last_message_at DATETIME NULL, welcome_sent_at DATETIME NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id), UNIQUE KEY uq_whatsapp_contacts_wa_id (wa_id), KEY idx_whatsapp_contacts_last_message_at (last_message_at), KEY idx_whatsapp_contacts_unread (unread_count), KEY idx_whatsapp_contacts_welcome_sent (welcome_sent_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        if (!$this->tableExists('whatsapp_contacts')) $this->database->execute("CREATE TABLE IF NOT EXISTS whatsapp_contacts (id VARCHAR(64) NOT NULL, wa_id VARCHAR(191) NOT NULL, phone_number VARCHAR(191) NOT NULL, name VARCHAR(191) NULL, profile_name VARCHAR(191) NULL, unread_count INT NOT NULL DEFAULT 0, last_message_preview VARCHAR(500) NULL, last_message_type VARCHAR(32) NULL, last_message_at DATETIME NULL, welcome_sent_at DATETIME NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id), UNIQUE KEY uq_whatsapp_contacts_wa_id (wa_id), KEY idx_whatsapp_contacts_last_message_at (last_message_at), KEY idx_whatsapp_contacts_unread (unread_count), KEY idx_whatsapp_contacts_welcome_sent (welcome_sent_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         if (!$this->tableExists('whatsapp_messages')) $this->database->execute("CREATE TABLE IF NOT EXISTS whatsapp_messages (id VARCHAR(64) NOT NULL, contact_id VARCHAR(64) NOT NULL, wa_message_id VARCHAR(255) NULL, direction VARCHAR(16) NOT NULL, message_type VARCHAR(32) NOT NULL DEFAULT 'text', message_text LONGTEXT NULL, caption TEXT NULL, media_id VARCHAR(255) NULL, media_url VARCHAR(500) NULL, media_mime_type VARCHAR(127) NULL, file_name VARCHAR(255) NULL, status VARCHAR(32) NOT NULL DEFAULT 'received', error_code VARCHAR(64) NULL, error_message TEXT NULL, reply_to_message_id VARCHAR(255) NULL, payload_json LONGTEXT NULL, message_at DATETIME NOT NULL, created_by VARCHAR(64) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id), UNIQUE KEY uq_whatsapp_messages_wa_message_id (wa_message_id), KEY idx_whatsapp_messages_contact_time (contact_id, message_at), KEY idx_whatsapp_messages_status (status)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         if (!$this->columnExists('whatsapp_settings', 'welcome_message')) $this->database->execute('ALTER TABLE whatsapp_settings ADD COLUMN welcome_message TEXT NULL AFTER quality_rating');
         if (!$this->columnExists('whatsapp_settings', 'get_started_enabled')) $this->database->execute('ALTER TABLE whatsapp_settings ADD COLUMN get_started_enabled TINYINT(1) NOT NULL DEFAULT 0 AFTER welcome_message');
