@@ -5,8 +5,8 @@ import { useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, AudioLines, Bot, FileText, Heart, ImagePlus, Info, Loader2, MessageCircle, Paperclip, Pause, Phone, Play, RefreshCw, Reply, Search, Send, StopCircle, Trash2, UserRound, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { MessengerContact, MessengerMessage, WhatsAppContact, WhatsAppMessage } from '../types';
 import { theme } from '../theme';
-import { useMessengerContacts, useMessengerMessages, useWhatsAppContacts, useWhatsAppMessages, useWhatsAppTemplates } from '../src/hooks/useQueries';
-import { useCreateWhatsAppConversation, useMarkMessengerConversationRead, useMarkWhatsAppConversationRead, useSendMessengerMediaMessage, useSendMessengerMessage, useSendMessengerReaction, useSendWhatsAppMediaMessage, useSendWhatsAppMessage, useSendWhatsAppReaction, useSendWhatsAppTemplate, useSendMessengerSenderAction, useSendWhatsAppTypingIndicator } from '../src/hooks/useMutations';
+import { useMessengerContacts, useMessengerMessages, useWhatsAppContacts, useWhatsAppMessages } from '../src/hooks/useQueries';
+import { useCreateWhatsAppConversation, useMarkMessengerConversationRead, useMarkWhatsAppConversationRead, useSendMessengerMediaMessage, useSendMessengerMessage, useSendMessengerReaction, useSendWhatsAppMediaMessage, useSendWhatsAppMessage, useSendWhatsAppReaction, useSendMessengerSenderAction, useSendWhatsAppTypingIndicator } from '../src/hooks/useMutations';
 import { useCapabilities } from '../src/hooks/useCapabilities';
 import { fetchMessengerMessages, fetchMessengerMessagesByIds, fetchWhatsAppMessages, fetchWhatsAppMessagesByIds, refreshMessengerContactProfile } from '../src/services/supabaseQueries';
 import { useAuth } from '../src/contexts/AuthProvider';
@@ -18,7 +18,6 @@ type InboxMessage = MessengerMessage | WhatsAppMessage;
 type PendingInboxMessage = InboxMessage;
 type InboxReaction = { emoji: string; actor: 'page' | 'contact' };
 type InboxMessagePage = { contact: MessengerContact | WhatsAppContact; data: InboxMessage[]; cursor?: { updatedAt: string; id: string }; hasOlder?: boolean; olderCursor?: { messageAt: string; id: string } | null };
-type InboxTemplate = { id: string; name: string; language: string; status: string; category: string; components?: any[] };
 type QueuedAttachment = { id: string; file: File; previewUrl: string; voice: boolean; asDocument: boolean; waveform?: number[] };
 type AgentDebugEntry = {
   at?: string;
@@ -159,11 +158,15 @@ const CustomerInfoPanel: React.FC<{
 }> = ({ selected, profile, profileLoading, profileError, profileSaving, profileSaveError, onSaveProfile, orders, debugEntries, debugLoading, debugError, conversationId, clearHistoryLoading, clearHistoryError, clearHistorySuccess, onClearHistory, onClose, isMobile }) => {
   const contact = selected.contact;
   const whatsapp = selected.channel === 'whatsapp';
-  const instagram = selected.channel === 'instagram';
   const whatsappContact = whatsapp ? contact as WhatsAppContact : null;
   const messengerContact = !whatsapp ? contact as MessengerContact : null;
   const username = messengerContact?.username?.trim() || '';
   const displayUsername = username ? (username.startsWith('@') ? username : `@${username}`) : '';
+  const phoneNumber = whatsappContact?.phoneNumber.trim() || '';
+  const displayIdentity = phoneNumber
+    ? (phoneNumber.startsWith('+') ? phoneNumber : `+${phoneNumber}`)
+    : displayUsername;
+  const profilePictureUrl = 'profilePictureUrl' in contact ? contact.profilePictureUrl.trim() : '';
   const contactName = contact.name.trim();
   const profileName = profile?.profile.name.trim() || '';
   const fallbackNames = ['Messenger customer', 'Instagram customer'];
@@ -225,9 +228,9 @@ const CustomerInfoPanel: React.FC<{
       {isMobile && <button type="button" onClick={onClose} aria-label="Close customer information" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X size={18} /></button>}
     </div>
     <div className="flex-1 overflow-y-auto p-4">
-      <div className="flex items-center gap-3">
-        {messengerContact?.profilePictureUrl ? <img src={messengerContact.profilePictureUrl} alt="" className="h-12 w-12 rounded-full object-cover" /> : <div className="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-sm font-bold text-slate-600">{initials(initialName)}</div>}
-        <div className="min-w-0"><p className="truncate text-sm font-bold text-slate-900">{initialName}</p><p className="mt-0.5 text-xs text-slate-500">{channelLabel(selected.channel)}</p></div>
+      <div className="flex min-w-0 items-center gap-3">
+        {profilePictureUrl ? <img src={profilePictureUrl} alt="" className="h-12 w-12 shrink-0 rounded-full object-cover" /> : <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-bold text-slate-600">{initials(initialName)}</div>}
+        <div className="min-w-0"><p className="truncate text-sm font-bold text-slate-900">{initialName}</p><p className="mt-0.5 truncate text-xs text-slate-500">{displayIdentity || channelLabel(selected.channel)}</p></div>
       </div>
       <section className="mt-5 space-y-3 border-t border-slate-200 pt-4">
         <div className="flex items-center justify-between gap-2">
@@ -235,19 +238,14 @@ const CustomerInfoPanel: React.FC<{
           {profileLoading && <Loader2 size={14} className="animate-spin text-slate-400" />}
         </div>
         {profileError && <p className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{profileError}</p>}
-        <label className="block text-xs font-semibold text-slate-600">Customer name<input readOnly={instagram} value={form.name} onChange={(event) => editForm({ name: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)] focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 read-only:bg-slate-50 read-only:text-slate-600" /></label>
-        {isMobile && displayUsername && <label className="block text-xs font-semibold text-slate-600">Username<input readOnly value={displayUsername} className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-normal text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2" /></label>}
-        {!instagram && <>
-          <label className="block text-xs font-semibold text-slate-600">Phone number<input value={form.phone} onChange={(event) => editForm({ phone: event.target.value })} placeholder={whatsapp && !whatsappContact?.phoneNumber ? 'Not provided by WhatsApp' : 'Enter a phone number'} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)]" /></label>
-          <label className="block text-xs font-semibold text-slate-600">Address<textarea rows={2} value={form.address} onChange={(event) => editForm({ address: event.target.value })} className="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)]" /></label>
-          <label className="block text-xs font-semibold text-slate-600">Interested product name<input value={form.interestedProduct} onChange={(event) => editForm({ interestedProduct: event.target.value })} placeholder="Comma-separated product names" className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)]" /></label>
-        </>}
+        <label className="block text-xs font-semibold text-slate-600">Customer name<input value={form.name} onChange={(event) => editForm({ name: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)] focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2" /></label>
+        <label className="block text-xs font-semibold text-slate-600">Phone number<input value={form.phone} onChange={(event) => editForm({ phone: event.target.value })} placeholder={whatsapp && !whatsappContact?.phoneNumber ? 'Not provided by WhatsApp' : 'Enter a phone number'} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)] focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2" /></label>
+        <label className="block text-xs font-semibold text-slate-600">Address<textarea rows={2} value={form.address} onChange={(event) => editForm({ address: event.target.value })} className="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)] focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2" /></label>
+        <label className="block text-xs font-semibold text-slate-600">Interested product name<input value={form.interestedProduct} onChange={(event) => editForm({ interestedProduct: event.target.value })} placeholder="Comma-separated product names" className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)] focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2" /></label>
         {profile?.lastOrderUrl && <a href={profile.lastOrderUrl} target="_blank" rel="noreferrer" className="block rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100">Open last order</a>}
-        {!instagram && <>
-          <label className="block text-xs font-semibold text-slate-600">Special note<textarea rows={4} value={form.profileSummary} onChange={(event) => editForm({ profileSummary: event.target.value })} placeholder="Important customer preference or note" className="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)]" /></label>
-          {profileSaveError && <p className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{profileSaveError}</p>}
-          <button type="button" disabled={profileSaving || profileLoading} onClick={saveProfile} className="flex w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50">{profileSaving && <Loader2 size={14} className="animate-spin" />}Save profile</button>
-        </>}
+        <label className="block text-xs font-semibold text-slate-600">Special note<textarea rows={4} value={form.profileSummary} onChange={(event) => editForm({ profileSummary: event.target.value })} placeholder="Important customer preference or note" className="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)] focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2" /></label>
+        {profileSaveError && <p className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{profileSaveError}</p>}
+        <button type="button" disabled={profileSaving || profileLoading} aria-busy={profileSaving} onClick={saveProfile} className="flex min-h-9 w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed">{profileSaving && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}{profileSaving ? 'Saving profile' : 'Save profile'}</button>
       </section>
       <section className="mt-5 border-t border-slate-200 pt-4">
         <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">Orders</h4>
@@ -482,16 +480,6 @@ const AudioMessagePlayer: React.FC<{ src: string; audioAnalysisSrc?: string }> =
     <div className="min-w-0 flex-1"><div className="relative flex h-9 items-center"><RecordedAudioVisualizer waveform={waveform} progress={duration ? current / duration : 0} /><input type="range" min={0} max={duration || 1} step={0.01} value={current} onChange={(event) => { const value = Number(event.target.value); setCurrent(value); if (audioRef.current) audioRef.current.currentTime = value; }} aria-label="Seek voice message" className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></div><div className={`mt-0.5 flex justify-between text-[10px] tabular-nums ${muted}`}><span>{clockLabel(current)}</span><span>{clockLabel(duration, true)}</span></div>{playError && <a href={src} target="_blank" rel="noreferrer" className={`mt-1 block text-[10px] underline ${muted}`}>Audio could not play · Open voice message</a>}</div>
   </div>;
 };
-function templateFields(template?: InboxTemplate) {
-  const result: Array<{ key: string; componentIndex: number; componentType: string; placeholder: string }> = [];
-  (template?.components || []).forEach((component, componentIndex) => {
-    const componentType = String(component?.type || '').toLowerCase();
-    const values = Array.from(new Set(Array.from(String(component?.text || '').matchAll(/\{\{(\d+)\}\}/g), (match) => match[1]))).sort((a, b) => Number(a) - Number(b));
-    values.forEach((placeholder) => result.push({ key: `${componentIndex}:${placeholder}`, componentIndex, componentType, placeholder }));
-  });
-  return result;
-}
-
 const Inbox: React.FC = () => {
   const { hasCapability } = useCapabilities();
   const { user: currentUser } = useAuth();
@@ -548,10 +536,6 @@ const Inbox: React.FC = () => {
   const [imageZoom, setImageZoom] = useState(1);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [sendError, setSendError] = useState('');
-  const [templatesOpen, setTemplatesOpen] = useState(false);
-  const [templateSelection, setTemplateSelection] = useState('');
-  const [templateValues, setTemplateValues] = useState<Record<string, string>>({});
-
   useEffect(() => {
     if (!selected) {
       setConversationProfile(null);
@@ -725,15 +709,9 @@ const Inbox: React.FC = () => {
   const sendWhatsApp = useSendWhatsAppMessage();
   const sendWhatsAppMedia = useSendWhatsAppMediaMessage();
   const sendWhatsAppReaction = useSendWhatsAppReaction();
-  const sendWhatsAppTemplate = useSendWhatsAppTemplate();
   const sendMessengerTyping = useSendMessengerSenderAction();
   const sendWhatsAppTyping = useSendWhatsAppTypingIndicator();
   const createWhatsAppConversation = useCreateWhatsAppConversation();
-  const templatesQuery = useWhatsAppTemplates(templatesOpen);
-  const templates = (templatesQuery.data?.data || []) as InboxTemplate[];
-  const activeTemplate = templates.find((template) => `${template.name}:${template.language}` === templateSelection);
-  const activeTemplateFields = templateFields(activeTemplate);
-
   useEffect(() => {
     if (channelFilter === 'whatsapp') return;
     let cancelled = false;
@@ -954,6 +932,9 @@ const Inbox: React.FC = () => {
     }).sort((left, right) => String(left.messageAt || left.createdAt || '').localeCompare(String(right.messageAt || right.createdAt || '')) || left.id.localeCompare(right.id));
   }, [baseMessages, selected?.channel]);
   const selectedContact = selected?.contact || null;
+  const selectedProfilePictureUrl = selectedContact && 'profilePictureUrl' in selectedContact
+    ? selectedContact.profilePictureUrl.trim()
+    : '';
   const selectedPhoneNumber = selected?.channel === 'whatsapp'
     ? (selected.contact as WhatsAppContact).phoneNumber?.trim() || conversationProfile?.profile.phone?.trim() || ''
     : '';
@@ -1491,20 +1472,6 @@ const Inbox: React.FC = () => {
       else await sendWhatsAppReaction.mutateAsync({ contactId: selected.contact.id, messageId: message.id, reaction });
     } catch (error) { setReactionOverrides((current) => ({ ...current, [message.id]: previous })); setSendError(errorText(error)); }
   };
-  const submitTemplate = async () => {
-    if (selected?.channel !== 'whatsapp' || !activeTemplate || activeTemplateFields.some((field) => !templateValues[field.key]?.trim())) return;
-    const grouped = new Map<number, { type: string; parameters: Array<{ type: 'text'; text: string }> }>();
-    activeTemplateFields.forEach((field) => {
-      const component = grouped.get(field.componentIndex) || { type: field.componentType, parameters: [] };
-      component.parameters.push({ type: 'text', text: templateValues[field.key].trim() });
-      grouped.set(field.componentIndex, component);
-    });
-    setSendError('');
-    try {
-      await sendWhatsAppTemplate.mutateAsync({ contactId: selected.contact.id, templateName: activeTemplate.name, languageCode: activeTemplate.language, components: Array.from(grouped.values()) });
-      setTemplatesOpen(false); setTemplateSelection(''); setTemplateValues({});
-    } catch (error) { setSendError(errorText(error)); }
-  };
   const startWhatsAppChat = async () => {
     const phoneNumber = newChatPhone.replace(/\D/g, '');
     if (!phoneNumber || createWhatsAppConversation.isPending) return;
@@ -1566,7 +1533,7 @@ const Inbox: React.FC = () => {
                 setSendError('');
               }}
               aria-current={isSelected ? 'true' : undefined}
-              className={`relative flex w-full items-center gap-3 p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isSelected ? 'bg-slate-200 hover:bg-slate-200' : contact.unreadCount ? 'bg-white hover:bg-slate-50/80' : 'bg-slate-100/60 hover:bg-slate-50/80'}`}
+              className={`relative flex w-full items-center gap-3 p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isSelected ? 'bg-slate-300 hover:bg-slate-300' : contact.unreadCount ? 'bg-white hover:bg-slate-300' : 'bg-slate-100/60 hover:bg-slate-300'}`}
             >
               <div className="relative mt-0.5 shrink-0">
                 {'profilePictureUrl' in contact && contact.profilePictureUrl
@@ -1595,7 +1562,9 @@ const Inbox: React.FC = () => {
       {!selected || !selectedContact ? <div className="flex flex-1 items-center justify-center p-8 text-center"><div><div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-white text-slate-400"><MessageCircle size={24} /></div><h2 className="mt-4 text-base font-semibold text-slate-800">No conversation selected</h2><p className="mt-1.5 max-w-sm text-sm leading-relaxed text-slate-500">Select a conversation from the list to view its messages.</p></div></div> : <>
         <header className="flex min-h-[72px] shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 sm:gap-3 sm:px-6">
           <button type="button" onClick={() => { setSearchParams({}); setDraft(''); }} aria-label="Back to conversations" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] lg:hidden"><ArrowLeft size={19} /></button>
-          <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-black ${selected.channel === 'messenger' ? 'bg-blue-100 text-blue-700' : selected.channel === 'instagram' ? 'bg-fuchsia-100 text-fuchsia-700' : 'bg-emerald-100 text-emerald-700'}`}>{initials(selectedContact.name)}</div>
+          {selectedProfilePictureUrl
+            ? <img src={selectedProfilePictureUrl} alt="" className="h-10 w-10 shrink-0 rounded-full object-cover" />
+            : <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{initials(selectedContact.name)}</div>}
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-sm font-black text-slate-900">{selectedContact.name}</h2>
             {(selectedPhoneNumber || selectedUsernameLabel) && <p className="hidden min-w-0 items-center gap-1.5 truncate text-xs text-slate-500 lg:flex">
@@ -1610,7 +1579,6 @@ const Inbox: React.FC = () => {
                 : (selectedContact as MessengerContact).canReply ? 'Ready to reply' : 'Waiting for customer'}
             </p>
           </div>
-          {selected.channel === 'whatsapp' &&                     <button type="button" onClick={() => { setTemplatesOpen(true); setTemplateSelection(''); setTemplateValues({}); }} aria-label="Saved message" title="Saved message" className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border ${theme.colors.border.secondary} px-2 py-2 text-xs font-bold ${theme.colors.text.primary} hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] sm:px-3`}><FileText size={14} aria-hidden="true" /><span className="hidden sm:inline">Saved message</span></button>}
           <button type="button" onClick={() => void handleAiControl(handoffActive ? 'release' : 'takeover')} disabled={!conversationId || aiControlLoading} aria-label={handoffActive ? 'Release to AI' : 'Take over conversation'} title={!conversationId ? 'Conversation is not available for AI control' : handoffActive ? 'Release to AI' : 'Take over conversation'} className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${handoffActive ? 'border-[var(--primary-color,#0f2f57)] bg-[var(--primary-color,#0f2f57)] text-white hover:bg-[var(--primary-dark,#0c203b)]' : `border ${theme.colors.border.secondary} ${theme.colors.warning[50]} ${theme.colors.text.primary} hover:opacity-80`}`}>
             {aiControlLoading ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : handoffActive ? <Bot size={15} aria-hidden="true" /> : <UserRound size={15} aria-hidden="true" />}
             <span>{aiControlLoading ? 'Updating…' : handoffActive ? 'Release to AI' : 'Take over'}</span>
@@ -1698,7 +1666,6 @@ const Inbox: React.FC = () => {
         </footer>
         {mobileReactionMessage && selected.channel !== 'instagram' && <div className="fixed inset-0 z-[110] flex items-end bg-slate-950/35 lg:hidden" onMouseDown={(event) => { if (event.target === event.currentTarget) setMobileReactionMessage(null); }}><div className="w-full rounded-t-3xl bg-white px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3 shadow-2xl"><div className="mx-auto mb-4 h-1 w-10 rounded-full bg-slate-300" /><div className="mb-3 text-xs font-semibold text-slate-500">React to message</div><div className="grid grid-cols-6 gap-2">{REACTIONS.map((emoji) => { const isActive = mobileSelectedReaction === emoji; return <button key={emoji} type="button" aria-pressed={isActive} onClick={() => { void setReaction(mobileReactionMessage, isActive ? '' : emoji); setMobileReactionMessage(null); }} aria-label={isActive ? `Remove ${emoji} reaction` : `React ${emoji}`} className={`rounded-xl py-2 text-2xl ${isActive ? 'bg-[var(--primary-soft,#ebf4ff)] ring-2 ring-[var(--primary-medium,#3c5a82)]' : 'hover:bg-slate-100'}`}>{emoji}</button>; })}</div></div></div>}
         {imagePreview && <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/90 p-3 sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) setImagePreview(null); }}><div className="absolute right-3 top-3 flex items-center gap-2"><button type="button" onClick={() => setImageZoom((zoom) => Math.max(0.5, zoom - 0.25))} aria-label="Zoom out" className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><ZoomOut size={20} /></button><button type="button" onClick={() => setImageZoom((zoom) => Math.min(3, zoom + 0.25))} aria-label="Zoom in" className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><ZoomIn size={20} /></button><button type="button" onClick={() => setImagePreview(null)} aria-label="Close image" className="rounded-full bg-white/10 p-2.5 text-white hover:bg-white/20"><X size={20} /></button></div><div className="max-h-full max-w-full overflow-auto"><img src={imagePreview.url} alt={imagePreview.alt} className="max-h-[88vh] max-w-[94vw] object-contain transition-transform duration-150" style={{ transform: `scale(${imageZoom})` }} /></div></div>}
-        {templatesOpen && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) setTemplatesOpen(false); }}><div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl"><div className="flex items-center justify-between"><div><h3 className="text-lg font-black text-slate-900">Send a saved message</h3><p className="mt-1 text-xs text-slate-500">Choose an approved WhatsApp template.</p></div><button type="button" onClick={() => setTemplatesOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={18} /></button></div>{templatesQuery.isPending ? <div className="py-10 text-center"><Loader2 className="mx-auto animate-spin text-emerald-600" /></div> : templatesQuery.isError ? <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">Could not load templates. Try again from WhatsApp.</p> : <><label className="mt-5 block text-xs font-bold text-slate-700">Template<select value={templateSelection} onChange={(event) => { setTemplateSelection(event.target.value); setTemplateValues({}); }} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none focus:border-emerald-400"><option value="">Choose a template</option>{templates.filter((template) => template.status.toLowerCase() === 'approved').map((template) => <option key={`${template.name}:${template.language}`} value={`${template.name}:${template.language}`}>{template.name} · {template.language}</option>)}</select></label>{activeTemplateFields.map((field, index) => <label key={field.key} className="mt-3 block text-xs font-bold text-slate-700">Message detail {index + 1}<input value={templateValues[field.key] || ''} onChange={(event) => setTemplateValues((current) => ({ ...current, [field.key]: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal outline-none focus:border-emerald-400" placeholder={`Value for {{${field.placeholder}}}`} /></label>)}<button type="button" disabled={!activeTemplate || activeTemplateFields.some((field) => !templateValues[field.key]?.trim()) || sendWhatsAppTemplate.isPending} onClick={() => void submitTemplate()} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white hover:bg-emerald-700 disabled:opacity-50">{sendWhatsAppTemplate.isPending && <Loader2 size={16} className="animate-spin" />}Send template</button></>}</div></div>}
         {newChatOpen && <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) setNewChatOpen(false); }}><form onSubmit={(event) => { event.preventDefault(); void startWhatsAppChat(); }} className="w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl"><div className="flex items-center justify-between"><div><h3 className="text-lg font-black text-slate-900">New WhatsApp chat</h3><p className="mt-1 text-xs text-slate-500">Start a conversation with a customer.</p></div><button type="button" onClick={() => setNewChatOpen(false)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X size={18} /></button></div><label className="mt-5 block text-xs font-bold text-slate-700">Phone number<input autoFocus required value={newChatPhone} onChange={(event) => setNewChatPhone(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal outline-none focus:border-emerald-400" placeholder="8801XXXXXXXXX" /></label><label className="mt-3 block text-xs font-bold text-slate-700">Name <span className="font-normal text-slate-400">optional</span><input value={newChatName} onChange={(event) => setNewChatName(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal outline-none focus:border-emerald-400" placeholder="Customer name" /></label><button type="submit" disabled={!newChatPhone.replace(/\D/g, '') || createWhatsAppConversation.isPending} className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white hover:bg-emerald-700 disabled:opacity-50">{createWhatsAppConversation.isPending && <Loader2 size={16} className="animate-spin" />}Start chat</button></form></div>}
       </>}
     </section>
