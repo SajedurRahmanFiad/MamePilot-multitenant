@@ -50,7 +50,7 @@ type InboxOrder = {
 };
 type MessageTooltipInfo = { messageId: string; messageAt: string; senderLabel: string; outgoing: boolean };
 type MessageTooltipPosition = { left: number; top: number };
-const MESSAGE_TOOLTIP_DELAY_MS = 1000;
+const MESSAGE_TOOLTIP_DELAY_MS = 500;
 
 async function fetchAgentDebug(channel: Channel, externalContactId: string): Promise<AgentDebugPayload> {
   const token = getAuthToken();
@@ -1514,7 +1514,7 @@ const Inbox: React.FC = () => {
           })}
         </div>
       </div>
-      <div className="min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto">
         {listPending ? <div className="space-y-2 p-2">{Array.from({ length: 7 }).map((_, index) => <div key={index} className="flex animate-pulse gap-3 rounded-xl p-3"><div className="h-11 w-11 rounded-full bg-slate-100" /><div className="flex-1 space-y-2 py-1"><div className="h-3 w-2/3 rounded bg-slate-100" /><div className="h-3 w-full rounded bg-slate-100" /></div></div>)}</div>
           : listError ? <div className="p-6 text-center"><AlertCircle className="mx-auto text-red-400" /><p className="mt-2 text-sm font-bold text-slate-700">Could not load conversations</p><button type="button" onClick={() => { messengerQuery.refetch(); whatsappQuery.refetch(); }} className="mt-3 text-xs font-bold text-[var(--primary-color,#0f2f57)]">Try again</button></div>
           : conversations.length === 0 ? <div className="px-6 py-14 text-center"><div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-400"><MessageCircle size={22} /></div><p className="mt-4 text-sm font-bold text-slate-700">No conversations found</p><p className="mt-1 text-xs leading-relaxed text-slate-400">New messages from connected channels will appear here.</p></div>
@@ -1533,7 +1533,7 @@ const Inbox: React.FC = () => {
                 setSendError('');
               }}
               aria-current={isSelected ? 'true' : undefined}
-              className={`relative flex w-full items-center gap-3 p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isSelected ? 'bg-slate-300 hover:bg-slate-300' : contact.unreadCount ? 'bg-white hover:bg-slate-300' : 'bg-slate-100/60 hover:bg-slate-300'}`}
+              className={`relative flex w-full items-center gap-3 p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isSelected ? 'bg-slate-200 hover:bg-slate-200' : contact.unreadCount ? 'bg-white hover:bg-white' : 'bg-slate-50 hover:bg-slate-200'}`}
             >
               <div className="relative mt-0.5 shrink-0">
                 {'profilePictureUrl' in contact && contact.profilePictureUrl
@@ -1611,7 +1611,7 @@ const Inbox: React.FC = () => {
           const replyPreview = repliedMessage ? (repliedMessage.text || ('caption' in repliedMessage ? repliedMessage.caption : '') || messagePreview(repliedMessage)) : '';
           const date = message.messageAt ? new Date(message.messageAt) : null;
           const previousDate = index > 0 && visibleMessages[index - 1]?.messageAt ? new Date(visibleMessages[index - 1].messageAt!) : null;
-          const showTimeDivider = Boolean(date && previousDate && !Number.isNaN(date.getTime()) && date.getTime() - previousDate.getTime() >= 15 * 60 * 1000);
+          const showTimeDivider = Boolean(date && !Number.isNaN(date.getTime()) && (index === 0 || (previousDate && date.getTime() - previousDate.getTime() >= 15 * 60 * 1000)));
           const senderLabel = outgoing ? (message.createdByName || (message.createdBy ? 'MamePilot team member' : 'MamePilot')) : (selectedContact?.name || 'Contact');
           const reactionButton = <button type="button" onClick={(event) => { event.stopPropagation(); setReactionPickerMessage(reactionPickerMessage === message.id ? null : message.id); }} aria-label="Add reaction" title="React" className="rounded-full bg-white p-2 text-slate-500 shadow-md ring-1 ring-slate-200 transition hover:text-[var(--primary-color,#0f2f57)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]"><Heart size={16} /></button>;
           const messageActions = selected.channel !== 'instagram' && <div className={`absolute top-1/2 z-20 hidden -translate-y-1/2 items-center gap-1 lg:flex ${outgoing ? 'right-full mr-2' : 'left-full ml-2'} ${activeReactionMessage === message.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}><button type="button" onClick={(event) => { event.stopPropagation(); setReplyTarget(message); }} aria-label="Reply to message" title="Reply" className="rounded-full bg-white p-2 text-slate-500 shadow-md ring-1 ring-slate-200 transition hover:text-[var(--primary-color,#0f2f57)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]"><Reply size={16} /></button>{reactionButton}</div>;
