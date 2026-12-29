@@ -63,6 +63,48 @@ try {
     $messengerList = $messenger->fetchMessengerContacts(['page' => 1, 'pageSize' => 10, 'search' => $psid, 'channel' => 'messenger']);
     instagramInboxAssert(count($instagramList['data'] ?? []) === 1 && ($instagramList['data'][0]['channel'] ?? '') === 'instagram', 'Instagram Inbox filter returned the wrong contact channel.');
     instagramInboxAssert(count($messengerList['data'] ?? []) === 1 && ($messengerList['data'][0]['channel'] ?? '') === 'messenger', 'Messenger Inbox filter returned the wrong contact channel.');
+    $profileId = 'instagram-profile-' . substr(hash('sha256', uniqid('', true)), 0, 20);
+    $profilePsid = 'instagram-profile-user-' . substr(hash('sha256', uniqid('', true)), 0, 20);
+    $profileUsername = 'ig_user_' . substr(hash('sha256', uniqid('', true)), 0, 12);
+    $database->execute(
+        'INSERT INTO messenger_contacts (id, psid, channel, name, username, first_name, last_name, created_at, updated_at)
+         VALUES (:id, :psid, :channel, :name, :username, :first_name, :last_name, :created, :updated)',
+        [
+            ':id' => $profileId,
+            ':psid' => $profilePsid,
+            ':channel' => 'instagram',
+            ':name' => $profileUsername,
+            ':username' => $profileUsername,
+            ':first_name' => 'Instagram',
+            ':last_name' => 'Customer Name',
+            ':created' => gmdate('Y-m-d H:i:s'),
+            ':updated' => gmdate('Y-m-d H:i:s'),
+        ]
+    );
+    $mapContact = $reflection->getMethod('mapContact');
+    $mapContact->setAccessible(true);
+    $mappedProfile = $mapContact->invoke($messenger, $database->fetchOne('SELECT * FROM messenger_contacts WHERE id = :id', [':id' => $profileId]), null);
+    instagramInboxAssert(($mappedProfile['name'] ?? '') === 'Instagram Customer Name', 'Instagram display name was replaced by the username.');
+    instagramInboxAssert(($mappedProfile['username'] ?? '') === $profileUsername, 'Instagram username was not exposed separately.');
+    $usernameSearch = $messenger->fetchMessengerContacts(['page' => 1, 'pageSize' => 10, 'search' => $profileUsername, 'channel' => 'instagram']);
+    instagramInboxAssert(count($usernameSearch['data'] ?? []) === 1 && ($usernameSearch['data'][0]['id'] ?? '') === $profileId, 'Instagram contacts cannot be searched by username.');
+    $fallbackId = 'instagram-profile-fallback-' . substr(hash('sha256', uniqid('', true)), 0, 16);
+    $fallbackPsid = 'instagram-profile-fallback-user-' . substr(hash('sha256', uniqid('', true)), 0, 16);
+    $database->execute(
+        'INSERT INTO messenger_contacts (id, psid, channel, name, username, created_at, updated_at)
+         VALUES (:id, :psid, :channel, :name, :username, :created, :updated)',
+        [
+            ':id' => $fallbackId,
+            ':psid' => $fallbackPsid,
+            ':channel' => 'instagram',
+            ':name' => $profileUsername,
+            ':username' => $profileUsername,
+            ':created' => gmdate('Y-m-d H:i:s'),
+            ':updated' => gmdate('Y-m-d H:i:s'),
+        ]
+    );
+    $mappedFallback = $mapContact->invoke($messenger, $database->fetchOne('SELECT * FROM messenger_contacts WHERE id = :id', [':id' => $fallbackId]), null);
+    instagramInboxAssert(($mappedFallback['name'] ?? '') === 'Instagram customer', 'Instagram username was used as the display name when no name was available.');
     $payload = [
         'object' => 'instagram',
         'entry' => [[

@@ -1,0 +1,2 @@
+ALTER TABLE messenger_contacts
+  ADD COLUMN IF NOT EXISTS username VARCHAR(191) NULL AFTER name;

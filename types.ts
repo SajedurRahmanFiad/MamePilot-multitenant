@@ -2140,6 +2140,7 @@ export interface MessengerContact {
   handoff?: boolean;
   psid: string;
   name: string;
+  username?: string;
   firstName: string;
   lastName: string;
   profilePictureUrl: string;

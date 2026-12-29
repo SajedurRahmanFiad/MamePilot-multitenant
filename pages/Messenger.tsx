@@ -225,7 +225,7 @@ const MessengerPage: React.FC = () => {
   useEffect(() => { const clearOnFocus = () => { if (selectedId && selectedContact?.unreadCount) markRead.mutate(selectedId); }; window.addEventListener('focus', clearOnFocus); return () => window.removeEventListener('focus', clearOnFocus); }, [selectedId, selectedContact?.unreadCount]);
   useEffect(() => {
     let cancelled = false;
-    const incompleteContacts = contacts.filter((contact) => (!contact.profilePictureUrl || !contact.name || contact.name === 'Messenger customer') && !profileRefreshStartedRef.current.has(contact.id));
+    const incompleteContacts = contacts.filter((contact) => (!contact.profilePictureUrl || !contact.name || contact.name === 'Messenger customer' || (contact.channel === 'instagram' && (contact.name === 'Instagram customer' || !contact.username))) && !profileRefreshStartedRef.current.has(contact.id));
     const refreshProfiles = async () => {
       let refreshed = false;
       for (const contact of incompleteContacts) {

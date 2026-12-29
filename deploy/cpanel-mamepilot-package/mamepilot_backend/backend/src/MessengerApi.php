@@ -404,8 +404,8 @@ final class MessengerApi extends BaseService
             $bindings[':channel'] = $channel;
         }
         if ($search !== '') {
-            $where[] = '(name LIKE :name OR first_name LIKE :first OR last_name LIKE :last OR psid LIKE :psid OR last_message_preview LIKE :preview)';
-            foreach ([':name', ':first', ':last', ':psid', ':preview'] as $key) $bindings[$key] = '%' . $search . '%';
+            $where[] = '(name LIKE :name OR username LIKE :username OR first_name LIKE :first OR last_name LIKE :last OR psid LIKE :psid OR last_message_preview LIKE :preview)';
+            foreach ([':name', ':username', ':first', ':last', ':psid', ':preview'] as $key) $bindings[$key] = '%' . $search . '%';
         }
         if ($filter === 'unread') $where[] = "EXISTS (SELECT 1 FROM messenger_messages WHERE messenger_messages.contact_id = messenger_contacts.id AND messenger_messages.direction = 'inbound' AND messenger_messages.status <> 'read')";
         if ($filter === 'handoff') $where[] = "EXISTS (SELECT 1 FROM ch_customers ch_customer JOIN ch_conversations ch_conversation ON ch_conversation.customer_id = ch_customer.id AND ch_conversation.channel = 'messenger' WHERE ch_customer.external_id = CONCAT('fb_', messenger_contacts.psid) AND (ch_conversation.handoff = 1 OR ch_conversation.status = 'needs_human' OR ch_conversation.ai_status = 'human_controlled'))";
@@ -1558,7 +1558,15 @@ final class MessengerApi extends BaseService
             ':psid' => $psid,
             ':channel' => $channel,
         ]);
-        if ($existing !== null && trim((string) ($existing['profile_picture_url'] ?? '')) !== '' && trim((string) ($existing['name'] ?? '')) !== '' && (string) $existing['name'] !== 'Messenger customer') return $existing;
+        $existingName = trim((string) ($existing['name'] ?? ''));
+        $existingUsername = trim((string) ($existing['username'] ?? ''));
+        $existingNameIsUsername = $existingUsername !== ''
+            && strtolower(ltrim($existingName, '@')) === strtolower(ltrim($existingUsername, '@'));
+        $profileReady = $channel === 'instagram'
+            ? $existingUsername !== '' && $existingName !== '' && $existingName !== 'Instagram customer' && !$existingNameIsUsername
+            : $existingName !== '' && $existingName !== 'Messenger customer';
+        if ($existing !== null && $profileReady) return $existing;
+        if ($existing !== null && $channel === 'instagram' && !$throwOnProfileError && $existingName !== '') return $existing;
         $profile = [];
         $channelSettings = $this->settingsForChannel($this->settingsWithEnvironment($settings), $channel);
         $channelConfigured = $channel === 'instagram' ? $this->isInstagramConfigured($settings) : $this->isConfigured($settings);
@@ -1575,13 +1583,23 @@ final class MessengerApi extends BaseService
         }
         $first = trim((string) ($profile['first_name'] ?? ''));
         $last = trim((string) ($profile['last_name'] ?? ''));
-        $name = trim((string) ($profile['name'] ?? $profile['username'] ?? trim($first . ' ' . $last)))
-            ?: ($channel === 'instagram' ? 'Instagram customer' : 'Messenger customer');
+        $username = trim((string) ($profile['username'] ?? ''));
+        $name = trim((string) ($profile['name'] ?? '')) ?: trim($first . ' ' . $last);
+        if ($name === '') {
+            if ($channel === 'instagram') {
+                $name = $existingName !== '' && $existingName !== $username && $existingName !== $existingUsername
+                    ? $existingName
+                    : 'Instagram customer';
+            } else {
+                $name = $existingName !== '' ? $existingName : 'Messenger customer';
+            }
+        }
         if ($existing !== null) {
             $this->database->execute(
-                'UPDATE messenger_contacts SET name = :name, first_name = :first, last_name = :last, profile_picture_url = :picture, locale = :locale, updated_at = :updated WHERE id = :id',
+                'UPDATE messenger_contacts SET name = :name, username = :username, first_name = :first, last_name = :last, profile_picture_url = :picture, locale = :locale, updated_at = :updated WHERE id = :id',
                 [
-                    ':name' => !in_array($name, ['Messenger customer', 'Instagram customer'], true) ? $name : ($existing['name'] ?? $name),
+                    ':name' => $name,
+                    ':username' => $username !== '' ? $username : ($existing['username'] ?? null),
                     ':first' => $first !== '' ? $first : ($existing['first_name'] ?? null),
                     ':last' => $last !== '' ? $last : ($existing['last_name'] ?? null),
                     ':picture' => !empty($profile['profile_pic']) ? $profile['profile_pic'] : ($existing['profile_picture_url'] ?? null),
@@ -1594,14 +1612,14 @@ final class MessengerApi extends BaseService
         $now = $this->database->nowUtc();
         $id = $this->uuid4();
         $this->database->execute(
-            'INSERT INTO messenger_contacts (id, psid, channel, name, first_name, last_name, profile_picture_url, locale, created_at, updated_at)
-             VALUES (:id, :psid, :channel, :name, :first, :last, :picture, :locale, :created, :updated)',
+            'INSERT INTO messenger_contacts (id, psid, channel, name, username, first_name, last_name, profile_picture_url, locale, created_at, updated_at)
+             VALUES (:id, :psid, :channel, :name, :username, :first, :last, :picture, :locale, :created, :updated)',
             [
-                ':id' => $id, ':psid' => $psid, ':channel' => $channel, ':name' => $name, ':first' => $this->stringOrNull($first), ':last' => $this->stringOrNull($last),
+                ':id' => $id, ':psid' => $psid, ':channel' => $channel, ':name' => $name, ':username' => $this->stringOrNull($username), ':first' => $this->stringOrNull($first), ':last' => $this->stringOrNull($last),
                 ':picture' => $this->stringOrNull($profile['profile_pic'] ?? null), ':locale' => $this->stringOrNull($profile['locale'] ?? null), ':created' => $now, ':updated' => $now,
             ]
         );
-        return $this->database->fetchOne('SELECT * FROM messenger_contacts WHERE id = :id', [':id' => $id]) ?: ['id' => $id, 'psid' => $psid, 'channel' => $channel, 'name' => $name];
+        return $this->database->fetchOne('SELECT * FROM messenger_contacts WHERE id = :id', [':id' => $id]) ?: ['id' => $id, 'psid' => $psid, 'channel' => $channel, 'name' => $name, 'username' => $username];
     }
 
     private function touchConversation(array $contact, string $preview, string $type, string $at, bool $inbound): void
@@ -1853,7 +1871,15 @@ final class MessengerApi extends BaseService
         $humanEnabled = $channel === 'messenger' && !empty($this->settingsWithEnvironment($settings)['human_agent_enabled']);
         $window = $age <= 86400 ? 'standard' : (($humanEnabled && $age <= 604800) ? 'human_agent' : 'closed');
         $fallbackName = $channel === 'instagram' ? 'Instagram customer' : 'Messenger customer';
-        $name = trim((string) ($row['name'] ?? '')) ?: trim((string) (($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''))) ?: $fallbackName;
+        $username = trim((string) ($row['username'] ?? ''));
+        $firstLastName = trim((string) (($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? '')));
+        $name = trim((string) ($row['name'] ?? '')) ?: $firstLastName ?: $fallbackName;
+        $nameIsUsername = $username !== '' && strtolower(ltrim($name, '@')) === strtolower(ltrim($username, '@'));
+        if ($channel === 'instagram' && ($username === '' || $nameIsUsername)) {
+            $name = $firstLastName !== '' && strtolower(ltrim($firstLastName, '@')) !== strtolower(ltrim($username, '@'))
+                ? $firstLastName
+                : $fallbackName;
+        }
         $preview = (string) ($row['last_message_preview'] ?? '');
         if (($row['last_message_direction'] ?? '') === 'outbound' && $preview !== '') $preview = 'You: ' . $preview;
         $handoff = false;
@@ -1866,7 +1892,7 @@ final class MessengerApi extends BaseService
             $handoff = $handoffRow !== null;
         }
         return [
-            'id' => (string) ($row['id'] ?? ''), 'psid' => $psid, 'channel' => $channel, 'name' => $name,
+            'id' => (string) ($row['id'] ?? ''), 'psid' => $psid, 'channel' => $channel, 'name' => $name, 'username' => $username,
             'firstName' => (string) ($row['first_name'] ?? ''), 'lastName' => (string) ($row['last_name'] ?? ''),
             'profilePictureUrl' => (string) ($row['profile_picture_url'] ?? ''), 'locale' => (string) ($row['locale'] ?? ''),
             'unreadCount' => (int) ($row['unread_count'] ?? 0), 'lastMessagePreview' => $preview,
@@ -2054,9 +2080,10 @@ final class MessengerApi extends BaseService
         }
         $ensuredForRequest = true;
         if (!$this->tableExists('messenger_settings')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_settings (id VARCHAR(64) NOT NULL, page_access_token TEXT NULL, page_id VARCHAR(64) NULL, instagram_business_account_id VARCHAR(64) NULL, instagram_username VARCHAR(191) NULL, verify_token VARCHAR(255) NULL, app_secret VARCHAR(500) NULL, graph_version VARCHAR(16) NOT NULL DEFAULT 'v25.0', page_name VARCHAR(191) NULL, page_username VARCHAR(191) NULL, page_picture_url VARCHAR(1000) NULL, human_agent_enabled TINYINT(1) NOT NULL DEFAULT 0, subscribed TINYINT(1) NOT NULL DEFAULT 0, instagram_subscribed TINYINT(1) NOT NULL DEFAULT 0, subscribed_fields LONGTEXT NULL, greeting VARCHAR(160) NULL, get_started_enabled TINYINT(1) NOT NULL DEFAULT 0, ice_breakers_json LONGTEXT NULL, webhook_events_received INT NOT NULL DEFAULT 0, webhook_events_processed INT NOT NULL DEFAULT 0, last_webhook_at DATETIME NULL, last_webhook_status VARCHAR(500) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        if (!$this->tableExists('messenger_contacts')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_contacts (id VARCHAR(64) NOT NULL, psid VARCHAR(191) NOT NULL, channel ENUM('messenger','instagram') NOT NULL DEFAULT 'messenger', name VARCHAR(191) NULL, first_name VARCHAR(100) NULL, last_name VARCHAR(100) NULL, profile_picture_url VARCHAR(1000) NULL, locale VARCHAR(32) NULL, unread_count INT NOT NULL DEFAULT 0, last_message_preview VARCHAR(500) NULL, last_message_type VARCHAR(32) NULL, last_message_at DATETIME NULL, last_user_message_at DATETIME NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id), UNIQUE KEY uq_messenger_contacts_channel_psid (channel, psid), KEY idx_messenger_contacts_last_message (last_message_at), KEY idx_messenger_contacts_unread (unread_count)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        if (!$this->tableExists('messenger_contacts')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_contacts (id VARCHAR(64) NOT NULL, psid VARCHAR(191) NOT NULL, channel ENUM('messenger','instagram') NOT NULL DEFAULT 'messenger', name VARCHAR(191) NULL, username VARCHAR(191) NULL, first_name VARCHAR(100) NULL, last_name VARCHAR(100) NULL, profile_picture_url VARCHAR(1000) NULL, locale VARCHAR(32) NULL, unread_count INT NOT NULL DEFAULT 0, last_message_preview VARCHAR(500) NULL, last_message_type VARCHAR(32) NULL, last_message_at DATETIME NULL, last_user_message_at DATETIME NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id), UNIQUE KEY uq_messenger_contacts_channel_psid (channel, psid), KEY idx_messenger_contacts_last_message (last_message_at), KEY idx_messenger_contacts_unread (unread_count)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         if (!$this->tableExists('messenger_blocked_psids')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_blocked_psids (psid VARCHAR(191) NOT NULL, reason VARCHAR(255) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (psid)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         if (!$this->tableExists('messenger_messages')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_messages (id VARCHAR(64) NOT NULL, contact_id VARCHAR(64) NOT NULL, mid VARCHAR(255) NULL, direction VARCHAR(16) NOT NULL, message_type VARCHAR(32) NOT NULL DEFAULT 'text', message_text LONGTEXT NULL, attachment_url VARCHAR(1500) NULL, attachment_id VARCHAR(255) NULL, attachments_json LONGTEXT NULL, media_mime_type VARCHAR(127) NULL, file_name VARCHAR(255) NULL, status VARCHAR(32) NOT NULL DEFAULT 'received', error_code VARCHAR(64) NULL, error_message TEXT NULL, reply_to_mid VARCHAR(255) NULL, reaction VARCHAR(64) NULL, reaction_actor VARCHAR(16) NULL, page_reaction VARCHAR(64) NULL, quick_reply_payload VARCHAR(500) NULL, quick_replies_json LONGTEXT NULL, payload_json LONGTEXT NULL, message_at DATETIME NOT NULL, created_by VARCHAR(64) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id), UNIQUE KEY uq_messenger_messages_mid (mid), KEY idx_messenger_messages_contact_time (contact_id, message_at), KEY idx_messenger_messages_status (status)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        if ($this->tableExists('messenger_contacts') && !$this->columnExists('messenger_contacts', 'username')) $this->database->execute('ALTER TABLE messenger_contacts ADD COLUMN username VARCHAR(191) NULL AFTER name');
         if ($this->tableExists('messenger_messages') && !$this->columnExists('messenger_messages', 'page_reaction')) {
             $this->database->execute('ALTER TABLE messenger_messages ADD COLUMN page_reaction VARCHAR(64) NULL AFTER reaction_actor');
             $this->database->execute("UPDATE messenger_messages SET page_reaction = reaction, reaction = NULL, reaction_actor = NULL WHERE reaction_actor = 'page' AND reaction IS NOT NULL AND reaction <> ''");

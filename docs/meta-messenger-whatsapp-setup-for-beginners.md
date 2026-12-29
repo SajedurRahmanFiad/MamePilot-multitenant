@@ -59,7 +59,7 @@ This section sets up a client-facing Facebook Page connection. It is separate fr
 Instagram inbox access is part of the **MamePilot Messenger** app and Login for Business configuration. It is for Instagram professional accounts (Business or Creator) linked to a Facebook Page; it does not connect personal Instagram accounts or manage post comments.
 
 1. In the Messenger app's Login for Business configuration, request `instagram_basic` and `instagram_manage_messages` in addition to the Page permissions above. Meta may also require `pages_show_list` and `pages_manage_metadata` to discover the linked Page and subscribe the Instagram account.
-2. In the app's **Webhooks** configuration, add the **Instagram** object and subscribe to the `messages` field using the MamePilot Messenger webhook URL and verify token. Keep the **Page** object configured for Messenger as well.
+2. In the app's **Webhooks** configuration, add the **Instagram** object and subscribe to the `messages` field using the MamePilot Messenger webhook URL and verify token. This is the same callback URL used for Messenger, usually `https://app.fiad.me/api/messenger-webhook.php`. Keep the **Page** object configured for Messenger as well.
 3. Ensure the Instagram account is a professional account linked to the Page the user selects during MamePilot's Connect flow.
 4. Request the required Advanced Access/App Review for the Instagram permissions before enabling connections for businesses that are not app-role testers.
 

@@ -5333,6 +5333,9 @@ CALL sp_add_col('ch_conversations', 'order_action_request', 'JSON NULL');
 -- Migration: 2026-12-29_instagram_independent_connection.sql
 CALL sp_add_col('messenger_settings', 'instagram_access_token', 'TEXT NULL AFTER instagram_business_account_id');
 
+-- Migration: 2026-12-29_messenger_contact_username.sql
+CALL sp_add_col('messenger_contacts', 'username', 'VARCHAR(191) NULL AFTER name');
+
 -- Migration: 2026-12-29_whatsapp_bsuid_support.sql
 CALL sp_modify_col('whatsapp_contacts', 'wa_id', 'VARCHAR(191) NOT NULL');
 CALL sp_modify_col('whatsapp_contacts', 'phone_number', 'VARCHAR(191) NOT NULL');
