@@ -29,6 +29,9 @@ final class MessengerApi extends BaseService
         'messaging_referrals',
         'messaging_optins',
     ];
+    private const INSTAGRAM_SUBSCRIBED_FIELDS = [
+        'messages',
+    ];
 
     public function fetchMessengerSettings(array $params = []): array
     {
@@ -69,12 +72,13 @@ final class MessengerApi extends BaseService
             throw new RuntimeException('The platform address is not ready for Meta login. Ask an administrator to check the platform URL setting.');
         }
         if ($channel === 'instagram') {
-            $appId = trim((string) ($shared['instagramAppId'] ?? ''));
-            $appSecret = trim((string) ($shared['instagramAppSecret'] ?? ''));
-            if ($appId === '' || $appSecret === '') {
-                throw new RuntimeException('Instagram Business Login needs its Instagram App ID and Instagram App Secret. Ask the platform administrator to copy them from the Instagram product Business Login settings.');
+            $appId = trim((string) ($shared['appId'] ?? $shared['messengerAppId'] ?? ''));
+            $appSecret = trim((string) ($shared['appSecret'] ?? $shared['messengerAppSecret'] ?? ''));
+            $configId = trim((string) ($shared['instagramConfigId'] ?? ''));
+            if ($appId === '' || $appSecret === '' || $configId === '') {
+                throw new RuntimeException('Instagram Unified Login is not configured. Ask the platform administrator to add the shared Meta app credentials and Instagram Unified Login configuration ID.');
             }
-            return $this->completeInstagramBusinessLogin($code, $appId, $appSecret, $graphVersion, $redirectUri);
+            return $this->completeInstagramUnifiedLogin($code, $appId, $appSecret, $configId, $graphVersion);
         }
         $appId = trim((string) ($shared['appId'] ?? $shared['messengerAppId'] ?? ''));
         $appSecret = trim((string) ($shared['appSecret'] ?? $shared['messengerAppSecret'] ?? ''));
@@ -156,6 +160,94 @@ final class MessengerApi extends BaseService
         ];
     }
 
+    private function completeInstagramUnifiedLogin(string $code, string $appId, string $appSecret, string $configId, string $graphVersion): array
+    {
+        try {
+            $tokenResponse = $this->graphRequestWithToken('GET', '/oauth/access_token', null, null, $graphVersion, [
+                'client_id' => $appId,
+                'client_secret' => $appSecret,
+                'code' => $code,
+            ]);
+        } catch (\Throwable $exception) {
+            error_log('[Instagram connect] Unified Login code exchange failed: ' . $exception->getMessage());
+            throw new RuntimeException('Meta could not finish the Instagram connection. Check the Unified Login configuration and try connecting again.');
+        }
+
+        $instagramToken = trim((string) ($tokenResponse['access_token'] ?? ''));
+        if ($instagramToken === '') throw new RuntimeException('Meta did not return an Instagram access token. Try connecting the account again.');
+
+        try {
+            $businessResponse = $this->graphRequestWithToken('GET', '/me', null, $instagramToken, $graphVersion, [
+                'fields' => 'client_business_id',
+            ]);
+            $accountsResponse = $this->graphRequestWithToken('GET', '/me/assigned_instagram_accounts', null, $instagramToken, $graphVersion, [
+                'fields' => 'id,username',
+                'limit' => 100,
+            ]);
+        } catch (\Throwable $exception) {
+            error_log('[Instagram connect] Unified Login assets could not be read: ' . $exception->getMessage());
+            throw new RuntimeException('Instagram authorized MamePilot, but Meta did not share the selected business or Instagram account. Check the configuration permissions and reconnect.');
+        }
+
+        $businessData = is_array($businessResponse['data'][0] ?? null) ? $businessResponse['data'][0] : $businessResponse;
+        $businessId = trim((string) ($businessData['client_business_id'] ?? ''));
+        if ($businessId === '') {
+            throw new RuntimeException('Meta did not identify the business portfolio for this Instagram connection. Reconnect and choose the portfolio that owns the account.');
+        }
+
+        $accounts = array_values(array_filter(
+            (array) ($accountsResponse['data'] ?? []),
+            static fn($account): bool => is_array($account) && trim((string) ($account['id'] ?? '')) !== ''
+        ));
+        if ($accounts === []) {
+            throw new RuntimeException('Meta did not share an Instagram professional account. Reconnect and select a Business or Creator account owned by the chosen business portfolio.');
+        }
+        if (count($accounts) > 1) {
+            throw new RuntimeException('Meta shared more than one Instagram account. MamePilot currently connects one Instagram account per workspace. Reconnect and select one account.');
+        }
+
+        $account = $accounts[0];
+        $instagramAccountId = trim((string) $account['id']);
+        $expiresIn = max(0, (int) ($tokenResponse['expires_in'] ?? 0));
+        $expiresAt = $expiresIn > 0 ? gmdate('Y-m-d H:i:s', time() + $expiresIn) : null;
+        $previous = $this->settingsRow() ?? [];
+        $previousInstagramId = trim((string) ($previous['instagram_business_account_id'] ?? ''));
+        if ($previousInstagramId !== '' && $previousInstagramId !== $instagramAccountId) {
+            $this->registerCentralMetaAsset('instagram', $previousInstagramId, false);
+        }
+
+        $this->upsertSettings([
+            'instagram_access_token' => $instagramToken,
+            'instagram_business_account_id' => $instagramAccountId,
+            'instagram_client_business_id' => $businessId,
+            'instagram_config_id' => $configId,
+            'instagram_username' => $this->stringOrNull($account['username'] ?? null),
+            'instagram_auth_type' => 'unified_login',
+            'instagram_token_expires_at' => $expiresAt,
+            'instagram_subscribed' => 0,
+            'graph_version' => $graphVersion,
+        ]);
+
+        $settings = $this->requireConfiguredInstagramSettings();
+        $warning = null;
+        try {
+            $this->graphRequest('POST', '/' . rawurlencode($instagramAccountId) . '/subscribed_apps', null, $settings, [
+                'subscribed_fields' => implode(',', self::INSTAGRAM_SUBSCRIBED_FIELDS),
+            ]);
+            $this->database->execute(
+                'UPDATE messenger_settings SET instagram_subscribed = 1, updated_at = :updated WHERE id = :id',
+                [':updated' => $this->database->nowUtc(), ':id' => self::SETTINGS_ID]
+            );
+        } catch (\Throwable $exception) {
+            error_log('[Instagram connect] Unified Login webhook subscription failed: ' . $exception->getMessage());
+            $warning = 'Instagram is connected, but message delivery could not be enabled. Check the Instagram webhook fields and message permission, then retry message setup.';
+        }
+        $this->registerCentralMetaAsset('instagram', $instagramAccountId, true);
+        return $this->settingsResponse($this->settingsRow()) + [
+            'instagramWarning' => $warning,
+        ];
+    }
+
     private function completeInstagramBusinessLogin(string $code, string $appId, string $appSecret, string $graphVersion, string $redirectUri): array
     {
         try {
@@ -226,7 +318,7 @@ final class MessengerApi extends BaseService
         $warning = null;
         try {
             $this->graphRequest('POST', '/' . rawurlencode($instagramAccountId) . '/subscribed_apps', null, $settings, [
-                'subscribed_fields' => 'messages',
+                'subscribed_fields' => implode(',', self::INSTAGRAM_SUBSCRIBED_FIELDS),
             ]);
             $this->database->execute(
                 'UPDATE messenger_settings SET instagram_subscribed = 1, updated_at = :updated WHERE id = :id',
@@ -299,7 +391,7 @@ final class MessengerApi extends BaseService
         $warning = null;
         try {
             $this->graphRequest('POST', '/' . rawurlencode($instagramAccountId) . '/subscribed_apps', null, $settings, [
-                'subscribed_fields' => 'messages',
+                'subscribed_fields' => implode(',', self::INSTAGRAM_SUBSCRIBED_FIELDS),
             ]);
             $this->database->execute(
                 'UPDATE messenger_settings SET instagram_subscribed = 1, updated_at = :updated WHERE id = :id',
@@ -326,6 +418,8 @@ final class MessengerApi extends BaseService
             $this->upsertSettings([
                 'instagram_access_token' => null,
                 'instagram_business_account_id' => null,
+                'instagram_client_business_id' => null,
+                'instagram_config_id' => null,
                 'instagram_username' => null,
                 'instagram_auth_type' => null,
                 'instagram_token_expires_at' => null,
@@ -415,7 +509,7 @@ final class MessengerApi extends BaseService
             $settings = $this->requireConfiguredInstagramSettings(true);
             $instagramAccountId = (string) $settings['instagram_business_account_id'];
             $this->graphRequest('POST', '/' . rawurlencode($instagramAccountId) . '/subscribed_apps', null, $settings, [
-                'subscribed_fields' => 'messages',
+                'subscribed_fields' => implode(',', self::INSTAGRAM_SUBSCRIBED_FIELDS),
             ]);
             $this->database->execute(
                 'UPDATE messenger_settings SET instagram_subscribed = 1, updated_at = :updated WHERE id = :id',
@@ -1532,6 +1626,14 @@ final class MessengerApi extends BaseService
         $sharedMeta = $this->centralSharedSetting('metaMessaging') ?? [];
         $central = filter_var($this->config->get('CENTRAL_MODE_ENABLED', 'false'), FILTER_VALIDATE_BOOLEAN);
         $frontendUrl = rtrim(trim((string) ($this->config->get('APP_FRONTEND_URL', '') ?? '')), '/');
+        $appId = trim((string) ($sharedMeta['appId'] ?? $sharedMeta['messengerAppId'] ?? ''));
+        $appSecret = trim((string) ($sharedMeta['appSecret'] ?? $sharedMeta['messengerAppSecret'] ?? ''));
+        $instagramConfigId = trim((string) ($sharedMeta['instagramConfigId'] ?? ''));
+        $tokenExpiresAt = trim((string) ($settings['instagram_token_expires_at'] ?? ''));
+        $expiresTimestamp = $tokenExpiresAt !== '' ? strtotime($tokenExpiresAt . ' UTC') : false;
+        $instagramNeedsReconnect = trim((string) ($settings['instagram_access_token'] ?? '')) !== ''
+            && $expiresTimestamp !== false
+            && $expiresTimestamp <= time();
         $webhookUrl = $central && $frontendUrl !== ''
             ? (trim((string) $this->config->get('CENTRAL_MESSENGER_WEBHOOK_URL', '')) ?: $frontendUrl . '/api/messenger-webhook.php')
             : (trim((string) ($this->config->get('MESSENGER_WEBHOOK_URL', '') ?? '')) ?: $this->inferredWebhookUrl());
@@ -1542,16 +1644,16 @@ final class MessengerApi extends BaseService
             'instagramUsername' => (string) ($settings['instagram_username'] ?? ''),
             'instagramLinked' => $this->isInstagramConfigured($settings),
             'instagramSubscribed' => !empty($settings['instagram_subscribed']),
+            'instagramNeedsReconnect' => $instagramNeedsReconnect,
             'verifyToken' => '',
             'appSecret' => '',
             'hasPageAccessToken' => trim((string) ($settings['page_access_token'] ?? '')) !== '',
             'hasMetaSecrets' => trim((string) ($settings['verify_token'] ?? '')) !== '' && trim((string) ($settings['app_secret'] ?? '')) !== '',
             'graphVersion' => $this->normalizeGraphVersion($settings['graph_version'] ?? self::DEFAULT_GRAPH_VERSION),
-            'loginAppId' => (string) (($sharedMeta['appId'] ?? $sharedMeta['messengerAppId'] ?? '') ?: ''),
-            'instagramOAuthAppId' => (string) (($sharedMeta['instagramAppId'] ?? '') ?: ''),
-            'instagramOAuthConfigured' => trim((string) ($sharedMeta['instagramAppId'] ?? '')) !== '' && trim((string) ($sharedMeta['instagramAppSecret'] ?? '')) !== '',
+            'loginAppId' => $appId,
+            'instagramUnifiedConfigId' => $instagramConfigId,
+            'instagramUnifiedConfigured' => $appId !== '' && $appSecret !== '' && $instagramConfigId !== '',
             'loginConfigId' => (string) (($sharedMeta['messengerConfigId'] ?? '') ?: ''),
-            'instagramLoginConfigId' => (string) (($sharedMeta['instagramConfigId'] ?? '') ?: ''),
             'pageName' => (string) ($settings['page_name'] ?? ''),
             'pageUsername' => (string) ($settings['page_username'] ?? ''),
             'pagePictureUrl' => (string) ($settings['page_picture_url'] ?? ''),
@@ -1619,6 +1721,11 @@ final class MessengerApi extends BaseService
         if (!$this->isInstagramConfigured($settings)) throw new RuntimeException('Instagram is not ready yet. Connect an Instagram professional account in Settings.');
         if ($requireWebhook && (trim((string) ($settings['verify_token'] ?? '')) === '' || trim((string) ($settings['app_secret'] ?? '')) === '')) throw new RuntimeException('Add the Verify Token and Meta App Secret before subscribing the Instagram account.');
         if (($settings['instagram_auth_type'] ?? '') === 'instagram_login') $settings = $this->refreshInstagramLoginToken($settings);
+        $expiresAt = trim((string) ($settings['instagram_token_expires_at'] ?? ''));
+        $expiresTimestamp = $expiresAt !== '' ? strtotime($expiresAt . ' UTC') : false;
+        if ($expiresTimestamp !== false && $expiresTimestamp <= time()) {
+            throw new RuntimeException('The Instagram connection has expired. Reconnect the Instagram account in Settings.');
+        }
         return $this->settingsForChannel($settings, 'instagram');
     }
 
@@ -2244,7 +2351,7 @@ final class MessengerApi extends BaseService
             return;
         }
         $ensuredForRequest = true;
-        if (!$this->tableExists('messenger_settings')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_settings (id VARCHAR(64) NOT NULL, page_access_token TEXT NULL, page_id VARCHAR(64) NULL, instagram_business_account_id VARCHAR(64) NULL, instagram_access_token TEXT NULL, instagram_auth_type VARCHAR(24) NULL, instagram_token_expires_at DATETIME NULL, instagram_username VARCHAR(191) NULL, verify_token VARCHAR(255) NULL, app_secret VARCHAR(500) NULL, graph_version VARCHAR(16) NOT NULL DEFAULT 'v25.0', page_name VARCHAR(191) NULL, page_username VARCHAR(191) NULL, page_picture_url VARCHAR(1000) NULL, human_agent_enabled TINYINT(1) NOT NULL DEFAULT 0, subscribed TINYINT(1) NOT NULL DEFAULT 0, instagram_subscribed TINYINT(1) NOT NULL DEFAULT 0, subscribed_fields LONGTEXT NULL, greeting VARCHAR(160) NULL, get_started_enabled TINYINT(1) NOT NULL DEFAULT 0, ice_breakers_json LONGTEXT NULL, webhook_events_received INT NOT NULL DEFAULT 0, webhook_events_processed INT NOT NULL DEFAULT 0, last_webhook_at DATETIME NULL, last_webhook_status VARCHAR(500) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+        if (!$this->tableExists('messenger_settings')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_settings (id VARCHAR(64) NOT NULL, page_access_token TEXT NULL, page_id VARCHAR(64) NULL, instagram_business_account_id VARCHAR(64) NULL, instagram_client_business_id VARCHAR(64) NULL, instagram_config_id VARCHAR(64) NULL, instagram_access_token TEXT NULL, instagram_auth_type VARCHAR(24) NULL, instagram_token_expires_at DATETIME NULL, instagram_username VARCHAR(191) NULL, verify_token VARCHAR(255) NULL, app_secret VARCHAR(500) NULL, graph_version VARCHAR(16) NOT NULL DEFAULT 'v25.0', page_name VARCHAR(191) NULL, page_username VARCHAR(191) NULL, page_picture_url VARCHAR(1000) NULL, human_agent_enabled TINYINT(1) NOT NULL DEFAULT 0, subscribed TINYINT(1) NOT NULL DEFAULT 0, instagram_subscribed TINYINT(1) NOT NULL DEFAULT 0, subscribed_fields LONGTEXT NULL, greeting VARCHAR(160) NULL, get_started_enabled TINYINT(1) NOT NULL DEFAULT 0, ice_breakers_json LONGTEXT NULL, webhook_events_received INT NOT NULL DEFAULT 0, webhook_events_processed INT NOT NULL DEFAULT 0, last_webhook_at DATETIME NULL, last_webhook_status VARCHAR(500) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         if (!$this->tableExists('messenger_contacts')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_contacts (id VARCHAR(64) NOT NULL, psid VARCHAR(191) NOT NULL, channel ENUM('messenger','instagram') NOT NULL DEFAULT 'messenger', name VARCHAR(191) NULL, username VARCHAR(191) NULL, first_name VARCHAR(100) NULL, last_name VARCHAR(100) NULL, profile_picture_url VARCHAR(1000) NULL, locale VARCHAR(32) NULL, unread_count INT NOT NULL DEFAULT 0, last_message_preview VARCHAR(500) NULL, last_message_type VARCHAR(32) NULL, last_message_at DATETIME NULL, last_user_message_at DATETIME NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id), UNIQUE KEY uq_messenger_contacts_channel_psid (channel, psid), KEY idx_messenger_contacts_last_message (last_message_at), KEY idx_messenger_contacts_unread (unread_count)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         if (!$this->tableExists('messenger_blocked_psids')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_blocked_psids (psid VARCHAR(191) NOT NULL, reason VARCHAR(255) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (psid)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
         if (!$this->tableExists('messenger_messages')) $this->database->execute("CREATE TABLE IF NOT EXISTS messenger_messages (id VARCHAR(64) NOT NULL, contact_id VARCHAR(64) NOT NULL, mid VARCHAR(255) NULL, direction VARCHAR(16) NOT NULL, message_type VARCHAR(32) NOT NULL DEFAULT 'text', message_text LONGTEXT NULL, attachment_url VARCHAR(1500) NULL, attachment_id VARCHAR(255) NULL, attachments_json LONGTEXT NULL, media_mime_type VARCHAR(127) NULL, file_name VARCHAR(255) NULL, status VARCHAR(32) NOT NULL DEFAULT 'received', error_code VARCHAR(64) NULL, error_message TEXT NULL, reply_to_mid VARCHAR(255) NULL, reaction VARCHAR(64) NULL, reaction_actor VARCHAR(16) NULL, page_reaction VARCHAR(64) NULL, quick_reply_payload VARCHAR(500) NULL, quick_replies_json LONGTEXT NULL, payload_json LONGTEXT NULL, message_at DATETIME NOT NULL, created_by VARCHAR(64) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, PRIMARY KEY (id), UNIQUE KEY uq_messenger_messages_mid (mid), KEY idx_messenger_messages_contact_time (contact_id, message_at), KEY idx_messenger_messages_status (status)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
@@ -2256,6 +2363,8 @@ final class MessengerApi extends BaseService
         if ($this->tableExists('messenger_contacts') && !$this->columnExists('messenger_contacts', 'last_message_direction')) $this->database->execute("ALTER TABLE messenger_contacts ADD COLUMN last_message_direction VARCHAR(16) NULL AFTER last_message_type");
         if ($this->tableExists('messenger_contacts') && !$this->columnExists('messenger_contacts', 'channel')) $this->database->execute("ALTER TABLE messenger_contacts ADD COLUMN channel ENUM('messenger','instagram') NOT NULL DEFAULT 'messenger' AFTER psid");
         if ($this->tableExists('messenger_settings') && !$this->columnExists('messenger_settings', 'instagram_business_account_id')) $this->database->execute('ALTER TABLE messenger_settings ADD COLUMN instagram_business_account_id VARCHAR(64) NULL AFTER page_id');
+        if ($this->tableExists('messenger_settings') && !$this->columnExists('messenger_settings', 'instagram_client_business_id')) $this->database->execute('ALTER TABLE messenger_settings ADD COLUMN instagram_client_business_id VARCHAR(64) NULL AFTER instagram_business_account_id');
+        if ($this->tableExists('messenger_settings') && !$this->columnExists('messenger_settings', 'instagram_config_id')) $this->database->execute('ALTER TABLE messenger_settings ADD COLUMN instagram_config_id VARCHAR(64) NULL AFTER instagram_client_business_id');
         if ($this->tableExists('messenger_settings') && !$this->columnExists('messenger_settings', 'instagram_access_token')) $this->database->execute('ALTER TABLE messenger_settings ADD COLUMN instagram_access_token TEXT NULL AFTER instagram_business_account_id');
         if ($this->tableExists('messenger_settings') && !$this->columnExists('messenger_settings', 'instagram_auth_type')) $this->database->execute('ALTER TABLE messenger_settings ADD COLUMN instagram_auth_type VARCHAR(24) NULL AFTER instagram_access_token');
         if ($this->tableExists('messenger_settings') && !$this->columnExists('messenger_settings', 'instagram_token_expires_at')) $this->database->execute('ALTER TABLE messenger_settings ADD COLUMN instagram_token_expires_at DATETIME NULL AFTER instagram_auth_type');

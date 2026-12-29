@@ -2,16 +2,16 @@
 
 This guide explains how the MamePilot team prepares one combined Meta app and how a business connects its own Facebook Page, Instagram professional account, or WhatsApp Business account from MamePilot Settings. It is written for someone who has not used Meta for Developers before.
 
-> **Use one combined app.** Messenger, Instagram, and WhatsApp can use the same Meta developer app. Messenger and WhatsApp use the shared Meta app credentials and each use a configuration ID. Instagram Business Login requires the Instagram App ID and Instagram App Secret shown in the Instagram product settings, and does not use a configuration ID or require a Facebook Page. Never paste an app secret into a client-facing screen, chat, source code, or a public document.
+> **Use one combined app.** Messenger, Instagram, and WhatsApp can use the same Meta developer app and shared app credentials. Each channel has its own configuration ID. Instagram uses Meta's Unified Login, which lets each client authorize an account owned by their business portfolio. Never paste an app secret into a client-facing screen, chat, source code, or a public document.
 
 ## What you are setting up
 
 - **Combined Meta app:** has Messenger, Instagram, and WhatsApp products enabled.
 - **Messenger:** a client administrator chooses a Facebook Page and authorizes MamePilot to manage its Messenger conversations.
-- **Instagram:** a client administrator signs into an Instagram Business or Creator account and authorizes MamePilot to handle direct messages. A linked Facebook Page is not required.
+- **Instagram:** a client administrator signs in with Meta, chooses the business portfolio that owns their Instagram Business or Creator account, and authorizes MamePilot to handle direct messages. A linked Facebook Page is not required.
 - **WhatsApp:** Embedded Signup lets a client administrator choose or create a WhatsApp Business account and phone number for MamePilot.
-- **MamePilot Settings:** a Developer enters the shared Meta app credentials, the Instagram product's Business Login credentials, and the Messenger and WhatsApp configuration IDs once.
-- **Meta approval:** connecting the flow in Development mode is for app-role testers. Serving unrelated client businesses requires business verification/Tech Provider onboarding and the applicable Advanced Access/App Review approvals.
+- **MamePilot Settings:** a Developer enters the shared Meta app credentials and the Messenger, Instagram, and WhatsApp configuration IDs once.
+- **Meta approval:** connecting in Development mode is for app-role testers. Serving client businesses requires the app to be in Live mode and have Advanced Access/App Review approval for the requested permissions.
 
 Meta renames dashboard sections from time to time. Use the linked Meta documentation as the source of truth if a button label differs.
 
@@ -35,7 +35,7 @@ You need a personal Facebook account that is permitted to manage the MamePilot b
 2. Choose **Create app**.
 3. Create one app for MamePilot. Select a business app/use case that supports Messenger, Instagram, and WhatsApp products. If prompted, connect the MamePilot business portfolio.
 4. Complete the app's basic information: contact email, app icon, category, privacy policy URL, and any requested data deletion instructions.
-5. In the App Dashboard, note the app's **App ID** and **App Secret** under **App settings > Basic**. Treat the secret like a password. Instagram Business Login has its own **Instagram App ID** and **Instagram App Secret**, which you will copy from the Instagram product settings in a later step.
+5. In the App Dashboard, note the app's **App ID** and **App Secret** under **App settings > Basic**. Treat the secret like a password. The same app ID and secret are used by all 3 MamePilot channels.
 6. Add the people who will test the integration under **App roles** as administrators, developers, or testers. During development, only app-role people can use permissions that have not yet received Advanced Access.
 
 Meta overview: [Create an app](https://developers.facebook.com/docs/development/create-an-app/) and [Facebook Login for Business](https://developers.facebook.com/documentation/facebook-login/facebook-login-for-business/).
@@ -54,17 +54,20 @@ This section sets up a client-facing Facebook Page connection. It is separate fr
 6. Under assets, include **Pages**. Select the permissions needed by MamePilot's Messenger inbox: `pages_show_list`, `pages_messaging`, `pages_read_engagement`, and `pages_manage_metadata`. Meta currently lists `business_management` as a dependency for several of these Messenger permissions, so include it if Meta requires it in the configuration. Do not select the WhatsApp Embedded Signup variation or unrelated assets such as ad accounts and catalogs. Meta's configuration builder defines the assets and permissions requested during login; the app must also receive the required access through App Review before ordinary client businesses can use it.
 7. Save the configuration and copy its numeric **Configuration ID**. This is the Messenger configuration ID, not the App ID.
 
-### Enable Instagram direct messages
+### Enable Instagram messages with Unified Login
 
-Instagram uses **Instagram API with Instagram Login** in the same combined app. This direct login is for Instagram professional accounts (Business or Creator); it does not connect personal accounts and does not require the account to be linked to a Facebook Page.
+Unified Login uses Facebook Login for Business to let each client authorize an Instagram professional account owned by their business portfolio. MamePilot uses the shared Meta app credentials and a separate Instagram configuration ID. The client does not give MamePilot their Instagram password, and they do not need to link a Facebook Page.
 
-1. Add/configure the Instagram product and enable **API setup with Instagram Login**. In Business Login settings, request `instagram_business_basic` and `instagram_business_manage_messages`.
-2. Open **Instagram > API setup with Instagram Login > Set up Instagram business login > Business login settings**. Copy the **Instagram App ID** and **Instagram App Secret** from this screen.
-3. Add `https://app.fiad.me/` as both the Instagram Business Login **Redirect URL** and an **OAuth Redirect URI**. It must match exactly, including the final slash.
-4. In the app's **Webhooks** configuration, add the **Instagram** object and subscribe to the `messages` field using the MamePilot Messenger webhook URL and verify token. The callback is usually `https://app.fiad.me/api/messenger-webhook.php`. Keep the **Page** object configured separately for Messenger.
-5. Request the required Advanced Access/App Review for the Instagram permissions before enabling connections for businesses that are not app-role testers.
+1. Make sure the app is owned by the MamePilot business portfolio and uses Facebook Login for Business.
+2. Open **Use cases > Manage messaging & content on Instagram > Customize > API setup with Unified Login**. If the use case or setup tab is missing, check that the app is owned by a business portfolio and supports Facebook Login for Business.
+3. Create an Instagram login configuration. Select a **Business Integration System User** access token and request `instagram_basic` and `instagram_manage_messages`. Avoid ad permissions and extra assets that MamePilot does not use.
+4. Set the configuration's **Redirect URL** to `https://app.fiad.me/`, including the final slash. Save the configuration and copy its numeric **Configuration ID** into MamePilot's Instagram Unified Login field in Part 7.
+5. Open **Webhooks**, choose the **Instagram** object, and set its callback URL to `https://app.fiad.me/api/messenger-webhook.php`. Enter the shared webhook verify token saved in MamePilot, verify the endpoint, and subscribe to `messages`. Keep the **Page** object configured separately for Messenger.
+6. Request Advanced Access/App Review for `instagram_basic` and `instagram_manage_messages`, and switch the app to Live mode before inviting client businesses.
 
-MamePilot displays Instagram conversations in the Inbox separately from Messenger, with replies and media. AI automation, customer profile controls, reactions, and reply-to-message actions are not available for Instagram conversations yet. Meta's permission, account eligibility, and review requirements can change; confirm current requirements in [Instagram Login](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/), [Instagram Messaging](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-instagram-login/messaging-api/), and [Instagram webhooks](https://developers.facebook.com/documentation/instagram-platform/webhooks/).
+When a client connects, Meta asks them to sign in, choose the business portfolio that owns their Instagram account, select the Business or Creator account, and approve message access. The client needs access to that portfolio. MamePilot subscribes the selected account to its webhook after login. The access token belongs to that client's portfolio and stays on the server.
+
+MamePilot displays Instagram conversations in the Inbox separately from Messenger, with replies and media. AI automation, customer profile controls, reactions, and reply-to-message actions are not available for Instagram conversations yet. See Meta's current [Unified Login setup](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/get-started), [business onboarding](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/business-onboarding), [permissions](https://developers.facebook.com/documentation/instagram-platform/instagram-api-with-unified-login/permissions), and [webhook setup](https://developers.facebook.com/documentation/instagram-platform/webhooks/setup).
 
 Meta documentation: [Facebook Login for Business](https://developers.facebook.com/documentation/facebook-login/facebook-login-for-business/), [Messenger Platform overview](https://developers.facebook.com/documentation/business-messaging/messenger-platform/overview), and [Messenger webhooks](https://developers.facebook.com/documentation/business-messaging/messenger-platform/webhooks).
 
@@ -77,7 +80,7 @@ Meta documentation: [Facebook Login for Business](https://developers.facebook.co
 5. Complete Meta's verification check and save the webhook.
 6. In the Messenger product settings, ensure the Page subscription supports these same events after the client connects. MamePilot subscribes the selected Page during onboarding; the app-level webhook must also be configured to receive them.
 
-Meta expects a public HTTPS webhook and uses the verify token to check that the endpoint belongs to your service. MamePilot checks incoming webhook signatures using the combined app secret, or the Instagram-specific override if one is configured.
+Meta expects a public HTTPS webhook and uses the verify token to check that the endpoint belongs to your service. MamePilot checks incoming webhook signatures using the combined app secret.
 
 ## Part 4 — Complete WhatsApp Tech Provider onboarding
 
@@ -123,8 +126,8 @@ MamePilot's platform address is **`app.fiad.me`**. Each customer has a workspace
 | --- | --- | --- |
 | **App Domains** (App settings > Basic) | `app.fiad.me` | This is the parent domain of MamePilot. Do not add a customer's workspace here. |
 | **Allowed Domains for the JavaScript SDK** (Facebook Login for Business > Settings) | `app.fiad.me` plus each tenant hostname that opens Messenger login, such as `shop1.app.fiad.me`. Enter hostname only, without `https://` or `/`. | The login button runs in the tenant's browser page. Meta checks that exact hostname. Add a tenant hostname when you onboard it. |
-| **Valid OAuth Redirect URIs** (combined app Messenger and Instagram settings) | `https://app.fiad.me/` including the final slash | Messenger's fallback OAuth URI and Instagram Business Login callback use this fixed platform address across tenants. |
-| **Messenger webhook Callback URL** | The full URL shown in MamePilot Messenger settings, usually `https://app.fiad.me/api/messenger-webhook.php` | Meta sends Messenger events to this server address. It is not the login redirect. |
+| **Login redirect URL** (each Facebook Login for Business configuration) | `https://app.fiad.me/` including the final slash | This one fixed platform address receives login results for every tenant. Add it to the Instagram Unified Login configuration and the Messenger configuration where requested. |
+| **Messenger and Instagram webhook Callback URL** | `https://app.fiad.me/api/messenger-webhook.php` | Meta sends Messenger and Instagram events to this server address. It is not the login redirect. |
 | **WhatsApp webhook Callback URL** | The full URL shown in MamePilot WhatsApp settings, usually `https://app.fiad.me/api/whatsapp-webhook.php` | Meta sends WhatsApp events to this server address. It is not the login redirect. |
 
 ### Do not confuse these addresses
@@ -132,14 +135,14 @@ MamePilot's platform address is **`app.fiad.me`**. Each customer has a workspace
 - `app.fiad.me` is the main platform hostname.
 - `*.app.fiad.me` describes the tenant naming pattern. Meta recommends absolute hostnames for the JavaScript SDK allowlist, so add each actual tenant hostname there instead of relying on a wildcard.
 - A **Valid OAuth Redirect URI** is a full HTTPS address. For Messenger, use exactly `https://app.fiad.me/`. Do not add the webhook URL in this field.
-- Instagram Business Login also uses exactly `https://app.fiad.me/`, configured in the Instagram product's Business Login settings. It is not the webhook callback.
+- Instagram Unified Login uses exactly `https://app.fiad.me/`, configured in the selected Unified Login configuration. It is not the webhook callback.
 - A **webhook URL** receives messages and other events after the account is connected.
 
 ### Messenger setup for many tenant workspaces
 
 The client opens Messenger login from their tenant workspace, so Meta's JavaScript SDK allowlist still needs that tenant hostname. For example, add `shop1.app.fiad.me` for the `shop1` tenant. Repeat this when a new tenant hostname is onboarded. Do not add the HTTPS scheme or trailing slash in this allowlist field.
 
-The OAuth code exchange uses the platform's one fixed address, `https://app.fiad.me/`, no matter which tenant started the login. Add that exact address to the combined app's Messenger **Valid OAuth Redirect URIs** and Instagram **Business Login OAuth redirect URIs**. MamePilot uses the same address when it exchanges the returned login code.
+The OAuth code exchange uses the platform's one fixed address, `https://app.fiad.me/`, no matter which tenant started the login. Use that exact address as the redirect URL in the Messenger and Instagram Unified Login configurations. Each tenant returns to the same platform page, which safely relays the result to the workspace that started the connection.
 
 The WhatsApp Embedded Signup flow has separate requirements. Follow Meta's WhatsApp instructions for the hostnames where that flow is opened; do not copy Messenger's fixed redirect value into the WhatsApp app unless Meta's WhatsApp instructions call for it.
 
@@ -173,20 +176,21 @@ Fill in the fields as follows:
 | --- | --- |
 | Meta App ID | App ID from the combined MamePilot app |
 | Meta App Secret | App Secret from the combined MamePilot app |
-| Instagram App ID | Instagram product's Business Login settings, not the generic App ID from App settings > Basic |
-| Instagram App Secret | Instagram product's Business Login settings, not the generic App Secret from App settings > Basic |
 | Messenger Login for Business configuration ID | Configuration ID created for Messenger Page onboarding |
 | WhatsApp Embedded Signup v4 configuration ID | v4 configuration ID created for WhatsApp Embedded Signup |
-| Webhook verify token | A long, private value chosen by the MamePilot platform operator; enter the same value in both Meta webhook setup screens |
+| Instagram Unified Login configuration ID | Configuration ID created under Instagram > API setup with Unified Login |
+| Webhook verify token | A long, private value chosen by the MamePilot platform operator; enter the same value in each Meta webhook setup screen |
 | Graph API version | Use the version currently supported by the deployed integration; the example/default may change as Meta releases new versions |
 
 Save the settings. MamePilot encrypts the app secrets in shared platform settings. The secret fields are blank after save because the platform does not send saved secrets back to the browser. A “Saved” placeholder means the existing secret is retained when you leave the field blank.
 
-**Do not confuse configuration IDs with app IDs.** Messenger and WhatsApp use their own configuration IDs. Instagram Business Login uses the Instagram product credentials and the shared OAuth redirect URI; it does not use a configuration ID.
+**Do not confuse configuration IDs with app IDs.** Each channel uses a separate configuration ID, but all 3 can use the same Meta app ID and app secret. Instagram Unified Login uses the shared app credentials, not separate Instagram product credentials.
+
+The Instagram configuration should request `instagram_basic` and `instagram_manage_messages`, and use a Business Integration System User access token. Set the token expiration according to your operations policy. Meta's default for this token type is never-expiring; if you choose an expiration, the client will need to reconnect when it expires. Clients need access to the business portfolio that owns their Instagram professional account. For client businesses outside your own app roles, the app must be in Live mode with Advanced Access approval for the requested permissions.
 
 ## Part 8 — What a client does in MamePilot
 
-The client needs to administer the Facebook Page or WhatsApp business assets they intend to share. Instagram only requires access to the professional Instagram account.
+The client needs access to the Facebook Page or WhatsApp business assets they intend to share. For Instagram, the client must have access to the business portfolio that owns the professional account and select that portfolio during Meta's login steps. The client does not need to give MamePilot an Instagram password or connect a Facebook Page.
 
 ### Connect Messenger
 
@@ -228,11 +232,11 @@ If the client already uses the WhatsApp Business mobile app and wants to keep us
 
 - **“Not available” or permissions are rejected:** the app may still be in Development mode, the tester may not have an app role, or the app may lack Advanced Access/Tech Provider approval for client businesses.
 - **Messenger opens but no Page appears:** the Facebook account may not administer the Page, or the Messenger Login configuration/permissions may not include the Page asset selection needed by MamePilot.
-- **Instagram login page says it is unavailable:** confirm Instagram is enabled in the same Meta app, Business Login is set up under the Instagram product, and MamePilot's Instagram App ID and secret match that product's Business Login settings. Do not use the generic App ID from App settings > Basic. Also confirm `https://app.fiad.me/` is saved as both the Instagram Business Login Redirect URL and an OAuth Redirect URI.
-- **Instagram login succeeds but the account is not connected:** MamePilot uses Instagram Business Login, not a Facebook Page picker. Confirm the Instagram Business Login OAuth redirect URI is exactly `https://app.fiad.me/`, and check the Instagram app credentials and requested message permissions.
+- **Instagram login does not show the account:** confirm the selected business portfolio owns the Instagram Business or Creator account and the person signing in can access that portfolio. The app must use the Instagram Unified Login configuration, with `instagram_basic` and `instagram_manage_messages` permissions.
+- **Instagram login succeeds but the account is not connected:** confirm the configuration belongs to the same Meta app ID saved in MamePilot and uses `https://app.fiad.me/` as its redirect URL. Check that the selected configuration requests a Business Integration System User token and includes the Instagram account.
 - **WhatsApp says connected but no WhatsApp account is returned:** check that the Configuration ID belongs to the combined app and is a WhatsApp Embedded Signup configuration. A generic business/Page login configuration is not WhatsApp signup.
 - **Webhook verification fails:** compare the exact HTTPS callback and verify token saved in Meta and MamePilot. Check that the endpoint is publicly accessible.
-- **Webhook signature fails:** make sure the shared app secret and verify token in MamePilot match the combined Meta app. If an Instagram-specific app secret override is configured, make sure it matches Instagram's webhook signing secret too.
+- **Webhook signature fails:** make sure the shared app secret and verify token in MamePilot match the combined Meta app.
 - **Client can authorize but messages do not arrive:** check app-level webhook subscriptions, the customer's Page/WhatsApp account subscription, approved access, and the Meta webhook delivery log.
 - **The client gets a template or messaging error:** WhatsApp may require a business-approved message template outside the allowed customer-service window. Check the WhatsApp Manager and Meta's current messaging policies.
 

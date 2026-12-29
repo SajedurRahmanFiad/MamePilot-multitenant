@@ -38,6 +38,12 @@ $instagramSettings = $settingsForChannel->invoke($messenger, $separateTokens, 'i
 $messengerSettings = $settingsForChannel->invoke($messenger, $separateTokens, 'messenger');
 instagramInboxAssert(($instagramSettings['page_access_token'] ?? '') === 'instagram-page-token', 'Instagram requests did not use the Instagram connection token.');
 instagramInboxAssert(($messengerSettings['page_access_token'] ?? '') === 'messenger-page-token', 'Connecting Instagram changed the Messenger request token.');
+$instagramUnifiedSettings = $settingsForChannel->invoke($messenger, [
+    'instagram_access_token' => 'instagram-business-token',
+    'instagram_auth_type' => 'unified_login',
+    'graph_version' => 'v27.0',
+], 'instagram');
+instagramInboxAssert(($graphBase->invoke($messenger, $instagramUnifiedSettings)) === 'https://graph.facebook.com/v27.0', 'Instagram Unified Login did not use the Facebook Graph API host.');
 $instagramLoginSettings = $settingsForChannel->invoke($messenger, [
     'instagram_access_token' => 'instagram-user-token',
     'instagram_auth_type' => 'instagram_login',

@@ -2105,14 +2105,14 @@ export interface MessengerSettings {
   appSecret: string;
   graphVersion: string;
   loginAppId?: string;
-  instagramOAuthAppId?: string;
-  instagramOAuthConfigured?: boolean;
+  instagramUnifiedConfigured?: boolean;
+  instagramUnifiedConfigId?: string;
   loginConfigId?: string;
-  instagramLoginConfigId?: string;
   instagramBusinessAccountId?: string;
   instagramUsername?: string;
   instagramLinked?: boolean;
   instagramSubscribed?: boolean;
+  instagramNeedsReconnect?: boolean;
   pageName: string;
   pageUsername: string;
   pagePictureUrl: string;
