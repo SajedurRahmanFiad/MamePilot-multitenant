@@ -62,7 +62,7 @@ final class WhatsAppApi extends BaseService
         ];
 
         $this->upsertSettings($updates);
-        return $this->settingsResponse($this->settingsRow(), true);
+        return $this->settingsResponse($this->settingsRow());
     }
 
     public function fetchWhatsAppPushSettings(array $params = []): array
@@ -885,9 +885,7 @@ final class WhatsAppApi extends BaseService
             'webhook_url' => $this->config->get('WHATSAPP_WEBHOOK_URL'),
             'graph_version' => $this->config->get('WHATSAPP_GRAPH_VERSION'),
         ];
-        if ($row === null) {
-            return array_filter($envValues, static fn($value): bool => $value !== null && trim((string) $value) !== '') === [] ? null : $envValues;
-        }
+        $row ??= [];
         foreach ($envValues as $key => $value) {
             if ($value === null || trim((string) $value) === '') continue;
             if (in_array($key, ['embedded_signup_app_id', 'embedded_signup_config_id', 'verify_token', 'app_secret', 'webhook_url', 'graph_version'], true)
@@ -904,12 +902,18 @@ final class WhatsAppApi extends BaseService
                 'verifyToken' => 'verify_token',
                 'graphVersion' => 'graph_version',
             ] as $source => $column) {
-                if ($source === 'whatsappAppId' && trim((string) ($shared[$source] ?? '')) === '') $source = 'appId';
-                if ($source === 'whatsappAppSecret' && trim((string) ($shared[$source] ?? '')) === '') $source = 'appSecret';
+                if ($source === 'whatsappAppId' && trim((string) ($shared[$source] ?? '')) === '') {
+                    $row[$column] = trim((string) ($shared['appId'] ?? $shared['messengerAppId'] ?? ''));
+                    if (trim((string) $row[$column]) !== '') continue;
+                }
+                if ($source === 'whatsappAppSecret' && trim((string) ($shared[$source] ?? '')) === '') {
+                    $row[$column] = trim((string) ($shared['appSecret'] ?? $shared['messengerAppSecret'] ?? ''));
+                    if (trim((string) $row[$column]) !== '') continue;
+                }
                 if (trim((string) ($shared[$source] ?? '')) !== '') $row[$column] = $shared[$source];
             }
         }
-        return $row;
+        return $row === [] ? null : $row;
     }
 
     /** @return array<string, mixed> */
@@ -938,8 +942,8 @@ final class WhatsAppApi extends BaseService
             'accessToken' => '',
             'phoneNumberId' => (string) ($row['phone_number_id'] ?? ''),
             'businessAccountId' => (string) ($row['business_account_id'] ?? ''),
-            'verifyToken' => $includeSecrets && !$centralMetaConfig ? $verifyToken : '',
-            'appSecret' => $includeSecrets && !$centralMetaConfig ? $appSecret : '',
+            'verifyToken' => '',
+            'appSecret' => '',
             'hasAccessToken' => trim((string) ($row['access_token'] ?? '')) !== '',
             'hasAppSecret' => $appSecret !== '',
             'hasVerifyToken' => $verifyToken !== '',

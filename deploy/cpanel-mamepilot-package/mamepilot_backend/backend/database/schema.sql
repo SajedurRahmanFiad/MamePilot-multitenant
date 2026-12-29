@@ -1443,7 +1443,21 @@ SELECT
   c.phone AS customerPhone,
   c.address AS customerAddress,
   o.created_by AS createdBy,
-  u.name AS creatorName,
+  CASE
+    WHEN u.id = 'woocommerce-system' THEN COALESCE(
+      (
+        SELECT CONCAT('WooCommerce (', wcs.store_name, ')')
+        FROM woocommerce_order_links wcl
+        JOIN woocommerce_stores wcs ON wcs.id = wcl.store_id
+        WHERE wcl.order_id = o.id
+          AND TRIM(COALESCE(wcs.store_name, '')) <> ''
+        ORDER BY wcl.created_at ASC
+        LIMIT 1
+      ),
+      u.name
+    )
+    ELSE u.name
+  END AS creatorName,
   o.status,
   o.items,
   o.subtotal,
