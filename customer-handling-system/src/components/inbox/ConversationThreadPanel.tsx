@@ -105,6 +105,7 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
   };
 
   const isWhatsApp = conversation.channel === 'whatsapp';
+  const isInstagram = conversation.channel === 'instagram';
 
   return (
     <div className="flex-1 flex flex-col h-full bg-slate-50/50 overflow-hidden relative">
@@ -132,9 +133,9 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
           {(conversation.orderActionRequest || conversation.handoff) && <span className="shrink-0 rounded-full bg-amber-100 px-2 py-1 text-[9px] font-bold uppercase text-amber-800">Action required</span>}
 
           <img
-            src={isWhatsApp ? '/uploads/whatsapp.png' : '/uploads/messenger.png'}
-            alt={isWhatsApp ? 'WhatsApp' : 'Messenger'}
-            title={isWhatsApp ? 'WhatsApp' : 'Messenger'}
+            src={isWhatsApp ? '/channel-icons/whatsapp.png' : isInstagram ? '/channel-icons/instagram.png' : '/channel-icons/messenger.png'}
+            alt={isWhatsApp ? 'WhatsApp' : isInstagram ? 'Instagram' : 'Messenger'}
+            title={isWhatsApp ? 'WhatsApp' : isInstagram ? 'Instagram' : 'Messenger'}
             className="w-4 h-4 rounded-full object-cover shrink-0"
           />
         </div>

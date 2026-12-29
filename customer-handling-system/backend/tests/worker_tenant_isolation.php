@@ -63,6 +63,8 @@ $check(str_contains($orchestrator, "AND channel = :channel"), 'Conversation look
 $channelSync = (string) file_get_contents(__DIR__ . '/../src/Services/MamePilotChannelSyncService.php');
 $check(!str_contains($channelSync, "mamepilot_database']->scalar"), 'Channel sync must use the available root database fetch API.');
 $check(str_contains($channelSync, 'markMessengerConversationRead') && str_contains($channelSync, "senderAction' => 'typing_on"), 'Messenger processing must send seen and typing actions.');
+$check(str_contains($channelSync, "private const CHANNELS = ['messenger', 'instagram', 'whatsapp']"), 'Instagram must have its own channel-sync cursor.');
+$check(str_contains($channelSync, 'c.channel = :channel'), 'Messenger-table sync must isolate Messenger and Instagram contacts.');
 $check(str_contains($channelSync, 'markWhatsAppConversationRead') && str_contains($channelSync, 'sendWhatsAppTypingIndicator'), 'WhatsApp processing must send seen and typing actions.');
 $check(str_contains($channelSync, 'refreshAgentTypingIndicator'), 'Long-running channel replies must be able to refresh typing indicators.');
 $check(str_contains($channelSync, "senderAction' => 'typing_off"), 'Messenger typing must stop after reply delivery.');
@@ -88,6 +90,19 @@ $payload = $payloadMethod->invoke(null, 'messenger', [
 $check(($payload['channelContactId'] ?? '') === 'contact-1', 'The channel contact ID must reach processing lifecycle callbacks.');
 $check(count($payload['attachments'] ?? []) === 1, 'Inbound image attachments must reach the worker payload.');
 $check(($payload['attachments'][0]['url'] ?? '') === '/uploads/tenants/test/messenger/image.webp', 'Inbound image attachment URLs must reach the worker payload.');
+$instagramPayload = $payloadMethod->invoke(null, 'instagram', [
+    'source_message_id' => 'ig-mid-1',
+    'contact_id' => 'ig-contact-1',
+    'external_contact_id' => 'ig-psid-1',
+    'message_text' => 'Hi',
+    'message_type' => 'text',
+    'attachment_url' => null,
+    'attachments_json' => null,
+    'media_mime_type' => null,
+    'file_name' => null,
+]);
+$check(($instagramPayload['channel'] ?? '') === 'instagram', 'Instagram messages must retain their channel through orchestration.');
+$check(($instagramPayload['customerExternalId'] ?? '') === 'ig_ig-psid-1', 'Instagram contacts must use channel-specific AI customer identities.');
 
 $agentSource = (string) file_get_contents(__DIR__ . '/../src/Services/AgentPlaygroundToolAgent.php');
 $check(str_contains($agentSource, 'hash(\'sha256\', $text), false,'), 'Live inbox workers must pass isPlaygroundConversation=false so profile tools remain available.');
@@ -98,6 +113,15 @@ $externalMessageId->setAccessible(true);
 $messageId = $externalMessageId->invoke(null, 'messenger', str_repeat('m', 150));
 $check(strlen($messageId) <= 64, 'Channel external message IDs must fit the database column.');
 $check($messageId === $externalMessageId->invoke(null, 'messenger', str_repeat('m', 150)), 'Channel external message IDs must be deterministic.');
+$instagramMessageId = $externalMessageId->invoke(null, 'instagram', str_repeat('m', 150));
+$check(str_starts_with($instagramMessageId, 'i:'), 'Instagram message IDs must not collide with Messenger message IDs.');
+
+$inboxController = (string) file_get_contents(__DIR__ . '/../src/Controllers/InboxController.php');
+$controlController = (string) file_get_contents(__DIR__ . '/../src/Controllers/InboxControlStateController.php');
+$check(str_contains($inboxController, "instagram' ? 'ig_' : 'wa_')"), 'Inbox profile/debug lookup must resolve Instagram customer IDs.');
+$check(str_contains($controlController, "instagram' ? 'ig_' : 'wa_')"), 'Instagram takeover/release lookup must use the Instagram customer identity.');
+$inboxUi = (string) file_get_contents(dirname(__DIR__, 3) . '/pages/Inbox.tsx');
+$check(!str_contains($inboxUi, 'AI automation and customer profile controls are not available for Instagram'), 'The Inbox must not block Instagram AI/profile controls.');
 
 $finishDelivery = new ReflectionMethod(MamePilotChannelSyncService::class, 'finishReplyDelivery');
 $finishDelivery->setAccessible(true);

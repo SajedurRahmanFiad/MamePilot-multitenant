@@ -1,4 +1,4 @@
-export type ChannelType = 'whatsapp' | 'messenger';
+export type ChannelType = 'whatsapp' | 'messenger' | 'instagram';
 
 export type ConversationStatus =
   | 'needs_human'

@@ -19,7 +19,7 @@ export const InviteTeammateModal: React.FC<InviteTeammateModalProps> = ({ isOpen
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim() || !phone.trim()) return;
-    const ok = await onInvite({ name: name.trim(), phone: phone.trim(), role, assignedChannels: ['messenger', 'whatsapp'], tenantId: '', tenantName: '', status: 'invited', twoFactorEnabled: false, lastActive: 'Invitation pending' });
+    const ok = await onInvite({ name: name.trim(), phone: phone.trim(), role, assignedChannels: ['messenger', 'whatsapp', 'instagram'], tenantId: '', tenantName: '', status: 'invited', twoFactorEnabled: false, lastActive: 'Invitation pending' });
     if (ok === false) return;
     setIsSuccess(true);
     setTimeout(() => {

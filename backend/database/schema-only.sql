@@ -5344,6 +5344,21 @@ CALL sp_add_col('messenger_contacts', 'username', 'VARCHAR(191) NULL AFTER name'
 CALL sp_modify_col('whatsapp_contacts', 'wa_id', 'VARCHAR(191) NOT NULL');
 CALL sp_modify_col('whatsapp_contacts', 'phone_number', 'VARCHAR(191) NOT NULL');
 
+-- Migration: 2026-12-30_instagram_ai_inbox.sql
+CALL sp_modify_col('ch_customers', 'channel', 'ENUM(''whatsapp'',''messenger'',''instagram'') NOT NULL DEFAULT ''whatsapp''');
+
+CALL sp_modify_col('ch_conversations', 'channel', 'ENUM(''whatsapp'',''messenger'',''instagram'') NOT NULL');
+
+CALL sp_modify_col('ch_failed_cases', 'channel', 'ENUM(''messenger'',''whatsapp'',''instagram'') NOT NULL DEFAULT ''whatsapp''');
+
+CALL sp_modify_col('ch_faqs', 'applicable_channel', 'ENUM(''All'',''WhatsApp'',''Messenger'',''Instagram'',''Website'') NOT NULL DEFAULT ''All''');
+
+-- Skipped data-mutating statement from 2026-12-30_instagram_ai_inbox.sql.
+
+-- Skipped data-mutating statement from 2026-12-30_instagram_ai_inbox.sql.
+
+-- Skipped data-mutating statement from 2026-12-30_instagram_ai_inbox.sql.
+
 -- Migration: 2026-12-30_instagram_unified_login.sql
 CALL sp_add_col('messenger_settings', 'instagram_client_business_id', 'VARCHAR(64) NULL AFTER instagram_business_account_id');
 CALL sp_add_col('messenger_settings', 'instagram_config_id', 'VARCHAR(64) NULL AFTER instagram_client_business_id');

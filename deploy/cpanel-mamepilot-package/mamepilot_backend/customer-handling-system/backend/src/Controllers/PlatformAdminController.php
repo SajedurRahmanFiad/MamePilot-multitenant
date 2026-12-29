@@ -556,7 +556,7 @@ final class PlatformAdminController
             'deadLetterJobs' => array_map(fn($j) => [
                 'id' => $j['id'],
                 'tenantId' => $j['tenant_id'],
-                'channel' => (Database::decodeJson($j['payload'])['channel'] ?? 'whatsapp') === 'messenger' ? 'messenger' : 'whatsapp',
+                'channel' => in_array(($jobChannel = Database::decodeJson($j['payload'])['channel'] ?? 'whatsapp'), ['messenger', 'instagram', 'whatsapp'], true) ? $jobChannel : 'whatsapp',
                 'eventType' => $j['kind'],
                 'failedAt' => Util::ts($j['finished_at'] ?? $j['created_at']),
                 'retryAttempts' => (int) $j['attempts'],

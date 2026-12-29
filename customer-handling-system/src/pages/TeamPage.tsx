@@ -148,6 +148,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({
   const messengerConnectionQ = useApiData<{ connection: MessengerConnection | null }>('/channels/messenger');
   const whatsappConnectionQ = useApiData<{ connection: WhatsAppConnection | null }>('/channels/whatsapp');
   const connectedMessenger = messengerConnectionQ.data?.connection?.status === 'connected';
+  const connectedInstagram = Boolean(messengerConnectionQ.data?.connection?.instagramLinked);
   const connectedWhatsApp = whatsappConnectionQ.data?.connection?.status === 'connected';
 
   const handleCreateInvite = (e: React.FormEvent) => {
@@ -371,7 +372,15 @@ export const TeamPage: React.FC<TeamPageProps> = ({
                               className="w-5 h-5 shrink-0 object-contain"
                             />
                           )}
-                          {!connectedMessenger && !connectedWhatsApp && (
+                          {connectedInstagram && (
+                            <img
+                              src="/channel-icons/instagram.png"
+                              alt="Instagram"
+                              title="Instagram"
+                              className="w-5 h-5 shrink-0 object-contain"
+                            />
+                          )}
+                          {!connectedMessenger && !connectedWhatsApp && !connectedInstagram && (
                             <span className="text-[11px] text-slate-400">None connected</span>
                           )}
                         </div>

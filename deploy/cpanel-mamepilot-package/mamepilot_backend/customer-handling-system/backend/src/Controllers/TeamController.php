@@ -85,7 +85,7 @@ final class TeamController
 
         $id = Util::id('usr');
         $tempPassword = (string) ($data['password'] ?? ('pass' . bin2hex(random_bytes(3))));
-        $channels = array_values(array_intersect((array) ($data['assignedChannels'] ?? []), ['messenger', 'whatsapp']));
+        $channels = array_values(array_intersect((array) ($data['assignedChannels'] ?? []), ['messenger', 'whatsapp', 'instagram']));
 
         Database::insert('users', [
             'id' => $id,
@@ -141,7 +141,7 @@ final class TeamController
             $update['status'] = $data['status'];
         }
         if (isset($data['assignedChannels']) && is_array($data['assignedChannels'])) {
-            $update['assigned_channels'] = Database::json(array_values(array_intersect($data['assignedChannels'], ['messenger', 'whatsapp'])));
+            $update['assigned_channels'] = Database::json(array_values(array_intersect($data['assignedChannels'], ['messenger', 'whatsapp', 'instagram'])));
         }
         if (array_key_exists('customPermissions', $data)) {
             $update['custom_permissions'] = $data['customPermissions'] ? Database::json(array_values($data['customPermissions'])) : null;

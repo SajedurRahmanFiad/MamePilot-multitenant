@@ -30,7 +30,7 @@ final class IngestController
         Validator::validateOrFail($data, ['text' => 'required']);
 
         $payload = [
-            'channel' => ($data['channel'] ?? 'whatsapp') === 'messenger' ? 'messenger' : 'whatsapp',
+            'channel' => in_array(($data['channel'] ?? 'whatsapp'), ['messenger', 'instagram'], true) ? $data['channel'] : 'whatsapp',
             'text' => (string) $data['text'],
             'externalMessageId' => $data['externalMessageId'] ?? null,
             'customerExternalId' => $data['customerExternalId'] ?? null,
@@ -51,7 +51,7 @@ final class IngestController
                 'id' => Util::id('we'),
                 'tenant_id' => $t['tenantId'],
                 'correlation_id' => Util::correlationId(),
-                'channel' => ($payload['channel'] ?? 'whatsapp') === 'messenger' ? 'messenger' : 'whatsapp',
+                'channel' => in_array(($payload['channel'] ?? 'whatsapp'), ['messenger', 'instagram'], true) ? $payload['channel'] : 'whatsapp',
                 'event_type' => 'ingest_message',
                 'status' => 'failed',
                 'error_message' => mb_substr($e->getMessage(), 0, 500),

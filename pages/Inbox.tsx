@@ -559,16 +559,10 @@ const Inbox: React.FC = () => {
       setCustomerOrders([]);
       return;
     }
-    if (selected.channel === 'instagram') {
-      setConversationProfile(null);
-      setProfileError('Instagram customer profiles are not synced with the AI workspace yet.');
-      setProfileLoading(false);
-      return;
-    }
     let active = true;
-    const externalContactId = selected.channel === 'messenger'
-      ? (selected.contact as MessengerContact).psid
-      : (selected.contact as WhatsAppContact).waId;
+    const externalContactId = selected.channel === 'whatsapp'
+      ? (selected.contact as WhatsAppContact).waId
+      : (selected.contact as MessengerContact).psid;
     setProfileLoading(true);
     setProfileError('');
     void fetchConversationProfile(selected.channel, externalContactId)
@@ -579,10 +573,10 @@ const Inbox: React.FC = () => {
   }, [selected]);
 
   const handleSaveProfile = async (input: Partial<ConversationProfile>): Promise<boolean> => {
-    if (!selected || selected.channel === 'instagram') return false;
-    const externalContactId = selected.channel === 'messenger'
-      ? (selected.contact as MessengerContact).psid
-      : (selected.contact as WhatsAppContact).waId;
+    if (!selected) return false;
+    const externalContactId = selected.channel === 'whatsapp'
+      ? (selected.contact as WhatsAppContact).waId
+      : (selected.contact as MessengerContact).psid;
     setProfileSaving(true);
     setProfileSaveError('');
     try {
@@ -613,17 +607,10 @@ const Inbox: React.FC = () => {
     setAiControlError('');
     setClearHistoryError('');
     setClearHistorySuccess('');
-    if (selected.channel === 'instagram') {
-      setDebugError('AI controls are not synced with Instagram conversations yet.');
-      setDebugLoading(false);
-      setInfoPanelOpen(false);
-      setCustomerOrders([]);
-      return;
-    }
     let active = true;
-    const externalContactId = selected.channel === 'messenger'
-      ? (selected.contact as MessengerContact).psid
-      : (selected.contact as WhatsAppContact).waId;
+    const externalContactId = selected.channel === 'whatsapp'
+      ? (selected.contact as WhatsAppContact).waId
+      : (selected.contact as MessengerContact).psid;
     const load = async () => {
       const requestVersion = ++debugLoadVersionRef.current;
       setDebugLoading(true);
@@ -1624,15 +1611,14 @@ const Inbox: React.FC = () => {
             </p>
           </div>
           {selected.channel === 'whatsapp' &&                     <button type="button" onClick={() => { setTemplatesOpen(true); setTemplateSelection(''); setTemplateValues({}); }} aria-label="Saved message" title="Saved message" className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border ${theme.colors.border.secondary} px-2 py-2 text-xs font-bold ${theme.colors.text.primary} hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] sm:px-3`}><FileText size={14} aria-hidden="true" /><span className="hidden sm:inline">Saved message</span></button>}
-          {selected.channel !== 'instagram' && <button type="button" onClick={() => void handleAiControl(handoffActive ? 'release' : 'takeover')} disabled={!conversationId || aiControlLoading} aria-label={handoffActive ? 'Release to AI' : 'Take over conversation'} title={!conversationId ? 'Conversation is not available for AI control' : handoffActive ? 'Release to AI' : 'Take over conversation'} className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${handoffActive ? 'border-[var(--primary-color,#0f2f57)] bg-[var(--primary-color,#0f2f57)] text-white hover:bg-[var(--primary-dark,#0c203b)]' : `border ${theme.colors.border.secondary} ${theme.colors.warning[50]} ${theme.colors.text.primary} hover:opacity-80`}`}>
+          <button type="button" onClick={() => void handleAiControl(handoffActive ? 'release' : 'takeover')} disabled={!conversationId || aiControlLoading} aria-label={handoffActive ? 'Release to AI' : 'Take over conversation'} title={!conversationId ? 'Conversation is not available for AI control' : handoffActive ? 'Release to AI' : 'Take over conversation'} className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${handoffActive ? 'border-[var(--primary-color,#0f2f57)] bg-[var(--primary-color,#0f2f57)] text-white hover:bg-[var(--primary-dark,#0c203b)]' : `border ${theme.colors.border.secondary} ${theme.colors.warning[50]} ${theme.colors.text.primary} hover:opacity-80`}`}>
             {aiControlLoading ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : handoffActive ? <Bot size={15} aria-hidden="true" /> : <UserRound size={15} aria-hidden="true" />}
             <span>{aiControlLoading ? 'Updating…' : handoffActive ? 'Release to AI' : 'Take over'}</span>
-          </button>}
+          </button>
           <button type="button" onClick={() => setInfoPanelOpen((open) => !open)} aria-label="View customer information" title="View customer information" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]"><Info size={19} /></button>
         </header>
         {aiControlError && <p role="alert" className="border-b border-rose-100 bg-rose-50 px-4 py-2 text-xs text-rose-700">{aiControlError}</p>}
         {isMetaChannel(selected.channel) && !(selectedContact as MessengerContact).canReply && <div className="border-b border-amber-100 bg-amber-50 px-4 py-2 text-center text-xs font-bold text-amber-800">You can reply after this customer sends a new message.</div>}
-        {selected.channel === 'instagram' && <div className="border-b border-slate-200 bg-white px-4 py-2 text-center text-xs text-slate-600">AI automation and customer profile controls are not available for Instagram conversations yet.</div>}
         <div ref={scrollRef} onScroll={(event) => { if (initialScrollPendingRef.current) return; const element = event.currentTarget; stickToBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64; if (element.scrollTop < 80 && !olderLoadLockRef.current && messageQuery.data?.hasOlder) void loadOlderMessages(); }} className="relative min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8">{messageQuery.isPending ? <div className="flex h-full items-center justify-center"><Loader2 className="animate-spin text-[var(--primary-color,#0f2f57)]" /></div> : messageQuery.isError ? <div className="mx-auto mt-8 max-w-md rounded-2xl bg-white p-5 text-center shadow-sm"><AlertCircle className="mx-auto text-red-400" /><p className="mt-2 text-sm font-bold text-red-700">Messages could not be loaded</p><button type="button" onClick={() => messageQuery.refetch()} className="mt-2 text-xs font-bold text-[var(--primary-color,#0f2f57)]">Try again</button></div> : visibleMessages.length === 0 ? <div className="flex h-full items-center justify-center text-sm text-slate-400">No messages yet. Send the first reply below.</div> : <div ref={messageFlowRef} className="mx-auto max-w-3xl space-y-3">{loadingOlderMessages && <div className="flex justify-center py-2" role="status" aria-label="Loading older messages"><Loader2 size={18} className="animate-spin text-[var(--primary-color,#0f2f57)]" /></div>}{visibleMessages.map((message, index) => {
           const outgoing = message.direction === 'outbound';
           const mediaUrl = 'mediaUrl' in message ? message.mediaUrl : (message.attachmentUrl || message.attachments?.find((attachment) => attachment.type === message.type && attachment.url)?.url || message.attachments?.find((attachment) => attachment.url)?.url || '');

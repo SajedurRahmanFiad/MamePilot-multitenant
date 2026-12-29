@@ -24,7 +24,8 @@ final class Orchestrator
         if (!$tenant) throw new RuntimeException('Tenant not found');
         if ($tenant['status'] !== 'active') throw new RuntimeException('Tenant suspended');
 
-        $channel = ($payload['channel'] ?? 'whatsapp') === 'messenger' ? 'messenger' : 'whatsapp';
+        $requestedChannel = (string) ($payload['channel'] ?? 'whatsapp');
+        $channel = in_array($requestedChannel, ['messenger', 'instagram', 'whatsapp'], true) ? $requestedChannel : 'whatsapp';
         $text = trim((string) ($payload['text'] ?? $payload['message'] ?? ''));
         $externalId = (string) ($payload['externalMessageId'] ?? '');
         $senderName = trim((string) ($payload['senderName'] ?? 'Customer'));
@@ -1064,7 +1065,7 @@ final class Orchestrator
         $conversationId = is_string($playgroundConversationId) && preg_match('/^[a-f0-9-]{36}$/i', $playgroundConversationId)
             ? $playgroundConversationId
             : 'dry';
-        $fakeConv = ['id' => $conversationId, 'channel' => $channel === 'messenger' ? 'messenger' : 'whatsapp'];
+        $fakeConv = ['id' => $conversationId, 'channel' => in_array($channel, ['messenger', 'instagram'], true) ? $channel : 'whatsapp'];
         self::activity($onActivity, ['stage' => 'orchestration', 'status' => 'started', 'message' => $canWrite ? 'Starting a playground turn; validated customer and order writes will be saved for this tenant.' : 'Starting a sandbox turn using the configured orchestration.']);
         $primaryHistory = [];
         foreach (array_slice($priorMessages, -5) as $priorMessage) {

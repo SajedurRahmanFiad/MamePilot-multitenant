@@ -29,7 +29,7 @@ export const NAV_ITEMS: NavItem[] = [
     id: 'inbox',
     label: 'Inbox',
     subtitle: 'Live chats & handover',
-    description: 'Live conversations and human handover · Messenger and WhatsApp unified',
+    description: 'Live conversations and human handover across Messenger, WhatsApp, and Instagram',
   },
   {
     id: 'orders',

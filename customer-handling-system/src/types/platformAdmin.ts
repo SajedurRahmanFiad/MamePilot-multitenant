@@ -115,7 +115,7 @@ export interface QueueMetrics {
 export interface DeadLetterJob {
   id: string;
   tenantId: string;
-  channel: 'messenger' | 'whatsapp';
+  channel: 'messenger' | 'whatsapp' | 'instagram';
   eventType: string;
   failedAt: string;
   retryAttempts: number;

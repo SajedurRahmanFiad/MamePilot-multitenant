@@ -129,10 +129,11 @@ export const ConversationListPanel: React.FC<ConversationListPanelProps> = ({
         </div>
 
         {/* Channel Filters */}
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5">
           {([
-            { id: 'messenger', label: 'Messenger', icon: '/uploads/messenger.png' },
-            { id: 'whatsapp', label: 'WhatsApp', icon: '/uploads/whatsapp.png' },
+            { id: 'messenger', label: 'Messenger', icon: '/channel-icons/messenger.png' },
+            { id: 'whatsapp', label: 'WhatsApp', icon: '/channel-icons/whatsapp.png' },
+            { id: 'instagram', label: 'Instagram', icon: '/channel-icons/instagram.png' },
           ] as const).map((channel) => {
             const isActive = activeChannelFilter === channel.id;
 
@@ -167,6 +168,7 @@ export const ConversationListPanel: React.FC<ConversationListPanelProps> = ({
           conversations.map((conv) => {
             const isSelected = selectedId === conv.id;
             const isWhatsApp = conv.channel === 'whatsapp';
+            const isInstagram = conv.channel === 'instagram';
             const preview = messagePreviews?.[conv.id] ?? {
               text: conv.lastMessage,
               isFromCurrentUser: false,
@@ -202,20 +204,20 @@ export const ConversationListPanel: React.FC<ConversationListPanelProps> = ({
                     : 'hover:bg-slate-50/80 bg-slate-100/60'
                 }`}
               >
-                {/* 1. Profile picture (with Messenger / WhatsApp badge on bottom right corner) */}
+                {/* 1. Profile picture with the channel badge on the bottom right corner */}
                 <div className="relative shrink-0 mt-0.5">
                   <div className="w-10 h-10 rounded-full bg-slate-100 border border-slate-200/80 flex items-center justify-center text-slate-500 overflow-hidden font-semibold text-xs">
                     <User className="w-5 h-5 text-slate-400" />
                   </div>
 
-                  {/* Messenger / WhatsApp icon on the bottom right corner */}
+                  {/* Channel icon on the bottom right corner */}
                   <div
                     className={`absolute -bottom-1 -right-1 w-5 h-5 rounded-full flex items-center justify-center overflow-hidden border-2 border-white shadow-xs [&>svg]:hidden ${
-                      isWhatsApp ? 'bg-[#25D366] text-white' : 'bg-[#0084FF] text-white'
+                      isWhatsApp ? 'bg-[#25D366] text-white' : isInstagram ? 'bg-white text-slate-700' : 'bg-[#0084FF] text-white'
                     }`}
-                    title={isWhatsApp ? 'WhatsApp' : 'Messenger'}
+                    title={isWhatsApp ? 'WhatsApp' : isInstagram ? 'Instagram' : 'Messenger'}
                   >
-                    {isWhatsApp ? (
+                    {isWhatsApp || isInstagram ? (
                       <svg viewBox="0 0 24 24" className="w-2 h-2 fill-current" aria-hidden="true">
                         <path d="M12.04 2.5C6.56 2.5 2.12 6.57 2.12 11.6c0 2.16.8 4.15 2.14 5.7L2.5 21.5l4.55-1.74c1.5.9 3.28 1.47 5.19 1.47 5.48 0 9.91-4.07 9.91-9.1 0-5.03-4.44-9.1-9.91-9.1Zm4.86 8.68-1.92 3.04c-.39.62-1.2.9-1.89.64l-1.65-.62a.8.8 0 0 0-.42-.05l-1.57.42c-.27.07-.52-.18-.44-.45l.62-2.18c.08-.28.03-.58-.14-.8l-1.9-2.4c-.22-.28-.04-.72.31-.72h2.06c.37 0 .72.18.93.49l1.2 1.71c.18.26.5.39.82.34l1.08-.17c.33-.05.66.11.82.4l.69 1.1c.18.28.11.67-.17.88Z"/>
                       </svg>
@@ -225,7 +227,7 @@ export const ConversationListPanel: React.FC<ConversationListPanelProps> = ({
                       </svg>
                     )}
                     <img
-                      src={isWhatsApp ? '/uploads/whatsapp.png' : '/uploads/messenger.png'}
+                      src={isWhatsApp ? '/channel-icons/whatsapp.png' : isInstagram ? '/channel-icons/instagram.png' : '/channel-icons/messenger.png'}
                       alt=""
                       className="w-full h-full object-cover"
                     />

@@ -33,7 +33,7 @@ agent runs, and queued work also remain in the tenant's `ch_` workspace.
 
 ## Product boundaries
 
-Authentication, tenant selection, Messenger and WhatsApp connections,
+Authentication, tenant selection, Messenger, Instagram, and WhatsApp connections,
 WooCommerce connections, and the shared inbox belong to MamePilot. The
 customer-handling frontend does not expose standalone connection, inbox,
 login, billing, or platform-administration pages. It reads shared channel

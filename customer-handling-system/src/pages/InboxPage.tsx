@@ -34,8 +34,8 @@ export const InboxPage: React.FC = () => {
   const [activeFilter, setActiveFilter] = useUrlQueryState<ConversationFilter>(
     'status', 'all', ['all', 'unread', 'handoff', 'unassigned', 'needs_human', 'ai_handling', 'waiting', 'resolved']
   );
-  const [channelQuery, setChannelQuery] = useUrlQueryState<'all' | 'messenger' | 'whatsapp'>(
-    'channel', 'all', ['all', 'messenger', 'whatsapp']
+  const [channelQuery, setChannelQuery] = useUrlQueryState<'all' | 'messenger' | 'whatsapp' | 'instagram'>(
+    'channel', 'all', ['all', 'messenger', 'whatsapp', 'instagram']
   );
   const activeChannelFilter: ChannelFilter = channelQuery === 'all' ? null : channelQuery;
   const setActiveChannelFilter = (channel: ChannelFilter) => setChannelQuery(channel ?? 'all');

@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 final class MamePilotChannelSyncService
 {
-    private const CHANNELS = ['messenger', 'whatsapp'];
+    private const CHANNELS = ['messenger', 'instagram', 'whatsapp'];
 
     public static function notifyAgentProcessingStarted(string $channel, string $contactId): void
     {
@@ -15,17 +15,19 @@ final class MamePilotChannelSyncService
             $userId = self::systemUserId($database);
             $auth = $GLOBALS['mamepilot_auth']->forUserId($userId);
 
-            if ($channel === 'messenger') {
+            if (in_array($channel, ['messenger', 'instagram'], true)) {
                 $api = new \App\MessengerApi($database, $auth, $config);
                 try {
                     $api->markMessengerConversationRead(['contactId' => $contactId]);
                 } catch (Throwable $e) {
-                    error_log('[Inbox channel] Could not mark Messenger conversation seen: ' . $e->getMessage());
+                    error_log('[Inbox channel] Could not mark Meta conversation seen: ' . $e->getMessage());
                 }
-                try {
-                    $api->sendMessengerSenderAction(['contactId' => $contactId, 'senderAction' => 'typing_on']);
-                } catch (Throwable $e) {
-                    error_log('[Inbox channel] Could not start Messenger typing indicator: ' . $e->getMessage());
+                if ($channel === 'messenger') {
+                    try {
+                        $api->sendMessengerSenderAction(['contactId' => $contactId, 'senderAction' => 'typing_on']);
+                    } catch (Throwable $e) {
+                        error_log('[Inbox channel] Could not start Messenger typing indicator: ' . $e->getMessage());
+                    }
                 }
                 return;
             }
@@ -137,7 +139,8 @@ final class MamePilotChannelSyncService
     /** Queue newly ingested messages from the same contact into the active AI turn. */
     public static function queuePendingMessagesForActiveTurn(string $tenantId, string $conversationId, array $activePayload): int
     {
-        $channel = ($activePayload['channel'] ?? '') === 'messenger' ? 'messenger' : 'whatsapp';
+        $requestedChannel = (string) ($activePayload['channel'] ?? '');
+        $channel = in_array($requestedChannel, ['messenger', 'instagram', 'whatsapp'], true) ? $requestedChannel : 'whatsapp';
         $contactId = trim((string) ($activePayload['channelContactId'] ?? ''));
         $startedAt = trim((string) ($activePayload['_channelSourceMessageAt'] ?? ''));
         $primarySourceId = trim((string) ($activePayload['_channelSourceMessageId'] ?? ''));
@@ -158,7 +161,7 @@ final class MamePilotChannelSyncService
             }
         }
 
-        if ($channel === 'messenger') {
+        if (in_array($channel, ['messenger', 'instagram'], true)) {
             $messages = $root->fetchAll(
                 "SELECT m.id AS source_row_id, m.mid AS source_message_id, m.contact_id,
                         m.message_text, m.message_type, m.attachment_url, m.attachments_json,
@@ -168,9 +171,10 @@ final class MamePilotChannelSyncService
                  JOIN messenger_contacts c ON c.id = m.contact_id
                  WHERE m.direction = 'inbound' AND m.mid IS NOT NULL AND m.mid <> ''
                    AND m.message_type NOT IN ('reaction','unsent') AND m.contact_id = :contact_id
+                   AND c.channel = :channel
                    AND m.message_at >= :started_at AND m.mid <> :primary_id
                  ORDER BY m.message_at ASC, m.id ASC LIMIT 30",
-                ['contact_id' => $contactId, 'started_at' => $startedAt, 'primary_id' => $primarySourceId],
+                ['contact_id' => $contactId, 'channel' => $channel, 'started_at' => $startedAt, 'primary_id' => $primarySourceId],
             );
         } else {
             $messages = $root->fetchAll(
@@ -225,7 +229,7 @@ final class MamePilotChannelSyncService
 
     private static function inboundMessages(string $channel, string $cursorAt, int $limit): array
     {
-        if ($channel === 'messenger') {
+        if (in_array($channel, ['messenger', 'instagram'], true)) {
             return $GLOBALS['mamepilot_database']->fetchAll(
                 "SELECT m.id AS source_row_id, m.mid AS source_message_id, m.contact_id,
                         m.message_text, m.message_type, m.attachment_url, m.attachments_json,
@@ -235,10 +239,11 @@ final class MamePilotChannelSyncService
                  JOIN messenger_contacts c ON c.id = m.contact_id
                  WHERE m.direction = 'inbound' AND m.mid IS NOT NULL AND m.mid <> ''
                    AND m.message_type NOT IN ('reaction', 'unsent')
+                   AND c.channel = :channel
                    AND m.message_at >= :cursor_at
                  ORDER BY m.message_at ASC, m.id ASC
                  LIMIT {$limit}",
-                ['cursor_at' => $cursorAt]
+                ['cursor_at' => $cursorAt, 'channel' => $channel]
             );
         }
 
@@ -456,7 +461,7 @@ final class MamePilotChannelSyncService
             'replyToMessageId' => $replyToId !== '' ? $replyToId : null,
             'quotedText' => $quoted['text'] ?? null,
             'quotedSenderName' => $quoted['senderName'] ?? null,
-            'customerExternalId' => ($channel === 'messenger' ? 'fb_' : 'wa_') . (string) $message['external_contact_id'],
+            'customerExternalId' => ($channel === 'messenger' ? 'fb_' : ($channel === 'instagram' ? 'ig_' : 'wa_')) . (string) $message['external_contact_id'],
             'customerPhone' => (string) ($message['customer_phone'] ?? ''),
             'senderName' => trim((string) ($message['sender_name'] ?? '')) ?: 'Customer',
             'attachments' => $attachments,
@@ -476,13 +481,13 @@ final class MamePilotChannelSyncService
         $root = $GLOBALS['mamepilot_database'] ?? null;
         if (!$root instanceof \App\Database) return null;
 
-        if ($channel === 'messenger') {
+        if (in_array($channel, ['messenger', 'instagram'], true)) {
             $row = $root->fetchOne(
                 "SELECT m.message_text AS text, m.direction, c.name AS sender_name
                  FROM messenger_messages m
-                 LEFT JOIN messenger_contacts c ON c.id = m.contact_id
-                 WHERE m.mid = :id LIMIT 1",
-                [':id' => $replyToId]
+                 JOIN messenger_contacts c ON c.id = m.contact_id
+                 WHERE m.mid = :id AND c.channel = :channel LIMIT 1",
+                [':id' => $replyToId, ':channel' => $channel]
             );
         } else {
             $row = $root->fetchOne(
@@ -508,7 +513,7 @@ final class MamePilotChannelSyncService
 
     private static function externalMessageId(string $channel, string $sourceId): string
     {
-        $prefix = $channel === 'messenger' ? 'm:' : 'w:';
+        $prefix = $channel === 'messenger' ? 'm:' : ($channel === 'instagram' ? 'i:' : 'w:');
         return $prefix . substr(hash('sha256', $sourceId), 0, 62);
     }
 
@@ -602,6 +607,9 @@ final class MamePilotChannelSyncService
             if ($channel === 'messenger') {
                 $params['replyToMid'] = $sourceId;
                 $outbound = (new \App\MessengerApi($database, $auth, $config))->sendMessengerMessage($params);
+            } elseif ($channel === 'instagram') {
+                $params['replyToMid'] = $sourceId;
+                $outbound = (new \App\MessengerApi($database, $auth, $config))->sendMessengerMessage($params);
             } else {
                 $params['replyToMessageId'] = $sourceId;
                 $outbound = (new \App\WhatsAppApi($database, $auth, $config))->sendWhatsAppMessage($params);
@@ -670,7 +678,7 @@ final class MamePilotChannelSyncService
 
     private static function findExistingOutbound(string $channel, string $contactId, string $sourceId): ?string
     {
-        if ($channel === 'messenger') {
+        if (in_array($channel, ['messenger', 'instagram'], true)) {
             $row = $GLOBALS['mamepilot_database']->fetchOne(
                 "SELECT mid FROM messenger_messages
                  WHERE contact_id = :contact_id AND direction = 'outbound' AND reply_to_mid = :source_id

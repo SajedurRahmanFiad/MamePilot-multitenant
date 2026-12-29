@@ -31,7 +31,7 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     id: 'read_conversations',
     name: 'Read Conversations',
     category: 'Conversations',
-    description: 'View customer threads across Messenger and WhatsApp',
+    description: 'View customer threads across Messenger, WhatsApp, and Instagram',
     isRestricted: false,
   },
   {
@@ -73,7 +73,7 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     id: 'manage_integrations',
     name: 'Manage Channels & Integrations',
     category: 'Integrations & Admin',
-    description: 'Connect or disconnect Facebook Pages, WhatsApp numbers, and webhooks',
+    description: 'Connect or disconnect Facebook Pages, Instagram accounts, WhatsApp numbers, and webhooks',
     isRestricted: true,
   },
   {
@@ -134,7 +134,7 @@ export interface TeamMember {
   tenantName: string;
   avatarUrl?: string;
   role: TeamRole;
-  assignedChannels: ('messenger' | 'whatsapp')[];
+  assignedChannels: ('messenger' | 'whatsapp' | 'instagram')[];
   status: AccountStatus;
   twoFactorEnabled: boolean;
   lastActive: string;

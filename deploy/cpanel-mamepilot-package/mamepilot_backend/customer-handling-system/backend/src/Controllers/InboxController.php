@@ -29,7 +29,7 @@ final class InboxController
         }
         if ($status === 'handoff') $where[] = 'c.handoff = 1';
         if ($status === 'unread') $where[] = 'c.unread_count > 0';
-        if (in_array($channel, ['whatsapp', 'messenger'], true)) {
+        if (in_array($channel, ['whatsapp', 'messenger', 'instagram'], true)) {
             $where[] = 'c.channel = :ch';
             $params['ch'] = $channel;
         }
@@ -94,10 +94,10 @@ final class InboxController
     {
         $channel = (string) $req->q('channel', '');
         $externalContactId = trim((string) $req->q('externalContactId', ''));
-        if (!in_array($channel, ['messenger', 'whatsapp'], true) || $externalContactId === '') {
+        if (!in_array($channel, ['messenger', 'instagram', 'whatsapp'], true) || $externalContactId === '') {
             Response::error('channel and externalContactId are required', 422);
         }
-        $externalId = ($channel === 'messenger' ? 'fb_' : 'wa_') . $externalContactId;
+        $externalId = ($channel === 'messenger' ? 'fb_' : ($channel === 'instagram' ? 'ig_' : 'wa_')) . $externalContactId;
         $customer = Database::fetchOne(
             'SELECT id FROM customers WHERE tenant_id = :t AND external_id = :e LIMIT 1',
             ['t' => $tenantId, 'e' => $externalId]
@@ -125,10 +125,10 @@ final class InboxController
             ['t' => $tenantId]
         ) as $row) {
             $channel = (string) ($row['channel'] ?? '');
-            if (!in_array($channel, ['messenger', 'whatsapp'], true)) continue;
+            if (!in_array($channel, ['messenger', 'instagram', 'whatsapp'], true)) continue;
             $externalId = (string) ($row['external_id'] ?? '');
             if ($externalId === '') continue;
-            $prefix = $channel === 'messenger' ? 'fb_' : 'wa_';
+            $prefix = $channel === 'messenger' ? 'fb_' : ($channel === 'instagram' ? 'ig_' : 'wa_');
             $externalContactId = str_starts_with($externalId, $prefix) ? substr($externalId, strlen($prefix)) : $externalId;
             if ($externalContactId === '') continue;
             $contacts[] = ['channel' => $channel, 'externalContactId' => $externalContactId];
@@ -391,10 +391,10 @@ final class InboxController
     {
         $channel = (string) $req->q('channel', '');
         $externalContactId = trim((string) $req->q('externalContactId', ''));
-        if (!in_array($channel, ['messenger', 'whatsapp'], true) || $externalContactId === '') {
+        if (!in_array($channel, ['messenger', 'instagram', 'whatsapp'], true) || $externalContactId === '') {
             Response::error('channel and externalContactId are required', 422);
         }
-        $externalId = ($channel === 'messenger' ? 'fb_' : 'wa_') . $externalContactId;
+        $externalId = ($channel === 'messenger' ? 'fb_' : ($channel === 'instagram' ? 'ig_' : 'wa_')) . $externalContactId;
         $customer = Database::fetchOne(
             'SELECT id FROM customers WHERE tenant_id = :t AND external_id = :e LIMIT 1',
             ['t' => $tenantId, 'e' => $externalId]

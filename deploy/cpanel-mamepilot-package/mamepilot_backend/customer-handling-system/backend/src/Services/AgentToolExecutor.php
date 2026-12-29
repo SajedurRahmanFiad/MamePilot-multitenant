@@ -531,7 +531,7 @@ final class AgentToolExecutor
             if ($digits === null) throw new InvalidArgumentException('phone must be a valid Bangladesh mobile number');
             $out['phone'] = $digits;
         }
-        if (isset($out['channel']) && !in_array($out['channel'], ['whatsapp', 'messenger'], true)) throw new InvalidArgumentException('channel is invalid');
+        if (isset($out['channel']) && !in_array($out['channel'], ['whatsapp', 'messenger', 'instagram'], true)) throw new InvalidArgumentException('channel is invalid');
         if (isset($out['status']) && strtolower($out['status']) !== 'cancelled') throw new InvalidArgumentException('status must be cancelled');
         if (isset($out['status'])) $out['status'] = 'cancelled';
         if (isset($out['items'])) {
@@ -581,7 +581,7 @@ final class AgentToolExecutor
         $missing = [];
         if (!$existing && trim((string) ($input['name'] ?? '')) === '') $missing[] = 'name';
         if (!$existing && $missing) return ['customer_id' => null, 'created' => false, 'customer' => null, 'missing_information' => $missing, 'clarification_needed' => true];
-        $channel = in_array(($input['channel'] ?? ''), ['whatsapp', 'messenger'], true) ? $input['channel'] : 'whatsapp';
+        $channel = in_array(($input['channel'] ?? ''), ['whatsapp', 'messenger', 'instagram'], true) ? $input['channel'] : 'whatsapp';
         $safeFields = [];
         foreach (['name', 'email', 'city', 'delivery_address', 'language', 'memory_notes'] as $field) if (isset($input[$field]) && trim((string) $input[$field]) !== '') $safeFields[$field] = $input[$field];
         if (isset($input['tags'])) $safeFields['tags'] = Database::json(array_values(array_unique($input['tags'])));
@@ -696,7 +696,7 @@ final class AgentToolExecutor
         }
         $safeFields['delivery_address'] = $address;
         if (isset($input['tags'])) $safeFields['tags'] = Database::json(array_values(array_unique($input['tags'])));
-        $channel = in_array(($input['channel'] ?? ''), ['whatsapp', 'messenger'], true) ? $input['channel'] : 'whatsapp';
+        $channel = in_array(($input['channel'] ?? ''), ['whatsapp', 'messenger', 'instagram'], true) ? $input['channel'] : 'whatsapp';
         $id = Util::id('cus');
         if ($dryRun) {
             return [
