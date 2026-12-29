@@ -69,11 +69,10 @@ final class MessengerApi extends BaseService
             throw new RuntimeException('The platform address is not ready for Meta login. Ask an administrator to check the platform URL setting.');
         }
         if ($channel === 'instagram') {
-            $appId = trim((string) ($shared['instagramAppId'] ?? $shared['appId'] ?? $shared['messengerAppId'] ?? $shared['whatsappAppId'] ?? ''));
-            $appSecret = trim((string) ($shared['instagramAppSecret'] ?? $shared['appSecret'] ?? ''));
-            if ($appSecret === '') $appSecret = trim((string) ($shared['messengerAppSecret'] ?? $shared['whatsappAppSecret'] ?? ''));
+            $appId = trim((string) ($shared['instagramAppId'] ?? ''));
+            $appSecret = trim((string) ($shared['instagramAppSecret'] ?? ''));
             if ($appId === '' || $appSecret === '') {
-                throw new RuntimeException('Instagram Business Login is not configured yet. Ask the platform administrator to check the shared Meta app ID and secret.');
+                throw new RuntimeException('Instagram Business Login needs its Instagram App ID and Instagram App Secret. Ask the platform administrator to copy them from the Instagram product Business Login settings.');
             }
             return $this->completeInstagramBusinessLogin($code, $appId, $appSecret, $graphVersion, $redirectUri);
         }
@@ -1549,7 +1548,8 @@ final class MessengerApi extends BaseService
             'hasMetaSecrets' => trim((string) ($settings['verify_token'] ?? '')) !== '' && trim((string) ($settings['app_secret'] ?? '')) !== '',
             'graphVersion' => $this->normalizeGraphVersion($settings['graph_version'] ?? self::DEFAULT_GRAPH_VERSION),
             'loginAppId' => (string) (($sharedMeta['appId'] ?? $sharedMeta['messengerAppId'] ?? '') ?: ''),
-            'instagramOAuthAppId' => (string) (($sharedMeta['instagramAppId'] ?? $sharedMeta['appId'] ?? $sharedMeta['messengerAppId'] ?? $sharedMeta['whatsappAppId'] ?? '') ?: ''),
+            'instagramOAuthAppId' => (string) (($sharedMeta['instagramAppId'] ?? '') ?: ''),
+            'instagramOAuthConfigured' => trim((string) ($sharedMeta['instagramAppId'] ?? '')) !== '' && trim((string) ($sharedMeta['instagramAppSecret'] ?? '')) !== '',
             'loginConfigId' => (string) (($sharedMeta['messengerConfigId'] ?? '') ?: ''),
             'instagramLoginConfigId' => (string) (($sharedMeta['instagramConfigId'] ?? '') ?: ''),
             'pageName' => (string) ($settings['page_name'] ?? ''),

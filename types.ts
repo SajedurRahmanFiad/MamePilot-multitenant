@@ -2106,6 +2106,7 @@ export interface MessengerSettings {
   graphVersion: string;
   loginAppId?: string;
   instagramOAuthAppId?: string;
+  instagramOAuthConfigured?: boolean;
   loginConfigId?: string;
   instagramLoginConfigId?: string;
   instagramBusinessAccountId?: string;
