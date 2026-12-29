@@ -374,6 +374,7 @@ final class WhatsAppApi extends BaseService
                 ':id' => self::SETTINGS_ID,
             ]
         );
+        $this->registerCentralMetaAsset('whatsapp', $phoneId, true);
 
         return [
             'ok' => true,
