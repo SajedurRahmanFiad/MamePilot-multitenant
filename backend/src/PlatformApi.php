@@ -62,7 +62,7 @@ final class PlatformApi
         // archive for migration/audit, but are not part of the shared runtime API.
         unset($settings['customerHandlingToolsLegacyArchive']);
         if (isset($settings['metaMessaging'])) {
-            foreach (['messengerAppSecret', 'whatsappAppSecret'] as $secretField) {
+            foreach (['appSecret', 'messengerAppSecret', 'whatsappAppSecret'] as $secretField) {
                 $settings['metaMessaging']['has' . ucfirst($secretField)] = trim((string) ($settings['metaMessaging'][$secretField] ?? '')) !== '';
                 $settings['metaMessaging'][$secretField] = '';
             }
@@ -97,7 +97,7 @@ final class PlatformApi
             'fraudChecker' => ['provider', 'apiKey', 'fraudspyApiKey'],
             'email' => ['recipientEmail', 'smtpHost', 'smtpPort', 'smtpUsername', 'smtpPassword', 'smtpEncryption', 'senderEmail', 'senderName'],
             'llmSettings' => ['configurations', 'assignments', 'multimodalConfigurations', 'multimodalAssignment', 'visionEmbeddingConfigurations', 'visionEmbeddingAssignment'],
-            'metaMessaging' => ['messengerAppId', 'messengerAppSecret', 'whatsappAppId', 'whatsappAppSecret', 'messengerConfigId', 'whatsappConfigId', 'verifyToken', 'graphVersion'],
+            'metaMessaging' => ['appId', 'appSecret', 'messengerAppId', 'messengerAppSecret', 'whatsappAppId', 'whatsappAppSecret', 'messengerConfigId', 'whatsappConfigId', 'instagramConfigId', 'verifyToken', 'graphVersion'],
             'customerHandlingTools' => ['toolModelAssignments', 'toolSettings'],
             'customerHandlingAgents' => ['agents'],
         ];
@@ -136,16 +136,21 @@ final class PlatformApi
         if ($key === 'metaMessaging') {
             $shared = new CentralPlatformSettings($this->config);
             $previous = $shared->get('metaMessaging') ?? [];
-            foreach (['messengerAppId' => 'appId', 'whatsappAppId' => 'appId', 'messengerAppSecret' => 'appSecret', 'whatsappAppSecret' => 'appSecret'] as $newField => $oldField) {
-                if (!isset($previous[$newField]) && trim((string) ($value[$newField] ?? '')) === '' && trim((string) ($previous[$oldField] ?? '')) !== '') $value[$newField] = $previous[$oldField];
+            if (trim((string) ($value['appId'] ?? '')) === '') {
+                $legacyAppId = trim((string) ($previous['messengerAppId'] ?? $previous['whatsappAppId'] ?? ''));
+                if ($legacyAppId !== '') $value['appId'] = $legacyAppId;
             }
-            foreach (['messengerAppId', 'messengerAppSecret', 'whatsappAppId', 'whatsappAppSecret', 'messengerConfigId', 'whatsappConfigId', 'verifyToken', 'graphVersion'] as $field) {
+            if (trim((string) ($value['appSecret'] ?? '')) === '') {
+                $legacySecret = trim((string) ($previous['messengerAppSecret'] ?? $previous['whatsappAppSecret'] ?? ''));
+                if ($legacySecret !== '') $value['appSecret'] = $legacySecret;
+            }
+            foreach (['appId', 'appSecret', 'messengerAppId', 'messengerAppSecret', 'whatsappAppId', 'whatsappAppSecret', 'messengerConfigId', 'whatsappConfigId', 'instagramConfigId', 'verifyToken', 'graphVersion'] as $field) {
                 $submitted = trim((string) ($value[$field] ?? ''));
                 if ($submitted !== '') $value[$field] = $submitted;
                 elseif (isset($previous[$field])) $value[$field] = $previous[$field];
                 else unset($value[$field]);
             }
-            foreach (['messengerAppId', 'whatsappAppId', 'messengerConfigId', 'whatsappConfigId'] as $field) {
+            foreach (['appId', 'messengerAppId', 'whatsappAppId', 'messengerConfigId', 'whatsappConfigId', 'instagramConfigId'] as $field) {
                 if (isset($value[$field]) && preg_match('/^\d{5,32}$/', (string) $value[$field]) !== 1) throw new RuntimeException('Meta App ID and product configuration IDs must be numeric IDs.');
             }
             if (isset($value['verifyToken']) && strlen((string) $value['verifyToken']) > 255) throw new RuntimeException('Webhook verify token is too long.');

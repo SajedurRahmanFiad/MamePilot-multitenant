@@ -42,7 +42,7 @@ const messengerOAuthRedirectUri = (() => {
   return `https://${rootDomain}/`;
 })();
 
-const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connectionOnly = false }) => {
+const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean; channel?: 'messenger' | 'instagram' }> = ({ connectionOnly = false, channel = 'messenger' }) => {
   const toast = useToastNotifications();
   const { data, isPending, error } = useMessengerSettings(true);
   const { data: profileData, isPending: profilePending } = useMessengerProfile(true);
@@ -93,9 +93,10 @@ const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connec
   const handleSubscribe = async () => {
     const toastId = toast.loading('Turning on Page message delivery...');
     try {
-      const result = await subscribePage.mutateAsync();
+      const result = await subscribePage.mutateAsync({ channel });
       console.log('[Messenger] Subscribe result:', result);
-      toast.update(toastId, result.subscribed ? 'Page message delivery is active.' : 'Page messages could not be turned on. Check the saved details and try again.', result.subscribed ? 'success' : 'error');
+      const subscribed = channel === 'instagram' ? result.instagramSubscribed : result.subscribed;
+      toast.update(toastId, subscribed ? `${channel === 'instagram' ? 'Instagram' : 'Page'} message delivery is active.` : `${channel === 'instagram' ? 'Instagram' : 'Page'} messages could not be turned on. Check the saved details and try again.`, subscribed ? 'success' : 'error');
     } catch (subscribeError) {
       console.error('[Messenger] Subscribe failed:', subscribeError);
       toast.update(toastId, subscribeError instanceof Error ? subscribeError.message : 'Could not turn on Page messages. Check the saved details and try again.', 'error');
@@ -121,7 +122,8 @@ const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connec
   const connectWithMeta = async () => {
     setLoginError('');
     setConnectionWarning('');
-    if (!settings.loginAppId || !settings.loginConfigId) { setLoginError('Messenger Login for Business is not configured by the platform administrator.'); return; }
+    const configId = channel === 'instagram' ? settings.instagramLoginConfigId : settings.loginConfigId;
+    if (!settings.loginAppId || !configId) { setLoginError(`${channel === 'instagram' ? 'Instagram' : 'Messenger'} Login for Business is not configured by the platform administrator.`); return; }
     try {
       const sdk = await new Promise<any>((resolve, reject) => {
         if ((window as any).FB) { resolve((window as any).FB); return; }
@@ -137,29 +139,36 @@ const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connec
       sdk.login((response: any) => {
         const code = String(response?.authResponse?.code || '');
         if (!code) { setLoginError('Meta login was cancelled or did not return an authorization code.'); return; }
-        void completeBusinessLogin.mutateAsync({ code }).then((connected) => {
+        void completeBusinessLogin.mutateAsync({ code, channel }).then((connected) => {
           setSettings(connected);
           setConnectionWarning([connected.connectionWarning, connected.instagramWarning].filter(Boolean).join(' '));
         }).catch((err) => {
-          setLoginError(err instanceof Error ? err.message : 'Could not connect the Facebook Page.');
+          setLoginError(err instanceof Error ? err.message : `Could not connect the ${channel === 'instagram' ? 'Instagram account' : 'Facebook Page'}.`);
         });
-      }, { config_id: settings.loginConfigId, response_type: 'code', override_default_response_type: true, fallback_redirect_uri: messengerOAuthRedirectUri, scope: 'pages_show_list,pages_messaging,pages_manage_metadata,pages_read_engagement,instagram_basic,instagram_manage_messages' });
+      }, { config_id: configId, response_type: 'code', override_default_response_type: true, fallback_redirect_uri: messengerOAuthRedirectUri, scope: channel === 'instagram' ? 'pages_show_list,pages_manage_metadata,instagram_basic,instagram_manage_messages' : 'pages_show_list,pages_messaging,pages_manage_metadata,pages_read_engagement' });
     } catch (err) { setLoginError(err instanceof Error ? err.message : 'Could not start Meta login.'); }
   };
 
   if (isPending) return <div className="py-16 text-center text-sm font-medium text-gray-500">Loading Messenger settings...</div>;
   if (error) return <div className="rounded-2xl border border-red-100 bg-red-50 p-5 text-sm font-semibold text-red-700">{error.message}</div>;
 
-  if (connectionOnly) return <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-    <div className="flex items-start gap-4"><div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-blue-600 text-white"><Facebook size={21} /></div><div className="min-w-0 flex-1"><h3 className="text-base font-black text-slate-900">Meta inbox channels</h3><p className="mt-1 text-sm text-slate-500">Connect a Facebook Page. Any linked Instagram professional account can use the same connection.</p></div><span className={`rounded-full px-3 py-1 text-xs font-bold ${settings.configured ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{settings.configured ? 'Connected' : 'Not connected'}</span></div>
-    {settings.configured && <div className="mt-4 space-y-2 rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800"><p>{settings.pageName || `Page ${settings.pageId}`} · {settings.subscribed ? 'Messenger active' : 'Messenger delivery setup incomplete'}</p>{settings.instagramLinked && <p>Instagram{settings.instagramUsername ? ` @${settings.instagramUsername}` : ''} · {settings.instagramSubscribed ? 'Messages active' : 'Delivery setup incomplete'}</p>}</div>}
+  if (connectionOnly) {
+    const instagramMode = channel === 'instagram';
+    const connected = instagramMode ? Boolean(settings.instagramLinked) : settings.configured;
+    return <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+    <div className="flex items-start gap-4"><div className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-white ${instagramMode ? 'bg-gradient-to-br from-fuchsia-500 to-orange-400' : 'bg-blue-600'}`}>{instagramMode ? <img src="/channel-icons/instagram.png" alt="" className="h-7 w-7 rounded-lg object-cover" /> : <Facebook size={21} />}</div><div className="min-w-0 flex-1"><h3 className="text-base font-black text-slate-900">{instagramMode ? 'Instagram messages' : 'Facebook Messenger'}</h3><p className="mt-1 text-sm text-slate-500">{instagramMode ? 'Connect an Instagram professional account with its own Meta Login for Business configuration.' : 'Connect a Facebook Page to the shared Messenger inbox.'}</p></div><span className={`rounded-full px-3 py-1 text-xs font-bold ${connected ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{connected ? 'Connected' : 'Not connected'}</span></div>
+    {instagramMode && settings.instagramLinked && <div className="mt-4 rounded-xl bg-fuchsia-50 px-4 py-3 text-sm font-semibold text-fuchsia-800">Instagram{settings.instagramUsername ? ` @${settings.instagramUsername}` : ''} · {settings.instagramSubscribed ? 'Messages active' : 'Delivery setup incomplete'}</div>}
+    {!instagramMode && settings.configured && <div className="mt-4 rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800"><p>{settings.pageName || `Page ${settings.pageId}`} · {settings.subscribed ? 'Messenger active' : 'Messenger delivery setup incomplete'}</p></div>}
     {loginError && <p role="alert" className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{loginError}</p>}
     {connectionWarning && <p role="status" className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">{connectionWarning}</p>}
     <div className="mt-4 flex flex-wrap gap-3">
-      {settings.configured && (!settings.subscribed || Boolean(settings.instagramLinked && !settings.instagramSubscribed)) && <Button type="button" onClick={handleSubscribe} loading={subscribePage.isPending}>Retry message setup</Button>}
-      {settings.configured ? <button type="button" onClick={() => { if (window.confirm('Disconnect this Facebook Page and linked Instagram account from MamePilot?')) disconnectAccount.mutate(); }} disabled={disconnectAccount.isPending} className="rounded-xl border border-red-200 px-4 py-2.5 text-sm font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">{disconnectAccount.isPending ? 'Disconnecting…' : 'Disconnect'}</button> : <Button type="button" onClick={() => void connectWithMeta()} loading={completeBusinessLogin.isPending} disabled={!settings.loginAppId || !settings.loginConfigId}><Facebook size={16} /> Connect Meta inbox</Button>}
+      {connected && (instagramMode ? !settings.instagramSubscribed : !settings.subscribed) && <Button type="button" onClick={handleSubscribe} loading={subscribePage.isPending}>Retry message setup</Button>}
+      {connected
+        ? <button type="button" onClick={() => { const name = instagramMode ? 'Instagram account' : 'Facebook Page'; if (window.confirm(`Disconnect this ${name} from MamePilot?`)) disconnectAccount.mutate({ channel }); }} disabled={disconnectAccount.isPending} className="rounded-xl border border-red-200 px-4 py-2.5 text-sm font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">{disconnectAccount.isPending ? 'Disconnecting…' : 'Disconnect'}</button>
+        : <Button type="button" onClick={() => void connectWithMeta()} loading={completeBusinessLogin.isPending} disabled={!settings.loginAppId || !(instagramMode ? settings.instagramLoginConfigId : settings.loginConfigId)}>{instagramMode ? 'Connect Instagram' : 'Connect Messenger'}</Button>}
     </div>
   </section>;
+  }
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300">

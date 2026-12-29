@@ -26,6 +26,16 @@ $messenger->fetchMessengerContacts(['page' => 1, 'pageSize' => 1, 'search' => '_
 $reflection = new ReflectionClass($messenger);
 $findOrCreate = $reflection->getMethod('findOrCreateContact');
 $findOrCreate->setAccessible(true);
+$settingsForChannel = $reflection->getMethod('settingsForChannel');
+$settingsForChannel->setAccessible(true);
+$separateTokens = [
+    'page_access_token' => 'messenger-page-token',
+    'instagram_access_token' => 'instagram-page-token',
+];
+$instagramSettings = $settingsForChannel->invoke($messenger, $separateTokens, 'instagram');
+$messengerSettings = $settingsForChannel->invoke($messenger, $separateTokens, 'messenger');
+instagramInboxAssert(($instagramSettings['page_access_token'] ?? '') === 'instagram-page-token', 'Instagram requests did not use the Instagram connection token.');
+instagramInboxAssert(($messengerSettings['page_access_token'] ?? '') === 'messenger-page-token', 'Connecting Instagram changed the Messenger request token.');
 $pdo = $database->connect();
 $pdo->beginTransaction();
 try {

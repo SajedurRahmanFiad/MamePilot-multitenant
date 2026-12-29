@@ -704,7 +704,7 @@ const Inbox: React.FC = () => {
   const inboxFilter = handoffOnly ? 'handoff' : unreadOnly ? 'unread' : 'all';
   const messengerChannel = channelFilter === 'all' ? 'all' : channelFilter === 'instagram' ? 'instagram' : 'messenger';
   const messengerQuery = useMessengerContacts({ search, filter: inboxFilter, channel: messengerChannel, page: 1, pageSize: PAGE_SIZE }, canMessenger && channelFilter !== 'whatsapp');
-  const canInstagram = canMessenger && Boolean(messengerQuery.data?.instagramLinked);
+  const canInstagram = canMessenger;
   const whatsappQuery = useWhatsAppContacts({ search, filter: inboxFilter, page: 1, pageSize: PAGE_SIZE }, canWhatsApp && (channelFilter === 'all' || channelFilter === 'whatsapp'));
   const messengerMessages = useMessengerMessages(isMetaChannel(selected?.channel) ? selected.contact.id : null, isMetaChannel(selected?.channel));
   const whatsappMessages = useWhatsAppMessages(selected?.channel === 'whatsapp' ? selected.contact.id : null, selected?.channel === 'whatsapp');
