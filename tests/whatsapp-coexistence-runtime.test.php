@@ -86,12 +86,18 @@ try {
     ]);
 
     $bsuid = 'US.' . str_repeat('7', 128);
+    $numericUserId = '1075815875535055';
+    $database->execute(
+        'INSERT INTO whatsapp_contacts (id, wa_id, phone_number, created_at, updated_at) VALUES (:id, :wa_id, :phone, :created, :updated)',
+        [':id' => 'numeric-id-' . $stamp, ':wa_id' => $numericUserId, ':phone' => $numericUserId, ':created' => $database->nowUtc(), ':updated' => $database->nowUtc()]
+    );
     $payload = [
         'entry' => [[
             'changes' => [
-                ['field' => 'messages', 'value' => ['contacts' => [['wa_id' => '8801800000000', 'profile' => ['name' => 'Inbound customer']], ['user_id' => $bsuid, 'username' => 'bsuid-customer']], 'messages' => [
+                ['field' => 'messages', 'value' => ['contacts' => [['wa_id' => '8801800000000', 'profile' => ['name' => 'Inbound customer']], ['user_id' => $bsuid, 'username' => 'bsuid-customer'], ['user_id' => $numericUserId, 'username' => 'numeric-id-customer']], 'messages' => [
                     ['from' => '8801800000000', 'id' => 'wamid.in.' . $stamp, 'timestamp' => (string) time(), 'type' => 'text', 'text' => ['body' => 'Hello from customer']],
                     ['from_user_id' => $bsuid, 'id' => 'wamid.bsuid.' . $stamp, 'timestamp' => (string) time(), 'type' => 'text', 'text' => ['body' => 'Hello from BSUID customer']],
+                    ['from_user_id' => $numericUserId, 'id' => 'wamid.numeric-id.' . $stamp, 'timestamp' => (string) time(), 'type' => 'text', 'text' => ['body' => 'Hello from numeric user ID']],
                 ]]],
                 ['field' => 'smb_message_echoes', 'value' => ['messages' => [['from' => '8801700000000', 'to' => '8801800000000', 'id' => 'wamid.echo.' . $stamp, 'timestamp' => (string) time(), 'type' => 'text', 'text' => ['body' => 'Sent from Business app']]]]],
             ],
@@ -105,7 +111,7 @@ try {
     catch (RuntimeException $exception) { $rejected = str_contains($exception->getMessage(), 'signature'); }
     whatsappCoexistenceAssert($rejected, 'Invalid WhatsApp signature was accepted or failed for the wrong reason.');
     $result = $whatsapp->handleWebhook($raw, $signature);
-    whatsappCoexistenceAssert((int) ($result['processed'] ?? 0) === 3, 'Phone-number inbound, BSUID inbound, and Business app echo messages were not all processed.');
+    whatsappCoexistenceAssert((int) ($result['processed'] ?? 0) === 4, 'Phone-number inbound, BSUID inbound, numeric user ID inbound, and Business app echo messages were not all processed.');
     $whatsapp->handleWebhook($raw, $signature);
     $rows = $database->fetchAll('SELECT direction, message_text FROM whatsapp_messages WHERE wa_message_id IN (:inbound, :echo) ORDER BY direction ASC', [':inbound' => 'wamid.in.' . $stamp, ':echo' => 'wamid.echo.' . $stamp]);
     whatsappCoexistenceAssert(count($rows) === 2, 'WhatsApp webhook messages were not persisted exactly once.');
@@ -113,8 +119,15 @@ try {
     $bsuidContact = $database->fetchOne('SELECT id, wa_id, phone_number, profile_name FROM whatsapp_contacts WHERE wa_id = :wa_id LIMIT 1', [':wa_id' => $bsuid]);
     whatsappCoexistenceAssert(($bsuidContact['wa_id'] ?? '') === $bsuid && ($bsuidContact['phone_number'] ?? null) === '', 'Business-Scoped User ID was not preserved separately from a phone number.');
     whatsappCoexistenceAssert(($bsuidContact['profile_name'] ?? '') === 'bsuid-customer', 'WhatsApp contact username was not used as the BSUID profile name.');
+    $numericContact = $database->fetchOne('SELECT wa_id, phone_number, profile_name FROM whatsapp_contacts WHERE wa_id = :wa_id LIMIT 1', [':wa_id' => $numericUserId]);
+    whatsappCoexistenceAssert(($numericContact['wa_id'] ?? '') === $numericUserId && ($numericContact['phone_number'] ?? null) === '', 'A numeric Meta user ID was incorrectly stored as a phone number.');
+    whatsappCoexistenceAssert(($numericContact['profile_name'] ?? '') === 'numeric-id-customer', 'Numeric Meta user ID contact profile was not updated.');
+    $phoneContact = $database->fetchOne('SELECT wa_id, phone_number FROM whatsapp_contacts WHERE wa_id = :wa_id LIMIT 1', [':wa_id' => '8801800000000']);
+    whatsappCoexistenceAssert(($phoneContact['phone_number'] ?? '') === '8801800000000', 'A phone number in the webhook was not retained as the contact phone.');
     $bsuidMessage = $database->fetchOne('SELECT direction, message_text FROM whatsapp_messages WHERE wa_message_id = :message_id LIMIT 1', [':message_id' => 'wamid.bsuid.' . $stamp]);
     whatsappCoexistenceAssert(($bsuidMessage['direction'] ?? '') === 'inbound' && ($bsuidMessage['message_text'] ?? '') === 'Hello from BSUID customer', 'BSUID-only webhook message was not persisted.');
+    $numericMessage = $database->fetchOne('SELECT direction, message_text FROM whatsapp_messages WHERE wa_message_id = :message_id LIMIT 1', [':message_id' => 'wamid.numeric-id.' . $stamp]);
+    whatsappCoexistenceAssert(($numericMessage['direction'] ?? '') === 'inbound' && ($numericMessage['message_text'] ?? '') === 'Hello from numeric user ID', 'Numeric user ID-only webhook message was not persisted.');
 
     $disconnectPayload = ['entry' => [['changes' => [['field' => 'account_update', 'value' => ['event' => 'PARTNER_REMOVED']]]]]];
     $disconnectRaw = json_encode($disconnectPayload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);

@@ -169,7 +169,7 @@ const CustomerInfoPanel: React.FC<{
     if (formDirtyRef.current) return;
     setForm({
       name: profile?.profile.name ?? contact.name,
-      phone: profile?.profile.phone ?? (whatsappContact?.phoneNumber ?? ''),
+      phone: profile?.profile.phone?.trim() || whatsappContact?.phoneNumber || '',
       address: profile?.profile.address ?? '',
       interestedProduct: (profile?.profile.interested_products ?? []).join(', '),
       profileSummary: profile?.profile.profile_summary ?? '',
@@ -223,7 +223,7 @@ const CustomerInfoPanel: React.FC<{
         </div>
         {profileError && <p className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{profileError}</p>}
         <label className="block text-xs font-semibold text-slate-600">Customer name<input value={form.name} onChange={(event) => editForm({ name: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)]" /></label>
-        <label className="block text-xs font-semibold text-slate-600">Phone number<input value={form.phone} onChange={(event) => editForm({ phone: event.target.value })} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)]" /></label>
+        <label className="block text-xs font-semibold text-slate-600">Phone number<input value={form.phone} onChange={(event) => editForm({ phone: event.target.value })} placeholder={whatsapp && !whatsappContact?.phoneNumber ? 'Not provided by WhatsApp' : 'Enter a phone number'} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 font-mono text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)]" /></label>
         <label className="block text-xs font-semibold text-slate-600">Address<textarea rows={2} value={form.address} onChange={(event) => editForm({ address: event.target.value })} className="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)]" /></label>
         <label className="block text-xs font-semibold text-slate-600">Interested product name<input value={form.interestedProduct} onChange={(event) => editForm({ interestedProduct: event.target.value })} placeholder="Comma-separated product names" className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)]" /></label>
         {profile?.lastOrderUrl && <a href={profile.lastOrderUrl} target="_blank" rel="noreferrer" className="block rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100">Open last order</a>}
@@ -1475,7 +1475,7 @@ const Inbox: React.FC = () => {
             <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
               <img src={channelIcon(selected.channel)} alt="" className="h-4 w-4 shrink-0 rounded-full object-cover" />
               {selected.channel === 'whatsapp'
-                ? ` · ${/^\d+$/.test((selectedContact as WhatsAppContact).phoneNumber) ? '+' : ''}${(selectedContact as WhatsAppContact).phoneNumber}`
+                ? ` · ${(selectedContact as WhatsAppContact).phoneNumber ? `+${(selectedContact as WhatsAppContact).phoneNumber}` : `WhatsApp ID ${(selectedContact as WhatsAppContact).waId}`}`
                 : (selectedContact as MessengerContact).canReply ? ' · Ready to reply' : ' · Waiting for customer'}
             </p>
           </div>
