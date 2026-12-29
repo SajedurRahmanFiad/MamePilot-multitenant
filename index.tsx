@@ -72,11 +72,31 @@ if (!rootElement) {
   throw new Error('Could not find root element to mount to');
 }
 
+const instagramOAuthParams = new URLSearchParams(window.location.search);
+const instagramOAuthCode = instagramOAuthParams.get('code');
+const instagramOAuthState = instagramOAuthParams.get('state');
+const instagramOAuthError = instagramOAuthParams.get('error');
+const isInstagramOAuthCallback = Boolean(window.opener && instagramOAuthState && (instagramOAuthCode || instagramOAuthError));
+if (isInstagramOAuthCallback && window.opener) {
+  window.opener.postMessage({
+    type: 'mamepilot-instagram-oauth',
+    state: instagramOAuthState,
+    code: instagramOAuthCode,
+    error: instagramOAuthError,
+    errorDescription: instagramOAuthParams.get('error_description'),
+  }, '*');
+  document.title = 'Instagram authorization';
+  rootElement.textContent = 'Instagram authorization returned to MamePilot. You may close this window.';
+  window.close();
+}
+
 const root = ReactDOM.createRoot(rootElement);
-root.render(
-  <React.StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <App />
-    </QueryClientProvider>
-  </React.StrictMode>
-);
+if (!isInstagramOAuthCallback) {
+  root.render(
+    <React.StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <App />
+      </QueryClientProvider>
+    </React.StrictMode>
+  );
+}

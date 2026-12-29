@@ -3122,7 +3122,7 @@ export function useTestMessengerConnection() {
 
 export function useSubscribeMessengerPage() {
   const queryClient = useQueryClient();
-  return useMutation({ mutationFn: () => subscribeMessengerPage(), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['messenger', 'settings'] }) });
+  return useMutation({ mutationFn: subscribeMessengerPage, onSuccess: () => queryClient.invalidateQueries({ queryKey: ['messenger', 'settings'] }) });
 }
 
 export function useUpdateMessengerProfile(): UseMutationResult<MessengerProfileSettings, Error, MessengerProfileSettings, unknown> {

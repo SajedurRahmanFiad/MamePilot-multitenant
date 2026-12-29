@@ -5330,6 +5330,10 @@ CREATE TABLE IF NOT EXISTS product_image_embeddings (
 -- Store staff actions requested by the customer during order handoff.
 CALL sp_add_col('ch_conversations', 'order_action_request', 'JSON NULL');
 
+-- Migration: 2026-12-29_instagram_business_login_tokens.sql
+CALL sp_add_col('messenger_settings', 'instagram_auth_type', 'VARCHAR(24) NULL AFTER instagram_access_token');
+CALL sp_add_col('messenger_settings', 'instagram_token_expires_at', 'DATETIME NULL AFTER instagram_auth_type');
+
 -- Migration: 2026-12-29_instagram_independent_connection.sql
 CALL sp_add_col('messenger_settings', 'instagram_access_token', 'TEXT NULL AFTER instagram_business_account_id');
 

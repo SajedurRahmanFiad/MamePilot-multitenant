@@ -60,14 +60,15 @@ try {
     $result = null;
     if ($centralMode) {
         $shared = (new CentralPlatformSettings($config))->get('metaMessaging') ?? [];
-        $secret = trim((string) ($shared['appSecret'] ?? $shared['messengerAppSecret'] ?? $config->get('CENTRAL_MESSENGER_APP_SECRET', $config->get('MESSENGER_APP_SECRET', ''))));
+        $provider = is_array($payload) && ($payload['object'] ?? '') === 'instagram' ? 'instagram' : 'messenger';
+        $secret = $provider === 'instagram' ? trim((string) ($shared['instagramAppSecret'] ?? '')) : '';
+        if ($secret === '') $secret = trim((string) ($shared['appSecret'] ?? $shared['messengerAppSecret'] ?? $config->get('CENTRAL_MESSENGER_APP_SECRET', $config->get('MESSENGER_APP_SECRET', ''))));
         $signature = trim((string) ($_SERVER['HTTP_X_HUB_SIGNATURE_256'] ?? ''));
         if ($secret === '' || $signature === '' || !hash_equals('sha256=' . hash_hmac('sha256', (string) $rawBody, $secret), $signature)) {
             throw new RuntimeException('Invalid Messenger webhook signature.');
         }
         $platform = new PlatformDatabase($config);
         $router = new CentralMetaWebhookRouter($config, $platform);
-        $provider = is_array($payload) && ($payload['object'] ?? '') === 'instagram' ? 'instagram' : 'messenger';
         $route = is_array($payload) ? $router->resolve($provider, $payload) : null;
         if (!is_array($route)) {
             $router->record($provider, 'unmapped', is_array($payload) ? $payload : [], null, 'No active Meta asset mapping found.');

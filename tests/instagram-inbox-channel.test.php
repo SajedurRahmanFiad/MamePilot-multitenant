@@ -28,6 +28,8 @@ $findOrCreate = $reflection->getMethod('findOrCreateContact');
 $findOrCreate->setAccessible(true);
 $settingsForChannel = $reflection->getMethod('settingsForChannel');
 $settingsForChannel->setAccessible(true);
+$graphBase = $reflection->getMethod('graphBase');
+$graphBase->setAccessible(true);
 $separateTokens = [
     'page_access_token' => 'messenger-page-token',
     'instagram_access_token' => 'instagram-page-token',
@@ -36,6 +38,18 @@ $instagramSettings = $settingsForChannel->invoke($messenger, $separateTokens, 'i
 $messengerSettings = $settingsForChannel->invoke($messenger, $separateTokens, 'messenger');
 instagramInboxAssert(($instagramSettings['page_access_token'] ?? '') === 'instagram-page-token', 'Instagram requests did not use the Instagram connection token.');
 instagramInboxAssert(($messengerSettings['page_access_token'] ?? '') === 'messenger-page-token', 'Connecting Instagram changed the Messenger request token.');
+$instagramLoginSettings = $settingsForChannel->invoke($messenger, [
+    'instagram_access_token' => 'instagram-user-token',
+    'instagram_auth_type' => 'instagram_login',
+    'graph_version' => 'v27.0',
+], 'instagram');
+instagramInboxAssert(($graphBase->invoke($messenger, $instagramLoginSettings)) === 'https://graph.instagram.com/v27.0', 'Instagram Business Login did not use the Instagram Graph API host.');
+$facebookLoginSettings = $settingsForChannel->invoke($messenger, [
+    'instagram_access_token' => 'facebook-page-token',
+    'instagram_auth_type' => 'facebook',
+    'graph_version' => 'v27.0',
+], 'instagram');
+instagramInboxAssert(($graphBase->invoke($messenger, $facebookLoginSettings)) === 'https://graph.facebook.com/v27.0', 'Page-linked Instagram connections no longer use the Facebook Graph API host.');
 $pdo = $database->connect();
 $pdo->beginTransaction();
 try {
