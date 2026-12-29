@@ -1533,7 +1533,7 @@ const Inbox: React.FC = () => {
                 setSendError('');
               }}
               aria-current={isSelected ? 'true' : undefined}
-              className={`relative flex w-full items-center gap-3 p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isSelected ? 'bg-slate-200 hover:bg-slate-200' : contact.unreadCount ? 'bg-white hover:bg-white' : 'bg-slate-50 hover:bg-slate-200'}`}
+              className={`relative flex w-full items-center gap-3 p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--primary-medium,#3c5a82)] ${isSelected ? 'bg-slate-200 hover:bg-slate-200' : contact.unreadCount ? 'bg-white hover:bg-white' : 'bg-slate-100 hover:bg-slate-200'}`}
             >
               <div className="relative mt-0.5 shrink-0">
                 {'profilePictureUrl' in contact && contact.profilePictureUrl
