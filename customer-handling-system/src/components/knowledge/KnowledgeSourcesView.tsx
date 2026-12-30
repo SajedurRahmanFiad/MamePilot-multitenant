@@ -266,7 +266,8 @@ export const KnowledgeSourcesView: React.FC<KnowledgeSourcesViewProps> = ({
                             onRefreshSource(source.id);
                           }}
                           title="Trigger re-index synchronization"
-                          className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
+                          aria-label={`Re-index ${source.name}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-ui-border-strong bg-ui-card text-ui-secondary transition-colors hover:bg-ui-sunken hover:text-ui-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
                         >
                           <RefreshCw className="w-3.5 h-3.5" />
                         </button>
@@ -277,7 +278,8 @@ export const KnowledgeSourcesView: React.FC<KnowledgeSourcesViewProps> = ({
                             onDeleteSource(source.id);
                           }}
                           title="Delete source"
-                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                          aria-label={`Delete ${source.name}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-ui-error-border bg-ui-error-bg text-ui-error-text transition-colors hover:bg-ui-error-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -335,11 +337,12 @@ export const KnowledgeSourcesView: React.FC<KnowledgeSourcesViewProps> = ({
                       <button
                         key={t.id}
                         type="button"
+                        aria-pressed={isSelected}
                         onClick={() => {
                           setType(t.id);
                           setSelectedFile(null);
                         }}
-                        className={`p-2.5 rounded-xl border text-left flex items-center gap-2 text-xs transition-colors ${
+                        className={`p-2.5 rounded-xl border text-left flex items-center gap-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 ${
                           isSelected
                             ? 'bg-ui-action text-ui-on-action border-ui-action shadow-xs'
                             : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
@@ -471,7 +474,7 @@ export const KnowledgeSourcesView: React.FC<KnowledgeSourcesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900"
+                  className="rounded-xl border border-ui-border-strong bg-ui-card px-4 py-2 text-xs font-medium text-ui-primary transition-colors hover:bg-ui-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
                 >
                   Cancel
                 </button>
@@ -504,7 +507,8 @@ export const KnowledgeSourcesView: React.FC<KnowledgeSourcesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setViewingSource(null)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
+                aria-label="Close source details"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-ui-border-strong bg-ui-card text-ui-secondary transition-colors hover:bg-ui-sunken hover:text-ui-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
               >
                 <X className="w-5 h-5" />
               </button>

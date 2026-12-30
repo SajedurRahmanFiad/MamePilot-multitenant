@@ -231,9 +231,10 @@ export const InboxPage: React.FC = () => {
   };
 
   // 2. Take Over from AI
-  const refreshThread = () => {
-    api.get<{ conversation: Record<string, any> }>(`/inbox/conversations/${selectedConvId}`).then(({ conversation }) => setConversations((prev) => prev.map((c) => c.id === selectedConvId ? { ...c, ...conversation } as Conversation : c)));
-    api.get<{ messages: Message[] }>(`/inbox/conversations/${selectedConvId}/messages`).then(({ messages }) => setMessagesMap((prev) => ({ ...prev, [selectedConvId]: messages })));
+  const refreshThread = (conversationId = selectedConvId) => {
+    if (!conversationId) return;
+    api.get<{ conversation: Record<string, any> }>(`/inbox/conversations/${conversationId}`).then(({ conversation }) => setConversations((prev) => prev.map((c) => c.id === conversationId ? { ...c, ...conversation } as Conversation : c)));
+    api.get<{ messages: Message[] }>(`/inbox/conversations/${conversationId}/messages`).then(({ messages }) => setMessagesMap((prev) => ({ ...prev, [conversationId]: messages })));
     listQ.reload();
     handoffQ.reload();
     unreadQ.reload();
@@ -310,7 +311,13 @@ export const InboxPage: React.FC = () => {
     if (!conversationId || pendingConversationActionId) return;
     setPendingConversationActionId(conversationId);
     api.post(`/inbox/conversations/${conversationId}/ai-control`, { action: 'takeover' })
-      .then(() => { refreshThread(); showToast('Conversation taken over'); })
+      .then(() => {
+        setConversations((prev) => prev.map((conversation) => conversation.id === conversationId
+          ? { ...conversation, aiStatus: 'human_controlled', handoff: true, status: 'needs_human' }
+          : conversation));
+        refreshThread(conversationId);
+        showToast('Conversation taken over');
+      })
       .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not take over'))
       .finally(() => setPendingConversationActionId(null));
   };
@@ -320,7 +327,13 @@ export const InboxPage: React.FC = () => {
     if (!conversationId || pendingConversationActionId) return;
     setPendingConversationActionId(conversationId);
     api.post(`/inbox/conversations/${conversationId}/status`, { status: 'resolved' })
-      .then(() => { refreshThread(); showToast('Conversation resolved'); })
+      .then(() => {
+        setConversations((prev) => prev.map((conversation) => conversation.id === conversationId
+          ? { ...conversation, aiStatus: 'active', handoff: false, handoverReason: null, status: 'resolved' }
+          : conversation));
+        refreshThread(conversationId);
+        showToast('Conversation resolved');
+      })
       .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not resolve conversation'))
       .finally(() => setPendingConversationActionId(null));
   };
@@ -348,7 +361,7 @@ export const InboxPage: React.FC = () => {
 
   // 4. Update Priority
   const handleUpdatePriority = (priority: PriorityType) => {
-    api.post(`/inbox/conversations/${selectedConvId}/priority`, { priority }).then(refreshThread).catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not update priority'));
+    api.post(`/inbox/conversations/${selectedConvId}/priority`, { priority }).then(() => refreshThread()).catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not update priority'));
   };
 
   // 5. Department Transfer
@@ -362,7 +375,7 @@ export const InboxPage: React.FC = () => {
           if (!member) throw new Error(`Staff member "${staff}" is not on this team`);
           return api.post(`/inbox/conversations/${selectedConvId}/assign`, { staffId: member.id });
         }) : undefined);
-    }).then(refreshThread).catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not transfer conversation'));
+    }).then(() => refreshThread()).catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not transfer conversation'));
   };
 
   // 8. Correction Submission

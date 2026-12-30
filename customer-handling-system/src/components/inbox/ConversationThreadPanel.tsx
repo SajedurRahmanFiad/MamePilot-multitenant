@@ -108,8 +108,7 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
   const isWhatsApp = conversation.channel === 'whatsapp';
   const isInstagram = conversation.channel === 'instagram';
   const isResolved = conversation.status === 'resolved';
-  const isHumanControlled = !isResolved
-    && (conversation.aiStatus === 'human_controlled' || conversation.handoff);
+  const isHumanControlled = !isResolved && conversation.aiStatus === 'human_controlled';
 
   useEffect(() => {
     if (isHumanControlled) return;

@@ -215,9 +215,9 @@ export const AgentConfigPage: React.FC = () => {
                 type="button"
                 onClick={handleSaveDraft}
                 disabled={isSaving}
-                className="w-full px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="w-full px-3 py-2 rounded-xl text-xs font-semibold border border-ui-border-strong bg-ui-card text-ui-primary hover:bg-ui-sunken active:bg-ui-sunken flex items-center justify-center gap-1.5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <Save className="w-3.5 h-3.5 text-slate-500" />
+                <Save className="w-3.5 h-3.5 text-ui-secondary" />
                 <span>Save Draft</span>
               </button>
             </div>
@@ -234,9 +234,9 @@ export const AgentConfigPage: React.FC = () => {
                 type="button"
                 onClick={handleSaveDraft}
                 disabled={isSaving}
-                className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center gap-1.5"
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-ui-border-strong bg-ui-card text-ui-primary hover:bg-ui-sunken active:bg-ui-sunken flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <Save className="w-3.5 h-3.5 text-slate-500" />
+                <Save className="w-3.5 h-3.5 text-ui-secondary" />
                 <span>Draft</span>
               </button>
               <button

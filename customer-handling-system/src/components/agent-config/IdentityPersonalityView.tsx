@@ -193,26 +193,27 @@ export const IdentityPersonalityView: React.FC<IdentityPersonalityViewProps> = (
           {TONES.map((t) => {
             const isSelected = config.tone === t.id;
             return (
-              <div
+              <button
                 key={t.id}
+                type="button"
+                aria-pressed={isSelected}
                 onClick={() => handleTextChange('tone', t.id)}
-                className={`p-4 rounded-2xl border cursor-pointer transition-all ${
+                style={isSelected ? {
+                  backgroundColor: 'color-mix(in srgb, var(--primary-color, var(--color-action-primary)) 14%, var(--color-surface-card))',
+                  borderColor: 'var(--primary-color, var(--color-action-primary))',
+                } : undefined}
+                className={`w-full p-4 rounded-2xl border text-left cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 ${
                   isSelected
-                    ? 'border-ui-action bg-ui-card ring-1 ring-ui-action'
-                    : 'border-slate-200 bg-slate-50 hover:bg-slate-100/80'
+                    ? 'border-2 border-ui-action bg-ui-card'
+                    : 'border-ui-border-strong bg-ui-card hover:bg-ui-sunken'
                 }`}
               >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-900">{t.label}</span>
-                    {isSelected && (
-                      <span className="w-2 h-2 rounded-full bg-ui-action" />
-                    )}
-                  </div>
-                  <p className="text-[11px] text-slate-500 mt-1">{t.desc}</p>
-                </div>
-
-              </div>
+                <span className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-ui-primary">{t.label}</span>
+                  {isSelected && <span aria-hidden="true" className="w-2 h-2 rounded-full bg-ui-action" />}
+                </span>
+                <span className="mt-1 block text-[11px] text-ui-secondary">{t.desc}</span>
+              </button>
             );
           })}
         </div>

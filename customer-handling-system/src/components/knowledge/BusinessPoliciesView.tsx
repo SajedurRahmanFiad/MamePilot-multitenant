@@ -267,7 +267,8 @@ export const BusinessPoliciesView: React.FC<BusinessPoliciesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => openEditModal(pol)}
-                    className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
+                    aria-label={`Edit ${pol.name}`}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-ui-border-strong bg-ui-card text-ui-secondary transition-colors hover:bg-ui-sunken hover:text-ui-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
                     title="Edit policy"
                   >
                     <Edit2 className="w-3.5 h-3.5" />
@@ -275,7 +276,8 @@ export const BusinessPoliciesView: React.FC<BusinessPoliciesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onDeletePolicy(pol.id)}
-                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors"
+                    aria-label={`Delete ${pol.name}`}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-ui-error-border bg-ui-error-bg text-ui-error-text transition-colors hover:bg-ui-error-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
                     title="Delete policy"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -461,7 +463,7 @@ export const BusinessPoliciesView: React.FC<BusinessPoliciesViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-900"
+                  className="rounded-xl border border-ui-border-strong bg-ui-card px-4 py-2 text-xs font-medium text-ui-primary transition-colors hover:bg-ui-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
                 >
                   Cancel
                 </button>

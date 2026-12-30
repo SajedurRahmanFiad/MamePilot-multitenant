@@ -19,16 +19,17 @@ final class InboxControlStateController
             'SELECT id FROM customers WHERE tenant_id = :t AND external_id = :e LIMIT 1',
             ['t' => $tenantId, 'e' => $externalId]
         );
-        if (!$customer) Response::json(['conversationId' => null, 'handoff' => false]);
+        if (!$customer) Response::json(['conversationId' => null, 'handoff' => false, 'status' => null]);
 
         $conversation = Database::fetchOne(
-            'SELECT id, handoff FROM conversations WHERE tenant_id = :t AND customer_id = :c AND channel = :ch ORDER BY last_message_at DESC LIMIT 1',
+            'SELECT id, handoff, status FROM conversations WHERE tenant_id = :t AND customer_id = :c AND channel = :ch ORDER BY last_message_at DESC LIMIT 1',
             ['t' => $tenantId, 'c' => $customer['id'], 'ch' => $channel]
         );
 
         Response::json([
             'conversationId' => $conversation ? (string) $conversation['id'] : null,
             'handoff' => !empty($conversation['handoff']),
+            'status' => $conversation ? (string) $conversation['status'] : null,
         ]);
     }
 }

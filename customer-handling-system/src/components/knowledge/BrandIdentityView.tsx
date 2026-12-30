@@ -199,7 +199,8 @@ export const BrandIdentityView: React.FC<BrandIdentityViewProps> = ({
                   />
                   <button
                     type="submit"
-                    className="p-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl"
+                    aria-label="Add preferred term"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-ui-action bg-ui-action text-ui-on-action transition-colors hover:bg-ui-action-hover active:bg-ui-action-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
                   >
                     <Plus className="w-4 h-4" />
                   </button>
@@ -215,7 +216,8 @@ export const BrandIdentityView: React.FC<BrandIdentityViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleRemovePreferred(i)}
-                        className="text-emerald-500 hover:text-emerald-800"
+                        aria-label={`Remove preferred term ${term}`}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-ui-error-border bg-ui-card text-ui-error-text transition-colors hover:bg-ui-error-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>
@@ -246,7 +248,8 @@ export const BrandIdentityView: React.FC<BrandIdentityViewProps> = ({
                   />
                   <button
                     type="submit"
-                    className="p-1.5 bg-red-600 hover:bg-red-700 text-white rounded-xl"
+                    aria-label="Add forbidden term"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-ui-action bg-ui-action text-ui-on-action transition-colors hover:bg-ui-action-hover active:bg-ui-action-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
                   >
                     <Plus className="w-4 h-4" />
                   </button>
@@ -262,7 +265,8 @@ export const BrandIdentityView: React.FC<BrandIdentityViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleRemoveForbidden(i)}
-                        className="text-red-500 hover:text-red-800"
+                        aria-label={`Remove forbidden term ${term}`}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-ui-error-border bg-ui-card text-ui-error-text transition-colors hover:bg-ui-error-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
                       >
                         <Trash2 className="w-3 h-3" />
                       </button>

@@ -28,7 +28,7 @@ export const SystemInstructionsView: React.FC<SystemInstructionsViewProps> = ({ 
         <button
           type="button"
           onClick={() => setShowPromptPreview(true)}
-          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2"
+          className="inline-flex items-center gap-2 rounded-xl border border-ui-border-strong bg-ui-card px-3 py-2 text-xs font-semibold text-ui-primary transition-colors hover:bg-ui-sunken focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
         >
           <Code className="h-3.5 w-3.5" />
           Preview saved rules
@@ -116,7 +116,7 @@ export const SystemInstructionsView: React.FC<SystemInstructionsViewProps> = ({ 
           <section role="dialog" aria-modal="true" aria-labelledby="system-rules-preview-title" className="relative z-10 flex max-h-[85vh] w-full max-w-3xl flex-col gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-xl sm:p-6">
             <div className="flex items-center justify-between gap-3">
               <h3 id="system-rules-preview-title" className="text-sm font-bold text-slate-900">Saved tenant rules</h3>
-              <button type="button" aria-label="Close preview" onClick={() => setShowPromptPreview(false)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900">
+              <button type="button" aria-label="Close preview" onClick={() => setShowPromptPreview(false)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-ui-border-strong bg-ui-card p-2 text-ui-secondary transition-colors hover:bg-ui-sunken hover:text-ui-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2">
                 <X className="h-4 w-4" />
               </button>
             </div>

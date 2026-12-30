@@ -9,6 +9,33 @@
     <link rel="shortcut icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'%3E%3C/svg%3E">
     <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'%3E%3C/svg%3E">
     <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        ui: {
+                            page: 'var(--color-surface-page)',
+                            card: 'var(--color-surface-card)',
+                            sunken: 'var(--color-surface-sunken)',
+                            primary: 'var(--color-text-primary)',
+                            secondary: 'var(--color-text-secondary)',
+                            'on-action': 'var(--color-text-on-action)',
+                            action: 'var(--primary-color, var(--color-action-primary))',
+                            'action-hover': 'var(--primary-dark, var(--color-action-primary-hover))',
+                            'action-active': 'var(--primary-dark, var(--color-action-primary-active))',
+                            'border-default': 'var(--color-border-default)',
+                            'border-strong': 'var(--color-border-strong)',
+                            'border-focus': 'var(--primary-medium, var(--color-border-focus))',
+                            'error-bg': 'var(--color-feedback-error-bg)',
+                            'error-text': 'var(--color-feedback-error-text)',
+                            'error-border': 'var(--color-feedback-error-border)',
+                        },
+                    },
+                },
+            },
+        };
+    </script>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <style>
         body { font-family: 'Inter', sans-serif; }
@@ -104,7 +131,7 @@
   }
 }
 </script>
-  <script type="module" crossorigin src="/assets/index-B6AjEoVg.js"></script>
+  <script type="module" crossorigin src="/assets/index-CazvHmNL.js"></script>
   <link rel="modulepreload" crossorigin href="/assets/vendor-Dx5rp07P.js">
   <link rel="modulepreload" crossorigin href="/assets/react-query-DBrjRdRE.js">
   <link rel="modulepreload" crossorigin href="/assets/icons-C8BNr9Wi.js">

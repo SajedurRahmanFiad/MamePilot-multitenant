@@ -200,7 +200,7 @@ export const TrainingJobsView: React.FC<TrainingJobsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onCancelJob(job.id)}
-                        className="px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100 transition-colors inline-flex items-center gap-1"
+                        className="px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-ui-border-strong bg-ui-card text-ui-primary hover:bg-ui-sunken active:bg-ui-sunken transition-colors inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
                       >
                         <Ban className="w-3 h-3 text-rose-600" />
                         <span>Cancel</span>

@@ -1,0 +1,889 @@
+diff --git a/backend/database/schema-only.sql b/backend/database/schema-only.sql
+index 5c224abe3..5be3302f4 100644
+--- a/backend/database/schema-only.sql
++++ b/backend/database/schema-only.sql
+@@ -5330,6 +5330,12 @@ CREATE TABLE IF NOT EXISTS product_image_embeddings (
+ -- Store staff actions requested by the customer during order handoff.
+ CALL sp_add_col('ch_conversations', 'order_action_request', 'JSON NULL');
+ 
++-- Migration: 2026-12-22_woocommerce_creator_store_name.sql
++CALL sp_create_idx('woocommerce_order_links', 'idx_wc_order_links_order_id', 'order_id');
++
++-- Migration: 2026-12-29_instagram_independent_connection.sql
++CALL sp_add_col('messenger_settings', 'instagram_access_token', 'TEXT NULL AFTER instagram_business_account_id');
++
+ DROP VIEW IF EXISTS orders_with_customer_creator;
+ 
+ CREATE VIEW orders_with_customer_creator AS
+@@ -5343,7 +5349,21 @@ SELECT
+   c.phone AS customerPhone,
+   c.address AS customerAddress,
+   o.created_by AS createdBy,
+-  u.name AS creatorName,
++  CASE
++    WHEN u.id = 'woocommerce-system' THEN COALESCE(
++      (
++        SELECT CONCAT('WooCommerce (', wcs.store_name, ')')
++        FROM woocommerce_order_links wcl
++        JOIN woocommerce_stores wcs ON wcs.id = wcl.store_id
++        WHERE wcl.order_id = o.id
++          AND TRIM(COALESCE(wcs.store_name, '')) <> ''
++        ORDER BY wcl.created_at ASC
++        LIMIT 1
++      ),
++      u.name
++    )
++    ELSE u.name
++  END AS creatorName,
+   o.status,
+   o.items,
+   o.subtotal,
+@@ -5908,6 +5928,85 @@ LEFT JOIN customers c ON c.id = o.customer_id
+ LEFT JOIN users u ON u.id = o.created_by
+ WHERE o.deleted_at IS NULL;
+ 
++-- Migration views: 2026-12-22_woocommerce_creator_store_name.sql
++DROP VIEW IF EXISTS orders_with_customer_creator;
++
++CREATE VIEW orders_with_customer_creator AS
++SELECT
++  o.id,
++  o.order_number AS orderNumber,
++  o.order_date AS orderDate,
++  o.customer_id AS customerId,
++  c.name AS customerName,
++  c.phone AS customerPhone,
++  c.address AS customerAddress,
++  o.page_id AS pageId,
++  o.created_by AS createdBy,
++  CASE
++    WHEN u.id = 'woocommerce-system' THEN COALESCE(
++      (
++        SELECT CONCAT('WooCommerce (', wcs.store_name, ')')
++        FROM woocommerce_order_links wcl
++        JOIN woocommerce_stores wcs ON wcs.id = wcl.store_id
++        WHERE wcl.order_id = o.id
++          AND TRIM(COALESCE(wcs.store_name, '')) <> ''
++        ORDER BY wcl.created_at ASC
++        LIMIT 1
++      ),
++      u.name
++    )
++    ELSE u.name
++  END AS creatorName,
++  o.status,
++  o.items,
++  o.subtotal,
++  o.discount,
++  o.vat_rate AS vatRate,
++  o.vat_amount AS vatAmount,
++  o.is_pos AS isPos,
++  o.shipping,
++  o.total,
++  o.paid_amount AS paidAmount,
++  o.notes,
++  o.history,
++  o.page_snapshot AS pageSnapshot,
++  o.created_at AS createdAt,
++  o.deleted_at AS deletedAt,
++  o.deleted_by AS deletedBy,
++  o.carrybee_consignment_id AS carrybeeConsignmentId,
++  o.steadfast_consignment_id AS steadfastConsignmentId,
++  o.steadfast_invoice AS steadfastInvoice,
++  o.steadfast_tracking_link AS steadfastTrackingLink,
++  o.paperfly_tracking_number AS paperflyTrackingNumber,
++  o.pathao_consignment_id AS pathaoConsignmentId,
++  o.exchange_courier AS exchangeCourier,
++  o.exchange_steadfast_consignment_id AS exchangeSteadfastConsignmentId,
++  o.exchange_carrybee_consignment_id AS exchangeCarrybeeConsignmentId,
++  o.exchange_paperfly_tracking_number AS exchangePaperflyTrackingNumber,
++  o.exchange_pathao_consignment_id AS exchangePathaoConsignmentId,
++  o.exchange_courier_history AS exchangeCourierHistory,
++  o.source_ad AS sourceAd,
++  o.processed_at AS processedAt,
++  o.courier_assigned_at AS courierAssignedAt,
++  o.picked_at AS pickedAt,
++  o.completed_at AS completedAt,
++  o.returned_at AS returnedAt,
++  o.cancelled_at AS cancelledAt,
++  o.partial_delivered_at AS partialDeliveredAt,
++  o.exchange_processing_at AS exchangeProcessingAt,
++  o.exchange_picked_at AS exchangePickedAt,
++  o.exchange_delivered_at AS exchangeDeliveredAt,
++  o.exchange_returned_at AS exchangeReturnedAt,
++  o.exchange_cancelled_at AS exchangeCancelledAt,
++  o.partial_delivery_action_required AS partialDeliveryActionRequired,
++  o.courier_return_action_required AS courierReturnActionRequired,
++  o.payment_received_at AS paymentReceivedAt,
++  o.refund_issued_at AS refundIssuedAt
++FROM orders o
++LEFT JOIN customers c ON c.id = o.customer_id
++LEFT JOIN users u ON u.id = o.created_by
++WHERE o.deleted_at IS NULL;
++
+ DROP PROCEDURE IF EXISTS sp_add_col;
+ DROP PROCEDURE IF EXISTS sp_modify_col;
+ DROP PROCEDURE IF EXISTS sp_drop_col;
+diff --git a/backend/database/schema.sql b/backend/database/schema.sql
+index b4ed1ba8b..f59df277d 100644
+--- a/backend/database/schema.sql
++++ b/backend/database/schema.sql
+@@ -1443,7 +1443,21 @@ SELECT
+   c.phone AS customerPhone,
+   c.address AS customerAddress,
+   o.created_by AS createdBy,
+-  u.name AS creatorName,
++  CASE
++    WHEN u.id = 'woocommerce-system' THEN COALESCE(
++      (
++        SELECT CONCAT('WooCommerce (', wcs.store_name, ')')
++        FROM woocommerce_order_links wcl
++        JOIN woocommerce_stores wcs ON wcs.id = wcl.store_id
++        WHERE wcl.order_id = o.id
++          AND TRIM(COALESCE(wcs.store_name, '')) <> ''
++        ORDER BY wcl.created_at ASC
++        LIMIT 1
++      ),
++      u.name
++    )
++    ELSE u.name
++  END AS creatorName,
+   o.status,
+   o.items,
+   o.subtotal,
+diff --git a/backend/public/messenger-webhook.php b/backend/public/messenger-webhook.php
+index f785e69a8..b0355e24a 100644
+--- a/backend/public/messenger-webhook.php
++++ b/backend/public/messenger-webhook.php
+@@ -60,7 +60,7 @@ try {
+     $result = null;
+     if ($centralMode) {
+         $shared = (new CentralPlatformSettings($config))->get('metaMessaging') ?? [];
+-        $secret = trim((string) ($shared['messengerAppSecret'] ?? $shared['appSecret'] ?? $config->get('CENTRAL_MESSENGER_APP_SECRET', $config->get('MESSENGER_APP_SECRET', ''))));
++        $secret = trim((string) ($shared['appSecret'] ?? $shared['messengerAppSecret'] ?? $config->get('CENTRAL_MESSENGER_APP_SECRET', $config->get('MESSENGER_APP_SECRET', ''))));
+         $signature = trim((string) ($_SERVER['HTTP_X_HUB_SIGNATURE_256'] ?? ''));
+         if ($secret === '' || $signature === '' || !hash_equals('sha256=' . hash_hmac('sha256', (string) $rawBody, $secret), $signature)) {
+             throw new RuntimeException('Invalid Messenger webhook signature.');
+diff --git a/backend/public/whatsapp-webhook.php b/backend/public/whatsapp-webhook.php
+index d3c65b2d2..c0b1bc1b6 100644
+--- a/backend/public/whatsapp-webhook.php
++++ b/backend/public/whatsapp-webhook.php
+@@ -60,7 +60,7 @@ try {
+     $result = null;
+     if ($centralMode) {
+         $shared = (new CentralPlatformSettings($config))->get('metaMessaging') ?? [];
+-        $secret = trim((string) ($shared['whatsappAppSecret'] ?? $shared['appSecret'] ?? $config->get('CENTRAL_WHATSAPP_APP_SECRET', $config->get('WHATSAPP_APP_SECRET', ''))));
++        $secret = trim((string) ($shared['appSecret'] ?? $shared['whatsappAppSecret'] ?? $shared['messengerAppSecret'] ?? $config->get('CENTRAL_WHATSAPP_APP_SECRET', $config->get('WHATSAPP_APP_SECRET', ''))));
+         $signature = trim((string) ($_SERVER['HTTP_X_HUB_SIGNATURE_256'] ?? ''));
+         if ($secret === '' || $signature === '' || !hash_equals('sha256=' . hash_hmac('sha256', (string) $rawBody, $secret), $signature)) {
+             throw new RuntimeException('Invalid WhatsApp webhook signature.');
+diff --git a/backend/src/MessengerApi.php b/backend/src/MessengerApi.php
+index cdfb2fb6f..242fc230a 100644
+--- a/backend/src/MessengerApi.php
++++ b/backend/src/MessengerApi.php
+@@ -60,16 +60,19 @@ final class MessengerApi extends BaseService
+         $code = trim((string) ($params['code'] ?? ''));
+         if ($code === '' || strlen($code) > 4096) throw new RuntimeException('Meta did not return a valid Messenger login code. Try connecting again.');
+         $shared = $this->centralSharedSetting('metaMessaging') ?? [];
+-        $appId = trim((string) ($shared['messengerAppId'] ?? $shared['appId'] ?? ''));
+-        $appSecret = trim((string) ($shared['messengerAppSecret'] ?? $shared['appSecret'] ?? ''));
+-        if ($appId === '' || $appSecret === '' || trim((string) ($shared['messengerConfigId'] ?? '')) === '') {
+-            throw new RuntimeException('Messenger Login for Business is not configured by the platform administrator yet.');
++        $channel = strtolower(trim((string) ($params['channel'] ?? 'messenger')));
++        if (!in_array($channel, ['messenger', 'instagram'], true)) $channel = 'messenger';
++        $appId = trim((string) ($shared['appId'] ?? $shared['messengerAppId'] ?? ''));
++        $appSecret = trim((string) ($shared['appSecret'] ?? $shared['messengerAppSecret'] ?? ''));
++        $configId = trim((string) ($channel === 'instagram' ? ($shared['instagramConfigId'] ?? '') : ($shared['messengerConfigId'] ?? '')));
++        if ($appId === '' || $appSecret === '' || $configId === '') {
++            throw new RuntimeException(($channel === 'instagram' ? 'Instagram' : 'Messenger') . ' Login for Business is not configured by the platform administrator yet.');
+         }
+         $graphVersion = $this->normalizeGraphVersion($shared['graphVersion'] ?? self::DEFAULT_GRAPH_VERSION);
+         $platformUrl = rtrim(trim((string) $this->config->get('APP_FRONTEND_URL', '')), '/');
+         $redirectUri = $platformUrl . '/';
+         if (filter_var($platformUrl, FILTER_VALIDATE_URL) === false || strtolower((string) parse_url($platformUrl, PHP_URL_SCHEME)) !== 'https' || trim((string) parse_url($platformUrl, PHP_URL_HOST)) === '') {
+-            throw new RuntimeException('The platform address is not ready for Messenger login. Ask an administrator to check the platform URL setting.');
++            throw new RuntimeException('The platform address is not ready for Meta login. Ask an administrator to check the platform URL setting.');
+         }
+         try {
+             $tokenResponse = $this->graphRequestWithToken('GET', '/oauth/access_token', null, null, $graphVersion, [
+@@ -84,7 +87,7 @@ final class MessengerApi extends BaseService
+                     ]);
+                 } catch (\Throwable $fallbackException) {
+                     error_log('[Messenger connect] Meta login confirmation without redirect address failed: ' . $fallbackException->getMessage());
+-                    throw new RuntimeException('Meta could not confirm this login. Check that ' . $redirectUri . ' is saved under Valid OAuth Redirect URIs in the Messenger app, then try again.');
++                    throw new RuntimeException('Meta could not confirm this login. Check that ' . $redirectUri . ' is saved under Valid OAuth Redirect URIs in the Meta app, then try again.');
+                 }
+             } else {
+                 throw new RuntimeException('Meta could not confirm this login. Please check the Messenger app setup and try connecting again.');
+@@ -107,22 +110,26 @@ final class MessengerApi extends BaseService
+             }
+         }
+         $items = array_values(array_filter($pages['data'] ?? [], static fn($page) => is_array($page) && trim((string) ($page['id'] ?? '')) !== '' && trim((string) ($page['access_token'] ?? '')) !== ''));
+-        if ($items === []) throw new RuntimeException('Meta did not return a Facebook Page with Messenger access. Check the Login for Business asset configuration and permissions.');
+-        if (count($items) > 1) throw new RuntimeException('More than one Page was shared. Configure the Messenger Login for Business flow to share the intended Page only, then connect again.');
++        if ($items === []) {
++            $message = $channel === 'instagram'
++                ? 'Meta did not return a Facebook Page with a linked Instagram professional account. Check the Instagram Login for Business asset configuration and permissions.'
++                : 'Meta did not return a Facebook Page with Messenger access. Check the Login for Business asset configuration and permissions.';
++            throw new RuntimeException($message);
++        }
++        if (count($items) > 1) {
++            $message = $channel === 'instagram'
++                ? 'More than one Page was shared. Configure the Instagram Login for Business flow to share only the Page linked to the intended Instagram account, then connect again.'
++                : 'More than one Page was shared. Configure the Messenger Login for Business flow to share the intended Page only, then connect again.';
++            throw new RuntimeException($message);
++        }
+         $page = $items[0];
++        if ($channel === 'instagram') return $this->connectInstagramAccount($page, $graphVersion);
++
+         $previous = $this->settingsRow() ?? [];
+         if (trim((string) ($previous['page_id'] ?? '')) !== '') $this->registerCentralMetaAsset('messenger', (string) $previous['page_id'], false);
+-        if (trim((string) ($previous['instagram_business_account_id'] ?? '')) !== '') {
+-            $this->registerCentralMetaAsset('instagram', (string) $previous['instagram_business_account_id'], false);
+-        }
+-        $instagramAccount = is_array($page['instagram_business_account'] ?? null) ? $page['instagram_business_account'] : [];
+-        $instagramAccountId = trim((string) ($instagramAccount['id'] ?? ''));
+         $this->upsertSettings([
+             'page_access_token' => (string) $page['access_token'],
+             'page_id' => (string) $page['id'],
+-            'instagram_business_account_id' => $instagramAccountId !== '' ? $instagramAccountId : null,
+-            'instagram_username' => $this->stringOrNull($instagramAccount['username'] ?? null),
+-            'instagram_subscribed' => 0,
+             'graph_version' => $graphVersion,
+             'page_name' => trim((string) ($page['name'] ?? '')),
+         ]);
+@@ -143,25 +150,48 @@ final class MessengerApi extends BaseService
+             ':updated' => $this->database->nowUtc(), ':id' => self::SETTINGS_ID,
+         ]);
+         $this->registerCentralMetaAsset('messenger', (string) $page['id'], true);
+-        $instagramWarning = null;
+-        if ($instagramAccountId !== '') {
+-            try {
+-                $this->graphRequest('POST', '/' . rawurlencode($instagramAccountId) . '/subscribed_apps', null, $settings, [
+-                    'subscribed_fields' => 'messages',
+-                ]);
+-                $this->database->execute(
+-                    'UPDATE messenger_settings SET instagram_subscribed = 1, updated_at = :updated WHERE id = :id',
+-                    [':updated' => $this->database->nowUtc(), ':id' => self::SETTINGS_ID]
+-                );
+-                $this->registerCentralMetaAsset('instagram', $instagramAccountId, true);
+-            } catch (\Throwable $exception) {
+-                error_log('[Messenger connect] Instagram message delivery setup failed: ' . $exception->getMessage());
+-                $instagramWarning = 'The Instagram account is linked, but Instagram message delivery could not be enabled. Check the Meta app permissions and retry message setup.';
+-            }
+-        }
+         return $this->settingsResponse($this->settingsRow()) + [
+             'connectionWarning' => $connectionWarning,
+-            'instagramWarning' => $instagramWarning,
++        ];
++    }
++
++    private function connectInstagramAccount(array $page, string $graphVersion): array
++    {
++        $instagramAccount = is_array($page['instagram_business_account'] ?? null) ? $page['instagram_business_account'] : [];
++        $instagramAccountId = trim((string) ($instagramAccount['id'] ?? ''));
++        if ($instagramAccountId === '') {
++            throw new RuntimeException('Meta did not return an Instagram professional account for the selected Page. Link the Instagram account to a Facebook Page and allow Instagram message access, then try again.');
++        }
++
++        $previous = $this->settingsRow() ?? [];
++        $previousInstagramId = trim((string) ($previous['instagram_business_account_id'] ?? ''));
++        if ($previousInstagramId !== '' && $previousInstagramId !== $instagramAccountId) {
++            $this->registerCentralMetaAsset('instagram', $previousInstagramId, false);
++        }
++        $this->upsertSettings([
++            'instagram_access_token' => (string) $page['access_token'],
++            'instagram_business_account_id' => $instagramAccountId,
++            'instagram_username' => $this->stringOrNull($instagramAccount['username'] ?? null),
++            'instagram_subscribed' => 0,
++            'graph_version' => $graphVersion,
++        ]);
++        $settings = $this->requireConfiguredInstagramSettings();
++        $warning = null;
++        try {
++            $this->graphRequest('POST', '/' . rawurlencode($instagramAccountId) . '/subscribed_apps', null, $settings, [
++                'subscribed_fields' => 'messages',
++            ]);
++            $this->database->execute(
++                'UPDATE messenger_settings SET instagram_subscribed = 1, updated_at = :updated WHERE id = :id',
++                [':updated' => $this->database->nowUtc(), ':id' => self::SETTINGS_ID]
++            );
++            $this->registerCentralMetaAsset('instagram', $instagramAccountId, true);
++        } catch (\Throwable $exception) {
++            error_log('[Messenger connect] Instagram message delivery setup failed: ' . $exception->getMessage());
++            $warning = 'The Instagram account is connected, but message delivery could not be enabled. Use Retry message setup after checking Meta permissions.';
++        }
++        return $this->settingsResponse($this->settingsRow()) + [
++            'instagramWarning' => $warning,
+         ];
+     }
+ 
+@@ -170,14 +200,21 @@ final class MessengerApi extends BaseService
+         $this->requireAdmin();
+         $this->ensureTables();
+         $previous = $this->settingsRow() ?? [];
++        if (strtolower(trim((string) ($params['channel'] ?? 'messenger'))) === 'instagram') {
++            $instagramId = trim((string) ($previous['instagram_business_account_id'] ?? ''));
++            if ($instagramId !== '') $this->registerCentralMetaAsset('instagram', $instagramId, false);
++            $this->upsertSettings([
++                'instagram_access_token' => null,
++                'instagram_business_account_id' => null,
++                'instagram_username' => null,
++                'instagram_subscribed' => 0,
++            ]);
++            return $this->settingsResponse($this->settingsRow());
++        }
+         $this->registerCentralMetaAsset('messenger', (string) ($previous['page_id'] ?? ''), false);
+-        $this->registerCentralMetaAsset('instagram', (string) ($previous['instagram_business_account_id'] ?? ''), false);
+         $this->upsertSettings([
+             'page_access_token' => null,
+             'page_id' => null,
+-            'instagram_business_account_id' => null,
+-            'instagram_username' => null,
+-            'instagram_subscribed' => 0,
+             'page_name' => null,
+             'page_username' => null,
+             'page_picture_url' => null,
+@@ -252,6 +289,19 @@ final class MessengerApi extends BaseService
+     {
+         $this->requireAdmin();
+         $this->ensureTables();
++        if (strtolower(trim((string) ($params['channel'] ?? 'messenger'))) === 'instagram') {
++            $settings = $this->requireConfiguredInstagramSettings(true);
++            $instagramAccountId = (string) $settings['instagram_business_account_id'];
++            $this->graphRequest('POST', '/' . rawurlencode($instagramAccountId) . '/subscribed_apps', null, $settings, [
++                'subscribed_fields' => 'messages',
++            ]);
++            $this->database->execute(
++                'UPDATE messenger_settings SET instagram_subscribed = 1, updated_at = :updated WHERE id = :id',
++                [':updated' => $this->database->nowUtc(), ':id' => self::SETTINGS_ID]
++            );
++            $this->registerCentralMetaAsset('instagram', $instagramAccountId, true);
++            return ['ok' => true, 'subscribed' => false, 'subscribedFields' => [], 'instagramSubscribed' => true];
++        }
+         $settings = $this->requireConfiguredSettings();
+         $pageId = (string) $settings['page_id'];
+         $this->graphRequest('POST', '/' . rawurlencode($pageId) . '/subscribed_apps', null, $settings, [
+@@ -267,24 +317,11 @@ final class MessengerApi extends BaseService
+                 ':id' => self::SETTINGS_ID,
+             ]
+         );
+-        $instagramAccountId = trim((string) ($settings['instagram_business_account_id'] ?? ''));
+-        $instagramSubscribed = false;
+-        if ($instagramAccountId !== '') {
+-            $this->graphRequest('POST', '/' . rawurlencode($instagramAccountId) . '/subscribed_apps', null, $settings, [
+-                'subscribed_fields' => 'messages',
+-            ]);
+-            $instagramSubscribed = true;
+-            $this->database->execute(
+-                'UPDATE messenger_settings SET instagram_subscribed = 1, updated_at = :updated WHERE id = :id',
+-                [':updated' => $this->database->nowUtc(), ':id' => self::SETTINGS_ID]
+-            );
+-            $this->registerCentralMetaAsset('instagram', $instagramAccountId, true);
+-        }
+         return [
+             'ok' => true,
+             'subscribed' => $subscription['subscribed'],
+             'subscribedFields' => $subscription['fields'],
+-            'instagramSubscribed' => $instagramSubscribed,
++            'instagramSubscribed' => false,
+         ];
+     }
+ 
+@@ -394,7 +431,7 @@ final class MessengerApi extends BaseService
+             }, $rows),
+             'count' => (int) ($count['total'] ?? 0),
+             'configured' => $this->isConfigured($settings),
+-            'instagramLinked' => trim((string) ($settings['instagram_business_account_id'] ?? '')) !== '',
++            'instagramLinked' => $this->isInstagramConfigured($settings),
+         ];
+     }
+ 
+@@ -407,6 +444,7 @@ final class MessengerApi extends BaseService
+         $contact = $this->database->fetchOne('SELECT * FROM messenger_contacts WHERE id = :id LIMIT 1', [':id' => $contactId]);
+         if ($contact === null) throw new RuntimeException('Messenger conversation not found.');
+         $settings = $this->settingsRow();
++        if ($settings !== null) $settings = $this->settingsForChannel($this->settingsWithEnvironment($settings), (string) ($contact['channel'] ?? 'messenger'));
+         $refreshed = $this->findOrCreateContact(
+             (string) $contact['psid'],
+             $settings,
+@@ -447,6 +485,7 @@ final class MessengerApi extends BaseService
+                 $bindings
+             );
+             $settings = $this->settingsRow();
++            if ($settings !== null) $settings = $this->settingsForChannel($this->settingsWithEnvironment($settings), (string) ($contact['channel'] ?? 'messenger'));
+             foreach ($rows as &$row) {
+                 $row = $this->resolveMissingAudioAttachment($row, $settings);
+                 $row = $this->resolveMissingImageAttachment($row, $settings);
+@@ -507,6 +546,7 @@ final class MessengerApi extends BaseService
+             $rows = array_reverse($rows);
+         }
+         $settings = $this->settingsRow();
++        if ($settings !== null) $settings = $this->settingsForChannel($this->settingsWithEnvironment($settings), (string) ($contact['channel'] ?? 'messenger'));
+         foreach ($rows as &$row) {
+             $row = $this->resolveMissingAudioAttachment($row, $settings);
+             $row = $this->resolveMissingImageAttachment($row, $settings);
+@@ -597,8 +637,10 @@ final class MessengerApi extends BaseService
+         if (strlen($bytes) > self::MAX_MEDIA_BYTES) throw new RuntimeException('Messenger attachments in this inbox are limited to 25 MB.');
+         $uploadMime = $mime;
+         $type = $asDocument ? 'file' : $this->mediaMessageType($mime);
+-        $settings = $this->requireConfiguredSettings();
+         $channel = (string) ($contact['channel'] ?? 'messenger');
++        $settings = $channel === 'instagram'
++            ? $this->requireConfiguredInstagramSettings()
++            : $this->requireConfiguredSettings();
+         $attachmentId = null;
+         $localUrl = '';
+         if ($channel === 'instagram') {
+@@ -824,6 +866,7 @@ final class MessengerApi extends BaseService
+ 
+     private function handleMessagingEvent(array $event, ?array $settings, string $channel = 'messenger'): bool
+     {
++        if ($settings !== null) $settings = $this->settingsForChannel($settings, $channel);
+         $pageId = trim((string) ($channel === 'instagram'
+             ? ($settings['instagram_business_account_id'] ?? '')
+             : ($settings['page_id'] ?? '')));
+@@ -1213,9 +1256,11 @@ final class MessengerApi extends BaseService
+ 
+     private function sendMessagePayload(array $contact, array $message, ?string $replyToMid): array
+     {
+-        $settings = $this->requireConfiguredSettings();
+-        $policy = $this->messagingPolicy($contact, $settings);
+         $instagram = ($contact['channel'] ?? 'messenger') === 'instagram';
++        $settings = $instagram
++            ? $this->requireConfiguredInstagramSettings()
++            : $this->requireConfiguredSettings();
++        $policy = $this->messagingPolicy($contact, $settings);
+         $payload = ['recipient' => ['id' => (string) $contact['psid']], 'message' => $message];
+         if (!$instagram) {
+             $payload['messaging_type'] = $policy['type'];
+@@ -1245,7 +1290,8 @@ final class MessengerApi extends BaseService
+     {
+         $last = trim((string) ($contact['last_user_message_at'] ?? ''));
+         if ($last !== '') return $last;
+-        if (!$this->isConfigured($settings)) return null;
++        $channel = (string) ($contact['channel'] ?? 'messenger');
++        if ($channel === 'instagram' ? !$this->isInstagramConfigured($settings) : !$this->isConfigured($settings)) return null;
+         $row = $this->database->fetchOne('SELECT MAX(message_at) AS at FROM messenger_messages WHERE contact_id = :contact AND direction = :direction AND message_at IS NOT NULL', [':contact' => $contact['id'], ':direction' => 'inbound']);
+         $last = trim((string) ($row['at'] ?? ''));
+         return $last === '' ? null : $last;
+@@ -1288,14 +1334,23 @@ final class MessengerApi extends BaseService
+         }
+         $shared = $this->centralSharedSetting('metaMessaging');
+         if (is_array($shared)) {
+-            foreach (['messengerAppSecret' => 'app_secret', 'verifyToken' => 'verify_token', 'graphVersion' => 'graph_version'] as $source => $column) {
+-                if ($source === 'messengerAppSecret' && trim((string) ($shared[$source] ?? '')) === '') $source = 'appSecret';
++            foreach (['appSecret' => 'app_secret', 'verifyToken' => 'verify_token', 'graphVersion' => 'graph_version'] as $source => $column) {
++                if ($source === 'appSecret' && trim((string) ($shared[$source] ?? '')) === '') $source = 'messengerAppSecret';
+                 if (trim((string) ($shared[$source] ?? '')) !== '') $row[$column] = $shared[$source];
+             }
+         }
+         return $row;
+     }
+ 
++    private function settingsForChannel(array $settings, string $channel): array
++    {
++        if ($channel === 'instagram') {
++            $instagramToken = trim((string) ($settings['instagram_access_token'] ?? ''));
++            if ($instagramToken !== '') $settings['page_access_token'] = $instagramToken;
++        }
++        return $settings;
++    }
++
+     private function settingsResponse(?array $row): array
+     {
+         $settings = $this->settingsWithEnvironment($row);
+@@ -1309,15 +1364,16 @@ final class MessengerApi extends BaseService
+             'pageId' => (string) ($settings['page_id'] ?? ''),
+             'instagramBusinessAccountId' => (string) ($settings['instagram_business_account_id'] ?? ''),
+             'instagramUsername' => (string) ($settings['instagram_username'] ?? ''),
+-            'instagramLinked' => trim((string) ($settings['instagram_business_account_id'] ?? '')) !== '',
++            'instagramLinked' => $this->isInstagramConfigured($settings),
+             'instagramSubscribed' => !empty($settings['instagram_subscribed']),
+             'verifyToken' => '',
+             'appSecret' => '',
+             'hasPageAccessToken' => trim((string) ($settings['page_access_token'] ?? '')) !== '',
+             'hasMetaSecrets' => trim((string) ($settings['verify_token'] ?? '')) !== '' && trim((string) ($settings['app_secret'] ?? '')) !== '',
+             'graphVersion' => $this->normalizeGraphVersion($settings['graph_version'] ?? self::DEFAULT_GRAPH_VERSION),
+-            'loginAppId' => (string) (($this->centralSharedSetting('metaMessaging')['messengerAppId'] ?? $this->centralSharedSetting('metaMessaging')['appId'] ?? '') ?: ''),
++            'loginAppId' => (string) (($this->centralSharedSetting('metaMessaging')['appId'] ?? $this->centralSharedSetting('metaMessaging')['messengerAppId'] ?? '') ?: ''),
+             'loginConfigId' => (string) (($this->centralSharedSetting('metaMessaging')['messengerConfigId'] ?? '') ?: ''),
++            'instagramLoginConfigId' => (string) (($this->centralSharedSetting('metaMessaging')['instagramConfigId'] ?? '') ?: ''),
+             'pageName' => (string) ($settings['page_name'] ?? ''),
+             'pageUsername' => (string) ($settings['page_username'] ?? ''),
+             'pagePictureUrl' => (string) ($settings['page_picture_url'] ?? ''),
+@@ -1379,12 +1435,28 @@ final class MessengerApi extends BaseService
+         return $settings;
+     }
+ 
++    private function requireConfiguredInstagramSettings(bool $requireWebhook = false): array
++    {
++        $settings = $this->settingsWithEnvironment($this->settingsRow());
++        if (!$this->isInstagramConfigured($settings)) throw new RuntimeException('Instagram is not ready yet. Connect an Instagram professional account in Settings.');
++        if ($requireWebhook && (trim((string) ($settings['verify_token'] ?? '')) === '' || trim((string) ($settings['app_secret'] ?? '')) === '')) throw new RuntimeException('Add the Verify Token and Meta App Secret before subscribing the Instagram account.');
++        return $this->settingsForChannel($settings, 'instagram');
++    }
++
+     private function isConfigured(?array $settings): bool
+     {
+         $settings = $this->settingsWithEnvironment($settings);
+         return trim((string) ($settings['page_access_token'] ?? '')) !== '' && trim((string) ($settings['page_id'] ?? '')) !== '';
+     }
+ 
++    private function isInstagramConfigured(?array $settings): bool
++    {
++        $settings = $this->settingsWithEnvironment($settings);
++        $channelSettings = $this->settingsForChannel($settings, 'instagram');
++        return trim((string) ($settings['instagram_business_account_id'] ?? '')) !== ''
++            && trim((string) ($channelSettings['page_access_token'] ?? '')) !== '';
++    }
++
+     private function upsertSettings(array $updates): void
+     {
+         $existing = $this->settingsRow();
+@@ -1436,12 +1508,14 @@ final class MessengerApi extends BaseService
+         ]);
+         if ($existing !== null && trim((string) ($existing['profile_picture_url'] ?? '')) !== '' && trim((string) ($existing['name'] ?? '')) !== '' && (string) $existing['name'] !== 'Messenger customer') return $existing;
+         $profile = [];
+-        if (!$this->isConfigured($settings)) {
+-            if ($throwOnProfileError) throw new RuntimeException('Meta Page ID and Page access token are not configured.');
++        $channelSettings = $this->settingsForChannel($this->settingsWithEnvironment($settings), $channel);
++        $channelConfigured = $channel === 'instagram' ? $this->isInstagramConfigured($settings) : $this->isConfigured($settings);
++        if (!$channelConfigured) {
++            if ($throwOnProfileError) throw new RuntimeException($channel === 'instagram' ? 'Instagram account ID and access token are not configured.' : 'Meta Page ID and Page access token are not configured.');
+         } else {
+             try {
+                 $fields = $channel === 'instagram' ? 'name,username,profile_pic' : 'first_name,last_name,profile_pic';
+-                $profile = $this->graphRequest('GET', '/' . rawurlencode($psid), null, $settings, ['fields' => $fields], 5);
++                $profile = $this->graphRequest('GET', '/' . rawurlencode($psid), null, $channelSettings, ['fields' => $fields], 5);
+             } catch (\Throwable $exception) {
+                 if ($throwOnProfileError) throw new RuntimeException('Meta profile lookup failed: ' . $exception->getMessage(), 0, $exception);
+                 $profile = [];
+@@ -1938,6 +2012,7 @@ final class MessengerApi extends BaseService
+         if ($this->tableExists('messenger_contacts') && !$this->columnExists('messenger_contacts', 'last_message_direction')) $this->database->execute("ALTER TABLE messenger_contacts ADD COLUMN last_message_direction VARCHAR(16) NULL AFTER last_message_type");
+         if ($this->tableExists('messenger_contacts') && !$this->columnExists('messenger_contacts', 'channel')) $this->database->execute("ALTER TABLE messenger_contacts ADD COLUMN channel ENUM('messenger','instagram') NOT NULL DEFAULT 'messenger' AFTER psid");
+         if ($this->tableExists('messenger_settings') && !$this->columnExists('messenger_settings', 'instagram_business_account_id')) $this->database->execute('ALTER TABLE messenger_settings ADD COLUMN instagram_business_account_id VARCHAR(64) NULL AFTER page_id');
++        if ($this->tableExists('messenger_settings') && !$this->columnExists('messenger_settings', 'instagram_access_token')) $this->database->execute('ALTER TABLE messenger_settings ADD COLUMN instagram_access_token TEXT NULL AFTER instagram_business_account_id');
+         if ($this->tableExists('messenger_settings') && !$this->columnExists('messenger_settings', 'instagram_username')) $this->database->execute('ALTER TABLE messenger_settings ADD COLUMN instagram_username VARCHAR(191) NULL AFTER instagram_business_account_id');
+         if ($this->tableExists('messenger_settings') && !$this->columnExists('messenger_settings', 'instagram_subscribed')) $this->database->execute('ALTER TABLE messenger_settings ADD COLUMN instagram_subscribed TINYINT(1) NOT NULL DEFAULT 0 AFTER subscribed');
+         if ($this->tableExists('messenger_settings') && !$this->columnExists('messenger_settings', 'webhook_events_received')) $this->database->execute('ALTER TABLE messenger_settings ADD COLUMN webhook_events_received INT NOT NULL DEFAULT 0, ADD COLUMN webhook_events_processed INT NOT NULL DEFAULT 0, ADD COLUMN last_webhook_at DATETIME NULL, ADD COLUMN last_webhook_status VARCHAR(500) NULL');
+diff --git a/backend/src/PlatformApi.php b/backend/src/PlatformApi.php
+index 82475df60..eeb1bfc73 100644
+--- a/backend/src/PlatformApi.php
++++ b/backend/src/PlatformApi.php
+@@ -62,7 +62,7 @@ final class PlatformApi
+         // archive for migration/audit, but are not part of the shared runtime API.
+         unset($settings['customerHandlingToolsLegacyArchive']);
+         if (isset($settings['metaMessaging'])) {
+-            foreach (['messengerAppSecret', 'whatsappAppSecret'] as $secretField) {
++            foreach (['appSecret', 'messengerAppSecret', 'whatsappAppSecret'] as $secretField) {
+                 $settings['metaMessaging']['has' . ucfirst($secretField)] = trim((string) ($settings['metaMessaging'][$secretField] ?? '')) !== '';
+                 $settings['metaMessaging'][$secretField] = '';
+             }
+@@ -97,7 +97,7 @@ final class PlatformApi
+             'fraudChecker' => ['provider', 'apiKey', 'fraudspyApiKey'],
+             'email' => ['recipientEmail', 'smtpHost', 'smtpPort', 'smtpUsername', 'smtpPassword', 'smtpEncryption', 'senderEmail', 'senderName'],
+             'llmSettings' => ['configurations', 'assignments', 'multimodalConfigurations', 'multimodalAssignment', 'visionEmbeddingConfigurations', 'visionEmbeddingAssignment'],
+-            'metaMessaging' => ['messengerAppId', 'messengerAppSecret', 'whatsappAppId', 'whatsappAppSecret', 'messengerConfigId', 'whatsappConfigId', 'verifyToken', 'graphVersion'],
++            'metaMessaging' => ['appId', 'appSecret', 'messengerAppId', 'messengerAppSecret', 'whatsappAppId', 'whatsappAppSecret', 'messengerConfigId', 'whatsappConfigId', 'instagramConfigId', 'verifyToken', 'graphVersion'],
+             'customerHandlingTools' => ['toolModelAssignments', 'toolSettings'],
+             'customerHandlingAgents' => ['agents'],
+         ];
+@@ -136,16 +136,21 @@ final class PlatformApi
+         if ($key === 'metaMessaging') {
+             $shared = new CentralPlatformSettings($this->config);
+             $previous = $shared->get('metaMessaging') ?? [];
+-            foreach (['messengerAppId' => 'appId', 'whatsappAppId' => 'appId', 'messengerAppSecret' => 'appSecret', 'whatsappAppSecret' => 'appSecret'] as $newField => $oldField) {
+-                if (!isset($previous[$newField]) && trim((string) ($value[$newField] ?? '')) === '' && trim((string) ($previous[$oldField] ?? '')) !== '') $value[$newField] = $previous[$oldField];
++            if (trim((string) ($value['appId'] ?? '')) === '') {
++                $legacyAppId = trim((string) ($previous['messengerAppId'] ?? $previous['whatsappAppId'] ?? ''));
++                if ($legacyAppId !== '') $value['appId'] = $legacyAppId;
+             }
+-            foreach (['messengerAppId', 'messengerAppSecret', 'whatsappAppId', 'whatsappAppSecret', 'messengerConfigId', 'whatsappConfigId', 'verifyToken', 'graphVersion'] as $field) {
++            if (trim((string) ($value['appSecret'] ?? '')) === '') {
++                $legacySecret = trim((string) ($previous['messengerAppSecret'] ?? $previous['whatsappAppSecret'] ?? ''));
++                if ($legacySecret !== '') $value['appSecret'] = $legacySecret;
++            }
++            foreach (['appId', 'appSecret', 'messengerAppId', 'messengerAppSecret', 'whatsappAppId', 'whatsappAppSecret', 'messengerConfigId', 'whatsappConfigId', 'instagramConfigId', 'verifyToken', 'graphVersion'] as $field) {
+                 $submitted = trim((string) ($value[$field] ?? ''));
+                 if ($submitted !== '') $value[$field] = $submitted;
+                 elseif (isset($previous[$field])) $value[$field] = $previous[$field];
+                 else unset($value[$field]);
+             }
+-            foreach (['messengerAppId', 'whatsappAppId', 'messengerConfigId', 'whatsappConfigId'] as $field) {
++            foreach (['appId', 'messengerAppId', 'whatsappAppId', 'messengerConfigId', 'whatsappConfigId', 'instagramConfigId'] as $field) {
+                 if (isset($value[$field]) && preg_match('/^\d{5,32}$/', (string) $value[$field]) !== 1) throw new RuntimeException('Meta App ID and product configuration IDs must be numeric IDs.');
+             }
+             if (isset($value['verifyToken']) && strlen((string) $value['verifyToken']) > 255) throw new RuntimeException('Webhook verify token is too long.');
+diff --git a/backend/src/WhatsAppApi.php b/backend/src/WhatsAppApi.php
+index b18754c7f..95c866b27 100644
+--- a/backend/src/WhatsAppApi.php
++++ b/backend/src/WhatsAppApi.php
+@@ -62,7 +62,7 @@ final class WhatsAppApi extends BaseService
+         ];
+ 
+         $this->upsertSettings($updates);
+-        return $this->settingsResponse($this->settingsRow(), true);
++        return $this->settingsResponse($this->settingsRow());
+     }
+ 
+     public function fetchWhatsAppPushSettings(array $params = []): array
+@@ -885,9 +885,7 @@ final class WhatsAppApi extends BaseService
+             'webhook_url' => $this->config->get('WHATSAPP_WEBHOOK_URL'),
+             'graph_version' => $this->config->get('WHATSAPP_GRAPH_VERSION'),
+         ];
+-        if ($row === null) {
+-            return array_filter($envValues, static fn($value): bool => $value !== null && trim((string) $value) !== '') === [] ? null : $envValues;
+-        }
++        $row ??= [];
+         foreach ($envValues as $key => $value) {
+             if ($value === null || trim((string) $value) === '') continue;
+             if (in_array($key, ['embedded_signup_app_id', 'embedded_signup_config_id', 'verify_token', 'app_secret', 'webhook_url', 'graph_version'], true)
+@@ -904,12 +902,18 @@ final class WhatsAppApi extends BaseService
+                 'verifyToken' => 'verify_token',
+                 'graphVersion' => 'graph_version',
+             ] as $source => $column) {
+-                if ($source === 'whatsappAppId' && trim((string) ($shared[$source] ?? '')) === '') $source = 'appId';
+-                if ($source === 'whatsappAppSecret' && trim((string) ($shared[$source] ?? '')) === '') $source = 'appSecret';
++                if ($source === 'whatsappAppId' && trim((string) ($shared[$source] ?? '')) === '') {
++                    $row[$column] = trim((string) ($shared['appId'] ?? $shared['messengerAppId'] ?? ''));
++                    if (trim((string) $row[$column]) !== '') continue;
++                }
++                if ($source === 'whatsappAppSecret' && trim((string) ($shared[$source] ?? '')) === '') {
++                    $row[$column] = trim((string) ($shared['appSecret'] ?? $shared['messengerAppSecret'] ?? ''));
++                    if (trim((string) $row[$column]) !== '') continue;
++                }
+                 if (trim((string) ($shared[$source] ?? '')) !== '') $row[$column] = $shared[$source];
+             }
+         }
+-        return $row;
++        return $row === [] ? null : $row;
+     }
+ 
+     /** @return array<string, mixed> */
+@@ -938,8 +942,8 @@ final class WhatsAppApi extends BaseService
+             'accessToken' => '',
+             'phoneNumberId' => (string) ($row['phone_number_id'] ?? ''),
+             'businessAccountId' => (string) ($row['business_account_id'] ?? ''),
+-            'verifyToken' => $includeSecrets && !$centralMetaConfig ? $verifyToken : '',
+-            'appSecret' => $includeSecrets && !$centralMetaConfig ? $appSecret : '',
++            'verifyToken' => '',
++            'appSecret' => '',
+             'hasAccessToken' => trim((string) ($row['access_token'] ?? '')) !== '',
+             'hasAppSecret' => $appSecret !== '',
+             'hasVerifyToken' => $verifyToken !== '',
+diff --git a/components/MessengerSettingsPanel.tsx b/components/MessengerSettingsPanel.tsx
+index d2795195c..1f5dc8e79 100644
+--- a/components/MessengerSettingsPanel.tsx
++++ b/components/MessengerSettingsPanel.tsx
+@@ -42,7 +42,7 @@ const messengerOAuthRedirectUri = (() => {
+   return `https://${rootDomain}/`;
+ })();
+ 
+-const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connectionOnly = false }) => {
++const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean; channel?: 'messenger' | 'instagram' }> = ({ connectionOnly = false, channel = 'messenger' }) => {
+   const toast = useToastNotifications();
+   const { data, isPending, error } = useMessengerSettings(true);
+   const { data: profileData, isPending: profilePending } = useMessengerProfile(true);
+@@ -93,9 +93,10 @@ const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connec
+   const handleSubscribe = async () => {
+     const toastId = toast.loading('Turning on Page message delivery...');
+     try {
+-      const result = await subscribePage.mutateAsync();
++      const result = await subscribePage.mutateAsync({ channel });
+       console.log('[Messenger] Subscribe result:', result);
+-      toast.update(toastId, result.subscribed ? 'Page message delivery is active.' : 'Page messages could not be turned on. Check the saved details and try again.', result.subscribed ? 'success' : 'error');
++      const subscribed = channel === 'instagram' ? result.instagramSubscribed : result.subscribed;
++      toast.update(toastId, subscribed ? `${channel === 'instagram' ? 'Instagram' : 'Page'} message delivery is active.` : `${channel === 'instagram' ? 'Instagram' : 'Page'} messages could not be turned on. Check the saved details and try again.`, subscribed ? 'success' : 'error');
+     } catch (subscribeError) {
+       console.error('[Messenger] Subscribe failed:', subscribeError);
+       toast.update(toastId, subscribeError instanceof Error ? subscribeError.message : 'Could not turn on Page messages. Check the saved details and try again.', 'error');
+@@ -121,7 +122,8 @@ const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connec
+   const connectWithMeta = async () => {
+     setLoginError('');
+     setConnectionWarning('');
+-    if (!settings.loginAppId || !settings.loginConfigId) { setLoginError('Messenger Login for Business is not configured by the platform administrator.'); return; }
++    const configId = channel === 'instagram' ? settings.instagramLoginConfigId : settings.loginConfigId;
++    if (!settings.loginAppId || !configId) { setLoginError(`${channel === 'instagram' ? 'Instagram' : 'Messenger'} Login for Business is not configured by the platform administrator.`); return; }
+     try {
+       const sdk = await new Promise<any>((resolve, reject) => {
+         if ((window as any).FB) { resolve((window as any).FB); return; }
+@@ -137,29 +139,36 @@ const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connec
+       sdk.login((response: any) => {
+         const code = String(response?.authResponse?.code || '');
+         if (!code) { setLoginError('Meta login was cancelled or did not return an authorization code.'); return; }
+-        void completeBusinessLogin.mutateAsync({ code }).then((connected) => {
++        void completeBusinessLogin.mutateAsync({ code, channel }).then((connected) => {
+           setSettings(connected);
+           setConnectionWarning([connected.connectionWarning, connected.instagramWarning].filter(Boolean).join(' '));
+         }).catch((err) => {
+-          setLoginError(err instanceof Error ? err.message : 'Could not connect the Facebook Page.');
++          setLoginError(err instanceof Error ? err.message : `Could not connect the ${channel === 'instagram' ? 'Instagram account' : 'Facebook Page'}.`);
+         });
+-      }, { config_id: settings.loginConfigId, response_type: 'code', override_default_response_type: true, fallback_redirect_uri: messengerOAuthRedirectUri, scope: 'pages_show_list,pages_messaging,pages_manage_metadata,pages_read_engagement,instagram_basic,instagram_manage_messages' });
++      }, { config_id: configId, response_type: 'code', override_default_response_type: true, fallback_redirect_uri: messengerOAuthRedirectUri, scope: channel === 'instagram' ? 'pages_show_list,pages_manage_metadata,instagram_basic,instagram_manage_messages' : 'pages_show_list,pages_messaging,pages_manage_metadata,pages_read_engagement' });
+     } catch (err) { setLoginError(err instanceof Error ? err.message : 'Could not start Meta login.'); }
+   };
+ 
+   if (isPending) return <div className="py-16 text-center text-sm font-medium text-gray-500">Loading Messenger settings...</div>;
+   if (error) return <div className="rounded-2xl border border-red-100 bg-red-50 p-5 text-sm font-semibold text-red-700">{error.message}</div>;
+ 
+-  if (connectionOnly) return <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+-    <div className="flex items-start gap-4"><div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-blue-600 text-white"><Facebook size={21} /></div><div className="min-w-0 flex-1"><h3 className="text-base font-black text-slate-900">Meta inbox channels</h3><p className="mt-1 text-sm text-slate-500">Connect a Facebook Page. Any linked Instagram professional account can use the same connection.</p></div><span className={`rounded-full px-3 py-1 text-xs font-bold ${settings.configured ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{settings.configured ? 'Connected' : 'Not connected'}</span></div>
+-    {settings.configured && <div className="mt-4 space-y-2 rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800"><p>{settings.pageName || `Page ${settings.pageId}`} · {settings.subscribed ? 'Messenger active' : 'Messenger delivery setup incomplete'}</p>{settings.instagramLinked && <p>Instagram{settings.instagramUsername ? ` @${settings.instagramUsername}` : ''} · {settings.instagramSubscribed ? 'Messages active' : 'Delivery setup incomplete'}</p>}</div>}
++  if (connectionOnly) {
++    const instagramMode = channel === 'instagram';
++    const connected = instagramMode ? Boolean(settings.instagramLinked) : settings.configured;
++    return <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
++    <div className="flex items-start gap-4"><div className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-white ${instagramMode ? 'bg-gradient-to-br from-fuchsia-500 to-orange-400' : 'bg-blue-600'}`}>{instagramMode ? <img src="/channel-icons/instagram.png" alt="" className="h-7 w-7 rounded-lg object-cover" /> : <Facebook size={21} />}</div><div className="min-w-0 flex-1"><h3 className="text-base font-black text-slate-900">{instagramMode ? 'Instagram messages' : 'Facebook Messenger'}</h3><p className="mt-1 text-sm text-slate-500">{instagramMode ? 'Connect an Instagram professional account with its own Meta Login for Business configuration.' : 'Connect a Facebook Page to the shared Messenger inbox.'}</p></div><span className={`rounded-full px-3 py-1 text-xs font-bold ${connected ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{connected ? 'Connected' : 'Not connected'}</span></div>
++    {instagramMode && settings.instagramLinked && <div className="mt-4 rounded-xl bg-fuchsia-50 px-4 py-3 text-sm font-semibold text-fuchsia-800">Instagram{settings.instagramUsername ? ` @${settings.instagramUsername}` : ''} · {settings.instagramSubscribed ? 'Messages active' : 'Delivery setup incomplete'}</div>}
++    {!instagramMode && settings.configured && <div className="mt-4 rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800"><p>{settings.pageName || `Page ${settings.pageId}`} · {settings.subscribed ? 'Messenger active' : 'Messenger delivery setup incomplete'}</p></div>}
+     {loginError && <p role="alert" className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{loginError}</p>}
+     {connectionWarning && <p role="status" className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">{connectionWarning}</p>}
+     <div className="mt-4 flex flex-wrap gap-3">
+-      {settings.configured && (!settings.subscribed || Boolean(settings.instagramLinked && !settings.instagramSubscribed)) && <Button type="button" onClick={handleSubscribe} loading={subscribePage.isPending}>Retry message setup</Button>}
+-      {settings.configured ? <button type="button" onClick={() => { if (window.confirm('Disconnect this Facebook Page and linked Instagram account from MamePilot?')) disconnectAccount.mutate(); }} disabled={disconnectAccount.isPending} className="rounded-xl border border-red-200 px-4 py-2.5 text-sm font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">{disconnectAccount.isPending ? 'Disconnecting…' : 'Disconnect'}</button> : <Button type="button" onClick={() => void connectWithMeta()} loading={completeBusinessLogin.isPending} disabled={!settings.loginAppId || !settings.loginConfigId}><Facebook size={16} /> Connect Meta inbox</Button>}
++      {connected && (instagramMode ? !settings.instagramSubscribed : !settings.subscribed) && <Button type="button" onClick={handleSubscribe} loading={subscribePage.isPending}>Retry message setup</Button>}
++      {connected
++        ? <button type="button" onClick={() => { const name = instagramMode ? 'Instagram account' : 'Facebook Page'; if (window.confirm(`Disconnect this ${name} from MamePilot?`)) disconnectAccount.mutate({ channel }); }} disabled={disconnectAccount.isPending} className="rounded-xl border border-red-200 px-4 py-2.5 text-sm font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">{disconnectAccount.isPending ? 'Disconnecting…' : 'Disconnect'}</button>
++        : <Button type="button" onClick={() => void connectWithMeta()} loading={completeBusinessLogin.isPending} disabled={!settings.loginAppId || !(instagramMode ? settings.instagramLoginConfigId : settings.loginConfigId)}>{instagramMode ? 'Connect Instagram' : 'Connect Messenger'}</Button>}
+     </div>
+   </section>;
++  }
+ 
+   return (
+     <div className="space-y-8 animate-in fade-in duration-300">
+diff --git a/components/MetaConnectionsSettingsPanel.tsx b/components/MetaConnectionsSettingsPanel.tsx
+index fea11c3bb..1b75e38fd 100644
+--- a/components/MetaConnectionsSettingsPanel.tsx
++++ b/components/MetaConnectionsSettingsPanel.tsx
+@@ -9,10 +9,11 @@ const MetaConnectionsSettingsPanel: React.FC = () => {
+     <header className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+       <p className="text-xs font-bold uppercase tracking-[.16em] text-indigo-600">Channels</p>
+       <h2 className="mt-1 text-xl font-black tracking-tight text-slate-900">Meta connections</h2>
+-      <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Connect the Facebook Page and WhatsApp Business account that this tenant is authorized to use. Meta handles account consent in its own secure login window.</p>
++      <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">Connect each authorized Meta channel separately. Meta handles account consent in its own secure login window.</p>
+     </header>
+     <div className="grid gap-5 lg:grid-cols-2">
+       {hasCapability('shared_inbox') && <MessengerSettingsPanel connectionOnly />}
++      {hasCapability('shared_inbox') && <MessengerSettingsPanel connectionOnly channel="instagram" />}
+       {hasCapability('shared_inbox') && <WhatsAppSettingsPanel connectionOnly />}
+     </div>
+   </div>;
+diff --git a/pages/Inbox.tsx b/pages/Inbox.tsx
+index 487f0a66c..f983f83d3 100644
+--- a/pages/Inbox.tsx
++++ b/pages/Inbox.tsx
+@@ -704,7 +704,7 @@ const Inbox: React.FC = () => {
+   const inboxFilter = handoffOnly ? 'handoff' : unreadOnly ? 'unread' : 'all';
+   const messengerChannel = channelFilter === 'all' ? 'all' : channelFilter === 'instagram' ? 'instagram' : 'messenger';
+   const messengerQuery = useMessengerContacts({ search, filter: inboxFilter, channel: messengerChannel, page: 1, pageSize: PAGE_SIZE }, canMessenger && channelFilter !== 'whatsapp');
+-  const canInstagram = canMessenger && Boolean(messengerQuery.data?.instagramLinked);
++  const canInstagram = canMessenger;
+   const whatsappQuery = useWhatsAppContacts({ search, filter: inboxFilter, page: 1, pageSize: PAGE_SIZE }, canWhatsApp && (channelFilter === 'all' || channelFilter === 'whatsapp'));
+   const messengerMessages = useMessengerMessages(isMetaChannel(selected?.channel) ? selected.contact.id : null, isMetaChannel(selected?.channel));
+   const whatsappMessages = useWhatsAppMessages(selected?.channel === 'whatsapp' ? selected.contact.id : null, selected?.channel === 'whatsapp');
+diff --git a/pages/SuperAdmin.tsx b/pages/SuperAdmin.tsx
+index e634683b6..b991433fd 100644
+--- a/pages/SuperAdmin.tsx
++++ b/pages/SuperAdmin.tsx
+@@ -523,7 +523,12 @@ function SharedPlatformSettingsPanel() {
+       setLlmSettings((response.settings?.llmSettings || {}) as unknown as LlmSettings);
+       const savedAgents = ((response.settings?.customerHandlingAgents as { agents?: Record<string, Record<string, unknown>> } | undefined)?.agents) || {};
+       setSharedAgents(savedAgents.primary_conversation_agent ? { primary_conversation_agent: savedAgents.primary_conversation_agent } : {});
+-      setValues((key === 'llms' ? response.settings?.llmSettings : key === 'tools' ? response.settings?.customerHandlingTools : response.settings?.[key]) || {});
++      const loadedValues = (key === 'llms' ? response.settings?.llmSettings : key === 'tools' ? response.settings?.customerHandlingTools : response.settings?.[key]) || {};
++      if (key === 'metaMessaging') {
++        loadedValues.appId ||= loadedValues.messengerAppId || loadedValues.whatsappAppId || '';
++        loadedValues.hasAppSecret ||= loadedValues.hasMessengerAppSecret || loadedValues.hasWhatsappAppSecret || Boolean(loadedValues.appSecret);
++      }
++      setValues(loadedValues);
+       setLoadedKey(key);
+     } catch (err) {
+       if (requestId !== loadRequestRef.current) return;
+@@ -550,7 +555,7 @@ function SharedPlatformSettingsPanel() {
+       const settingKey = key === 'llms' ? 'llmSettings' : key;
+       const response = await platformAction<{ value?: Record<string, unknown> }>('savePlatformSharedSetting', { key: settingKey, value: values });
+       if (response.value) setValues(response.value);
+-      if (key === 'metaMessaging') setValues((current) => ({ ...current, messengerAppSecret: '', whatsappAppSecret: '', hasMessengerAppSecret: Boolean(current.messengerAppSecret || current.hasMessengerAppSecret), hasWhatsappAppSecret: Boolean(current.whatsappAppSecret || current.hasWhatsappAppSecret), hasVerifyToken: Boolean(current.verifyToken || current.hasVerifyToken) }));
++      if (key === 'metaMessaging') setValues((current) => ({ ...current, appSecret: '', messengerAppSecret: '', whatsappAppSecret: '', hasAppSecret: Boolean(current.appSecret || current.hasAppSecret || current.hasMessengerAppSecret || current.hasWhatsappAppSecret), hasMessengerAppSecret: Boolean(current.messengerAppSecret || current.hasMessengerAppSecret), hasWhatsappAppSecret: Boolean(current.whatsappAppSecret || current.hasWhatsappAppSecret), hasVerifyToken: Boolean(current.verifyToken || current.hasVerifyToken) }));
+       setMessage(`${labels[key]} saved. All tenants will use this configuration.`);
+     } catch (err) { setError(err instanceof Error ? err.message : 'Unable to save shared settings.'); }
+     finally { setBusy(false); }
+@@ -604,7 +609,7 @@ function SharedPlatformSettingsPanel() {
+         onMessage={(text) => { setMessage(text); setError(''); }}
+         onError={(text) => { setError(text); setMessage(''); }}
+       /> </div> : error ? <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"><span>{error}</span><button type="button" onClick={() => void load()} className="rounded-lg border border-rose-300 px-3 py-2 font-semibold hover:bg-rose-100">Retry</button></div> : <p role="status" className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600">Loading shared tool settings…</p>)}
+-      {key === 'metaMessaging' && <div className="space-y-5"><div><h3 className="text-xl font-black text-gray-900">Meta messaging apps</h3><p className="mt-1 text-sm text-gray-500">Use separate Meta apps for Messenger and WhatsApp. Each app ID, secret and login configuration belongs to its matching product. App secrets are encrypted at rest. The webhook verify token is shown so you can reuse the same value in Meta.</p></div><section className="rounded-xl border border-slate-200 p-4"><h4 className="mb-3 font-bold text-slate-800">Messenger app</h4><div className="grid gap-5 md:grid-cols-2">{input('messengerAppId', 'Messenger Meta App ID')}{input('messengerAppSecret', 'Messenger Meta App Secret', 'password', values.hasMessengerAppSecret ? 'Saved. Leave blank to keep current secret.' : 'Enter the Messenger app secret')}{input('messengerConfigId', 'Messenger Login for Business configuration ID')}</div></section><section className="rounded-xl border border-slate-200 p-4"><h4 className="mb-3 font-bold text-slate-800">WhatsApp app</h4><div className="grid gap-5 md:grid-cols-2">{input('whatsappAppId', 'WhatsApp Meta App ID')}{input('whatsappAppSecret', 'WhatsApp Meta App Secret', 'password', values.hasWhatsappAppSecret ? 'Saved. Leave blank to keep current secret.' : 'Enter the WhatsApp app secret')}{input('whatsappConfigId', 'WhatsApp Embedded Signup v4 configuration ID')}</div></section><div className="grid gap-5 md:grid-cols-2">{input('verifyToken', 'Webhook verify token', 'text', values.hasVerifyToken ? 'Saved. You can reuse or replace this token.' : 'Create a secure random token')}{input('graphVersion', 'Graph API version', 'text', 'v27.0')}</div><p className="text-xs leading-5 text-slate-500">Set the Messenger app webhook to this platform’s Messenger callback and the WhatsApp app webhook to its WhatsApp callback. Both use the verify token above; signatures are checked with each app’s own secret.</p></div>}
++      {key === 'metaMessaging' && <div className="space-y-5"><div><h3 className="text-xl font-black text-gray-900">Combined Meta developer app</h3><p className="mt-1 text-sm text-gray-500">Messenger, Instagram, and WhatsApp share this app ID and app secret. Each channel keeps its own Login for Business configuration ID. The app secret is encrypted at rest.</p></div><section className="rounded-xl border border-slate-200 p-4"><h4 className="mb-3 font-bold text-slate-800">Shared app credentials</h4><div className="grid gap-5 md:grid-cols-2">{input('appId', 'Meta App ID')}{input('appSecret', 'Meta App Secret', 'password', values.hasAppSecret ? 'Saved. Leave blank to keep current secret.' : 'Enter the combined Meta app secret')}</div></section><section className="rounded-xl border border-slate-200 p-4"><h4 className="mb-3 font-bold text-slate-800">Channel configurations</h4><div className="grid gap-5 md:grid-cols-2">{input('messengerConfigId', 'Messenger Login for Business configuration ID')}{input('instagramConfigId', 'Instagram Login for Business configuration ID')}{input('whatsappConfigId', 'WhatsApp Embedded Signup v4 configuration ID')}</div></section><div className="grid gap-5 md:grid-cols-2">{input('verifyToken', 'Webhook verify token', 'text', values.hasVerifyToken ? 'Saved. You can reuse or replace this token.' : 'Create a secure random token')}{input('graphVersion', 'Graph API version', 'text', 'v27.0')}</div><p className="text-xs leading-5 text-slate-500">Configure Messenger/Instagram and WhatsApp webhook subscriptions with their channel callback URLs. Both use this verify token and shared app secret.</p></div>}
+       {key === 'maintenance' && <div className="space-y-5"><div><h3 className="text-xl font-black text-gray-900">Maintenance Mode</h3><p className="mt-1 text-sm text-gray-500">Control the maintenance page across every tenant.</p></div><label className="flex items-center gap-3 rounded-xl border border-gray-200 p-4 text-sm font-bold text-gray-700"><input type="checkbox" checked={Boolean(values.maintenanceEnabled)} onChange={(event) => setField('maintenanceEnabled', event.target.checked)} className="h-4 w-4 rounded" />Enable maintenance mode for all tenants</label><div className="grid gap-5 md:grid-cols-2"><div className="space-y-3"><span className="block text-xs font-semibold text-slate-600">Maintenance image</span><div className="flex items-center gap-4"><div className="grid h-24 w-32 shrink-0 place-items-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50">{values.imageUrl ? <img src={String(values.imageUrl)} alt="Maintenance page preview" className="h-full w-full object-cover" /> : <span className="px-2 text-center text-xs text-slate-400">No image selected</span>}</div><div><label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">{compressingImage ? 'Processing…' : values.imageUrl ? 'Change image' : 'Upload image'}<input type="file" accept="image/*" className="hidden" disabled={compressingImage} onChange={(event) => void handleMaintenanceImageUpload(event)} /></label><p className="mt-2 text-xs text-slate-500">{String(values.imageName || (values.imageUrl ? 'Current maintenance image' : 'Choose an image to upload'))}</p></div></div></div>{input('endsAt', 'End time', 'datetime-local')}{input('caption', 'Caption')}{input('subtitle', 'Subtitle')}</div><label className="block space-y-2"><span className="text-xs font-black uppercase tracking-widest text-gray-400">Explanation</span><textarea rows={4} value={String(values.explanation ?? '')} onChange={(event) => setField('explanation', event.target.value)} className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-[var(--primary-color,#0f2f57)]" /></label></div>}
+       {key === 'paymentGateway' && <div className="space-y-5"><div><h3 className="text-xl font-black text-gray-900">PipraPay Gateway</h3><p className="mt-1 text-sm text-gray-500">Configure the payment gateway shared by all tenant domains. Webhook and return URLs are assigned automatically for each tenant.</p></div><div className="grid gap-5 md:grid-cols-2">{input('piprapayBaseUrl', 'PipraPay Base URL', 'url', 'https://checkout.my-domain.com')}{input('piprapayApiKey', 'PipraPay API Key', 'password')}{input('piprapayMerchantId', 'PipraPay Merchant ID')}{input('piprapayIpnSecret', 'PipraPay IPN Secret', 'password')}</div></div>}
+       {key === 'fraudChecker' && <div className="space-y-5"><div><h3 className="text-xl font-black text-gray-900">Fraud Checker</h3><p className="mt-1 text-sm text-gray-500">Choose the shared fraud checker and configure its credentials.</p></div><div className="grid gap-3 md:grid-cols-2">{(['bdcourier', 'fraudspy'] as const).map((provider) => <label key={provider} className={`flex cursor-pointer items-center gap-3 rounded-xl border p-4 transition ${values.provider === provider ? 'border-[var(--primary-color,#0f2f57)] bg-blue-50/40 ring-1 ring-[var(--primary-color,#0f2f57)]' : 'border-gray-200 hover:border-gray-300'}`}><input type="radio" name="shared-fraud-provider" checked={values.provider === provider} onChange={() => setField('provider', provider)} /><span><b className="block text-sm text-gray-900">{provider === 'bdcourier' ? 'BDCourier' : 'FraudSpy'}</b><span className="text-xs text-gray-500">{provider === 'bdcourier' ? 'api.bdcourier.com' : 'FraudSpy API'}</span></span></label>)}</div><div className="grid gap-5 md:grid-cols-2">{input('apiKey', 'BDCourier API Key', 'password')}{input('fraudspyApiKey', 'FraudSpy API Key', 'password')}</div></div>}
+diff --git a/src/services/supabaseQueries.ts b/src/services/supabaseQueries.ts
+index d5f69b064..30cca83ea 100644
+--- a/src/services/supabaseQueries.ts
++++ b/src/services/supabaseQueries.ts
+@@ -523,7 +523,7 @@ export async function updateMessengerSettings(updates: Partial<MessengerSettings
+ export async function fetchMessengerPushSettings(endpoint = ''): Promise<{ supported: boolean; vapidPublicKey: string; enabled: boolean }> { return call('fetchMessengerPushSettings', { endpoint }); }
+ export async function updateMessengerPushPreference(subscription: PushSubscriptionJSON, enabled: boolean): Promise<{ supported: boolean; vapidPublicKey: string; enabled: boolean }> { return call('updateMessengerPushPreference', { subscription, enabled }); }
+ export async function testMessengerConnection(): Promise<{ ok: boolean; pageId: string; pageName: string; pageUsername: string; pagePictureUrl: string; subscribed: boolean; subscribedFields: string[]; warning?: string | null }> { return call<any>('testMessengerConnection', {}, { timeoutMs: 60000 }); }
+-export async function subscribeMessengerPage(): Promise<{ ok: boolean; subscribed: boolean; subscribedFields: string[]; instagramSubscribed: boolean }> { return call<any>('subscribeMessengerPage', {}, { timeoutMs: 60000 }); }
++export async function subscribeMessengerPage(payload?: { channel?: 'messenger' | 'instagram' }): Promise<{ ok: boolean; subscribed: boolean; subscribedFields: string[]; instagramSubscribed: boolean }> { return call<any>('subscribeMessengerPage', payload || {}, { timeoutMs: 60000 }); }
+ export async function fetchMessengerProfile(): Promise<MessengerProfileSettings> { return call<MessengerProfileSettings>('fetchMessengerProfile'); }
+ export async function updateMessengerProfile(updates: MessengerProfileSettings): Promise<MessengerProfileSettings> { return call<MessengerProfileSettings>('updateMessengerProfile', updates, { timeoutMs: 60000 }); }
+ export async function fetchMessengerContacts(params?: { search?: string; filter?: 'all' | 'unread' | 'handoff'; channel?: 'all' | 'messenger' | 'instagram'; page?: number; pageSize?: number }, options?: ApiActionOptions): Promise<{ data: MessengerContact[]; count: number; configured: boolean; instagramLinked: boolean }> { return call<any>('fetchMessengerContacts', params || {}, options); }
+@@ -537,8 +537,8 @@ export async function sendMessengerMediaMessage(payload: { contactId: string; da
+ export async function sendMessengerQuickReplies(payload: { contactId: string; text: string; options: Array<{ title: string }>; replyToMid?: string }): Promise<MessengerMessage> { return call<MessengerMessage>('sendMessengerQuickReplies', payload, { timeoutMs: 60000 }); }
+ export async function sendMessengerCard(payload: { contactId: string; title: string; subtitle?: string; imageUrl?: string; buttons?: Array<{ type: 'web_url' | 'postback'; title: string; value: string }>; replyToMid?: string }): Promise<MessengerMessage> { return call<MessengerMessage>('sendMessengerCard', payload, { timeoutMs: 60000 }); }
+ export async function sendMessengerReaction(payload: { contactId: string; messageId: string; reaction: string }): Promise<MessengerMessage> { return call<MessengerMessage>('sendMessengerReaction', payload, { timeoutMs: 60000 }); }
+-export async function completeMessengerBusinessLogin(payload: { code: string }): Promise<MessengerSettings> { return call<MessengerSettings>('completeMessengerBusinessLogin', payload, { timeoutMs: 120000 }); }
+-export async function disconnectMessengerAccount(): Promise<MessengerSettings> { return call<MessengerSettings>('disconnectMessengerAccount'); }
++export async function completeMessengerBusinessLogin(payload: { code: string; channel?: 'messenger' | 'instagram' }): Promise<MessengerSettings> { return call<MessengerSettings>('completeMessengerBusinessLogin', payload, { timeoutMs: 120000 }); }
++export async function disconnectMessengerAccount(payload?: { channel?: 'messenger' | 'instagram' }): Promise<MessengerSettings> { return call<MessengerSettings>('disconnectMessengerAccount', payload || {}); }
+ export async function fetchWooCommerceStores(): Promise<WooCommerceStore[]> { return call<WooCommerceStore[]>('fetchWooCommerceStores'); }
+ export async function saveWooCommerceStore(payload: Partial<WooCommerceStore>): Promise<WooCommerceStore> { return call<WooCommerceStore>('saveWooCommerceStore', payload); }
+ export async function deleteWooCommerceStore(id: string): Promise<{ success: boolean; warning?: string | null }> { return call<{ success: boolean; warning?: string | null }>('deleteWooCommerceStore', { id }); }
+diff --git a/tests/instagram-inbox-channel.test.php b/tests/instagram-inbox-channel.test.php
+index ad58a92e9..fd6cc5e8f 100644
+--- a/tests/instagram-inbox-channel.test.php
++++ b/tests/instagram-inbox-channel.test.php
+@@ -26,6 +26,16 @@ $messenger->fetchMessengerContacts(['page' => 1, 'pageSize' => 1, 'search' => '_
+ $reflection = new ReflectionClass($messenger);
+ $findOrCreate = $reflection->getMethod('findOrCreateContact');
+ $findOrCreate->setAccessible(true);
++$settingsForChannel = $reflection->getMethod('settingsForChannel');
++$settingsForChannel->setAccessible(true);
++$separateTokens = [
++    'page_access_token' => 'messenger-page-token',
++    'instagram_access_token' => 'instagram-page-token',
++];
++$instagramSettings = $settingsForChannel->invoke($messenger, $separateTokens, 'instagram');
++$messengerSettings = $settingsForChannel->invoke($messenger, $separateTokens, 'messenger');
++instagramInboxAssert(($instagramSettings['page_access_token'] ?? '') === 'instagram-page-token', 'Instagram requests did not use the Instagram connection token.');
++instagramInboxAssert(($messengerSettings['page_access_token'] ?? '') === 'messenger-page-token', 'Connecting Instagram changed the Messenger request token.');
+ $pdo = $database->connect();
+ $pdo->beginTransaction();
+ try {
+diff --git a/types.ts b/types.ts
+index ba4021bba..9b7a50bee 100644
+--- a/types.ts
++++ b/types.ts
+@@ -2106,6 +2106,7 @@ export interface MessengerSettings {
+   graphVersion: string;
+   loginAppId?: string;
+   loginConfigId?: string;
++  instagramLoginConfigId?: string;
+   instagramBusinessAccountId?: string;
+   instagramUsername?: string;
+   instagramLinked?: boolean;
+d i f f   - - g i t   a / m i g r a t i o n s / 2 0 2 6 - 1 2 - 2 9 _ i n s t a g r a m _ i n d e p e n d e n t _ c o n n e c t i o n . s q l   b / m i g r a t i o n s / 2 0 2 6 - 1 2 - 2 9 _ i n s t a g r a m _ i n d e p e n d e n t _ c o n n e c t i o n . s q l  
+ n e w   f i l e   m o d e   1 0 0 6 4 4  
+ i n d e x   0 0 0 0 0 0 0 0 0 . . d c b 2 3 8 5 7 6  
+ - - -   / d e v / n u l l  
+ + + +   b / m i g r a t i o n s / 2 0 2 6 - 1 2 - 2 9 _ i n s t a g r a m _ i n d e p e n d e n t _ c o n n e c t i o n . s q l  
+ @ @   - 0 , 0   + 1 , 4   @ @  
+ + - -   K e e p   t h e   I n s t a g r a m   P a g e   t o k e n   s e p a r a t e   f r o m   t h e   M e s s e n g e r   P a g e   t o k e n   s o  
+ + - -   e a c h   c h a n n e l   c a n   b e   c o n n e c t e d   a n d   d i s c o n n e c t e d   i n d e p e n d e n t l y .  
+ + A L T E R   T A B L E   m e s s e n g e r _ s e t t i n g s  
+ +     A D D   C O L U M N   I F   N O T   E X I S T S   i n s t a g r a m _ a c c e s s _ t o k e n   T E X T   N U L L   A F T E R   i n s t a g r a m _ b u s i n e s s _ a c c o u n t _ i d ;  
+ 

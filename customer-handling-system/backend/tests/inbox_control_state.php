@@ -79,19 +79,19 @@ $invoke = static function (Request $req): TestResponse {
 
 Database::$results = [
     ['id' => 'customer-a'],
-    ['id' => 'conversation-a', 'handoff' => 1],
+    ['id' => 'conversation-a', 'handoff' => 1, 'status' => 'needs_human'],
 ];
 Database::$queries = [];
 $response = $invoke(new Request(['channel' => 'messenger', 'externalContactId' => 'psid-a']));
 $check($response->status === 200, 'Existing conversation state should return HTTP 200.');
-$check($response->payload === ['conversationId' => 'conversation-a', 'handoff' => true], 'Existing handoff state should include its conversation ID and handoff flag.');
+$check($response->payload === ['conversationId' => 'conversation-a', 'handoff' => true, 'status' => 'needs_human'], 'Existing control state should include its conversation ID, handoff flag, and status.');
 $check(Database::$queries[0]['params'] === ['t' => 'tenant-a', 'e' => 'fb_psid-a'], 'Customer lookup must be tenant-scoped and channel-prefixed.');
 $check(Database::$queries[1]['params'] === ['t' => 'tenant-a', 'c' => 'customer-a', 'ch' => 'messenger'], 'Conversation lookup must be tenant-, customer-, and channel-scoped.');
 
 Database::$results = [null];
 Database::$queries = [];
 $response = $invoke(new Request(['channel' => 'whatsapp', 'externalContactId' => 'waid-a']));
-$check($response->payload === ['conversationId' => null, 'handoff' => false], 'Unknown customers should return an empty control state.');
+$check($response->payload === ['conversationId' => null, 'handoff' => false, 'status' => null], 'Unknown customers should return an empty control state.');
 $check(count(Database::$queries) === 1, 'Unknown customers should not query conversations.');
 
 Database::$results = [];

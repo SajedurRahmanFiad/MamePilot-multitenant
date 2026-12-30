@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, AudioLines, Bot, FileText, Heart, ImagePlus, Info, Loader2, MessageCircle, Paperclip, Pause, Phone, Play, RefreshCw, Reply, Search, Send, StopCircle, Trash2, UserRound, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { AlertCircle, ArrowLeft, AudioLines, CheckCircle2, FileText, Heart, ImagePlus, Info, Loader2, MessageCircle, Paperclip, Pause, Phone, Play, RefreshCw, Reply, Search, Send, StopCircle, Trash2, UserRound, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { MessengerContact, MessengerMessage, WhatsAppContact, WhatsAppMessage } from '../types';
 import { theme } from '../theme';
 import { useMessengerContacts, useMessengerMessages, useWhatsAppContacts, useWhatsAppMessages } from '../src/hooks/useQueries';
@@ -64,7 +64,7 @@ async function fetchAgentDebug(channel: Channel, externalContactId: string): Pro
   return { entries: Array.isArray(payload.entries) ? payload.entries : [] };
 }
 
-async function fetchConversationControlState(channel: Channel, externalContactId: string): Promise<{ conversationId: string | null; handoff: boolean }> {
+async function fetchConversationControlState(channel: Channel, externalContactId: string): Promise<{ conversationId: string | null; handoff: boolean; status: string | null }> {
   const token = getAuthToken();
   if (!token || !externalContactId) throw new Error('Conversation control is unavailable.');
   const params = new URLSearchParams({ channel, externalContactId });
@@ -72,22 +72,34 @@ async function fetchConversationControlState(channel: Channel, externalContactId
     headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
   });
   if (!response.ok) throw new Error(`Conversation control state request failed (${response.status}).`);
-  const payload = await response.json() as { conversationId?: string | null; handoff?: boolean };
+  const payload = await response.json() as { conversationId?: string | null; handoff?: boolean; status?: string | null };
   return {
     conversationId: payload.conversationId || null,
     handoff: Boolean(payload.handoff),
+    status: payload.status || null,
   };
 }
 
-async function setConversationAiControl(conversationId: string, action: 'takeover' | 'release'): Promise<void> {
+async function setConversationAiControl(conversationId: string): Promise<void> {
   const token = getAuthToken();
   if (!token || !conversationId) throw new Error('Conversation control is unavailable.');
   const response = await fetch(`/customer-handling/api/inbox/conversations/${encodeURIComponent(conversationId)}/ai-control`, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action: 'takeover' }),
   });
-  if (!response.ok) throw new Error(`Could not ${action === 'takeover' ? 'take over' : 'release'} this conversation (${response.status}).`);
+  if (!response.ok) throw new Error(`Could not take over this conversation (${response.status}).`);
+}
+
+async function resolveConversation(conversationId: string): Promise<void> {
+  const token = getAuthToken();
+  if (!token || !conversationId) throw new Error('Conversation control is unavailable.');
+  const response = await fetch(`/customer-handling/api/inbox/conversations/${encodeURIComponent(conversationId)}/status`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ status: 'resolved' }),
+  });
+  if (!response.ok) throw new Error(`Could not resolve this conversation (${response.status}).`);
 }
 
 async function clearConversationAiContext(conversationId: string): Promise<void> {
@@ -245,7 +257,7 @@ const CustomerInfoPanel: React.FC<{
         {profile?.lastOrderUrl && <a href={profile.lastOrderUrl} target="_blank" rel="noreferrer" className="block rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-100">Open last order</a>}
         <label className="block text-xs font-semibold text-slate-600">Special note<textarea rows={4} value={form.profileSummary} onChange={(event) => editForm({ profileSummary: event.target.value })} placeholder="Important customer preference or note" className="mt-1 w-full resize-y rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-[var(--primary-medium,#3c5a82)] focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2" /></label>
         {profileSaveError && <p className="rounded-lg bg-rose-50 p-2 text-xs text-rose-700">{profileSaveError}</p>}
-        <button type="button" disabled={profileSaving || profileLoading} aria-busy={profileSaving} onClick={saveProfile} className="flex min-h-9 w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed">{profileSaving && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}{profileSaving ? 'Saving profile' : 'Save profile'}</button>
+        <button type="button" disabled={profileSaving || profileLoading} aria-busy={profileSaving} onClick={saveProfile} className="flex min-h-9 w-full items-center justify-center gap-2 rounded-lg bg-[var(--primary-color,#0f2f57)] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--primary-dark,#0c203b)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 disabled:cursor-not-allowed">{profileSaving && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}{profileSaving ? 'Saving profile' : 'Save profile'}</button>
       </section>
       <section className="mt-5 border-t border-slate-200 pt-4">
         <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">Orders</h4>
@@ -498,6 +510,7 @@ const Inbox: React.FC = () => {
   const [debugError, setDebugError] = useState('');
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [handoffActive, setHandoffActive] = useState(false);
+  const [conversationResolved, setConversationResolved] = useState(false);
   const [aiControlLoading, setAiControlLoading] = useState(false);
   const [aiControlError, setAiControlError] = useState('');
   const [clearHistoryLoading, setClearHistoryLoading] = useState(false);
@@ -581,6 +594,7 @@ const Inbox: React.FC = () => {
       setDebugError('');
       setConversationId(null);
       setHandoffActive(false);
+      setConversationResolved(false);
       setCustomerOrders([]);
       return;
     }
@@ -588,6 +602,7 @@ const Inbox: React.FC = () => {
     setDebugError('');
     setConversationId(null);
     setHandoffActive(Boolean(selected.contact.handoff));
+    setConversationResolved(false);
     setAiControlError('');
     setClearHistoryError('');
     setClearHistorySuccess('');
@@ -614,6 +629,7 @@ const Inbox: React.FC = () => {
         if (active && requestVersion === debugLoadVersionRef.current) {
           setConversationId(controlState.conversationId);
           setHandoffActive(controlState.handoff);
+          setConversationResolved(controlState.status === 'resolved');
           setAiControlError('');
         }
       } catch (error) {
@@ -740,13 +756,19 @@ const Inbox: React.FC = () => {
     return () => { cancelled = true; };
   }, [channelFilter, messengerQuery.data?.data, messengerQuery.refetch]);
 
-  const handleAiControl = async (action: 'takeover' | 'release') => {
-    if (!conversationId || aiControlLoading) return;
+  const handleAiControl = async (action: 'takeover' | 'resolve') => {
+    if (!conversationId || aiControlLoading || conversationResolved) return;
     setAiControlLoading(true);
     setAiControlError('');
     try {
-      await setConversationAiControl(conversationId, action);
-      setHandoffActive(action === 'takeover');
+      if (action === 'takeover') {
+        await setConversationAiControl(conversationId);
+        setHandoffActive(true);
+      } else {
+        await resolveConversation(conversationId);
+        setHandoffActive(false);
+        setConversationResolved(true);
+      }
       void queryClient.invalidateQueries({ queryKey: ['messenger', 'contacts'] });
       void queryClient.invalidateQueries({ queryKey: ['whatsapp', 'contacts'] });
     } catch (error) {
@@ -942,9 +964,10 @@ const Inbox: React.FC = () => {
     ? (selected.contact as MessengerContact).username?.trim() || ''
     : '';
   const selectedUsernameLabel = selectedUsername ? (selectedUsername.startsWith('@') ? selectedUsername : `@${selectedUsername}`) : '';
-  const selectedCanReply = selected
+  const channelCanReply = selected
     ? !isMetaChannel(selected.channel) || (selected.contact as MessengerContact).canReply
     : false;
+  const selectedCanReply = Boolean(selected && handoffActive && !conversationResolved && channelCanReply);
   activeConversationKeyRef.current = selected ? `${selected.channel}:${selected.contact.id}` : null;
   const lastOutboundMessage = useMemo(() => [...visibleMessages].reverse().find((message) => message.direction === 'outbound') || null, [visibleMessages]);
   const readReceiptMessageId = useMemo(() => {
@@ -1197,7 +1220,7 @@ const Inbox: React.FC = () => {
   const submitMessage = async () => {
     const text = draft.trim();
     const queued = voicePreview ? [...attachments, voicePreview] : attachments;
-    if (!selected || (!text && queued.length === 0)) return;
+    if (!selected || !selectedCanReply || (!text && queued.length === 0)) return;
     stopTyping();
     setSendError('');
     setDraft('');
@@ -1579,9 +1602,9 @@ const Inbox: React.FC = () => {
                 : (selectedContact as MessengerContact).canReply ? 'Ready to reply' : 'Waiting for customer'}
             </p>
           </div>
-          <button type="button" onClick={() => void handleAiControl(handoffActive ? 'release' : 'takeover')} disabled={!conversationId || aiControlLoading} aria-label={handoffActive ? 'Release to AI' : 'Take over conversation'} title={!conversationId ? 'Conversation is not available for AI control' : handoffActive ? 'Release to AI' : 'Take over conversation'} className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${handoffActive ? 'border-[var(--primary-color,#0f2f57)] bg-[var(--primary-color,#0f2f57)] text-white hover:bg-[var(--primary-dark,#0c203b)]' : `border ${theme.colors.border.secondary} ${theme.colors.warning[50]} ${theme.colors.text.primary} hover:opacity-80`}`}>
-            {aiControlLoading ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : handoffActive ? <Bot size={15} aria-hidden="true" /> : <UserRound size={15} aria-hidden="true" />}
-            <span>{aiControlLoading ? 'Updating…' : handoffActive ? 'Release to AI' : 'Take over'}</span>
+          <button type="button" onClick={() => void handleAiControl(handoffActive ? 'resolve' : 'takeover')} disabled={!conversationId || aiControlLoading || conversationResolved} aria-label={conversationResolved ? 'Conversation resolved' : handoffActive ? 'Mark conversation as resolved' : 'Take over conversation'} title={!conversationId ? 'Conversation is not available for AI control' : conversationResolved ? 'Conversation is resolved' : handoffActive ? 'Mark this conversation as resolved' : 'Take over conversation'} aria-busy={aiControlLoading} className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${handoffActive ? 'border-[var(--primary-color,#0f2f57)] bg-[var(--primary-color,#0f2f57)] text-white hover:bg-[var(--primary-dark,#0c203b)]' : `border ${theme.colors.border.secondary} ${theme.colors.warning[50]} ${theme.colors.text.primary} hover:opacity-80`}`}>
+            {aiControlLoading ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : handoffActive || conversationResolved ? <CheckCircle2 size={15} aria-hidden="true" /> : <UserRound size={15} aria-hidden="true" />}
+            <span>{aiControlLoading ? handoffActive ? 'Resolving…' : 'Taking over…' : handoffActive || conversationResolved ? 'Resolved' : 'Take over'}</span>
           </button>
           <button type="button" onClick={() => setInfoPanelOpen((open) => !open)} aria-label="View customer information" title="View customer information" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary-medium,#3c5a82)]"><Info size={19} /></button>
         </header>
@@ -1643,22 +1666,23 @@ const Inbox: React.FC = () => {
           {readReceiptMessageId === message.id && <div aria-label={`Read by ${selectedContact?.name || 'contact'}`} title={`Read by ${selectedContact?.name || 'contact'}`} className="flex w-full justify-end pr-1"><div className="flex h-5 w-5 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-slate-200 text-[8px] font-bold text-slate-600 shadow">{selectedContact && 'profilePictureUrl' in selectedContact && selectedContact.profilePictureUrl ? <img src={selectedContact.profilePictureUrl} alt="" className="h-full w-full object-cover" /> : initials(selectedContact?.name || '?')}</div></div>}</React.Fragment>;
         })}</div>}</div>
         <footer className="shrink-0 border-t border-slate-200 bg-white px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] sm:px-5">
-          <input ref={fileRef} type="file" multiple className="hidden" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.zip,.txt" onChange={(event) => queueFiles(event.target.files, true)} />
-          <input ref={imageFileRef} type="file" multiple className="hidden" accept="image/*" onChange={(event) => queueFiles(event.target.files, false)} />
+          <input ref={fileRef} type="file" multiple disabled={!selectedCanReply} className="hidden" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.zip,.txt" onChange={(event) => queueFiles(event.target.files, true)} />
+          <input ref={imageFileRef} type="file" multiple disabled={!selectedCanReply} className="hidden" accept="image/*" onChange={(event) => queueFiles(event.target.files, false)} />
+          {selected && !selectedCanReply && <p id="composer-lock-hint" className={`mx-auto mb-2 max-w-3xl text-xs ${theme.colors.text.secondary}`}>{conversationResolved ? 'This conversation is resolved.' : !handoffActive ? 'Take over this conversation to reply.' : 'You can reply after this customer sends a new message.'}</p>}
           {sendError && <div className="mx-auto mb-2 flex max-w-3xl items-center justify-between rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{sendError}<button type="button" onClick={() => setSendError('')} aria-label="Dismiss error"><X size={14} /></button></div>}
           {replyTarget && <div className="mx-auto mb-2 flex max-w-3xl items-center gap-3 rounded-xl bg-slate-100 px-3 py-2"><Reply size={15} className="shrink-0 text-slate-500" /><div className="min-w-0 flex-1 border-l border-slate-300 pl-2.5"><p className="text-[10px] font-bold text-slate-500">Replying to {replyTarget.direction === 'outbound' ? 'yourself' : selectedContact.name}</p><p className="truncate text-xs text-slate-500">{replyTarget.text || ('caption' in replyTarget ? replyTarget.caption : '') || messagePreview(replyTarget)}</p></div><button type="button" onClick={() => setReplyTarget(null)} aria-label="Cancel reply" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-200"><X size={14} /></button></div>}
           {recording && <div className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2"><span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" /><span className="shrink-0 text-xs font-bold text-slate-600">Recording</span><canvas ref={spectrumCanvasRef} width={720} height={48} className="h-12 min-w-0 flex-1 rounded-lg text-[var(--primary-color,#0f2f57)]" aria-label="Live voice message visualizer" /><button type="button" onClick={stopRecording} className="rounded-xl bg-red-50 p-2.5 text-red-600 hover:bg-red-100" aria-label="Stop recording"><StopCircle size={19} /></button></div>}
-          {voicePreview && !recording && <div className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2"><audio ref={voiceAudioRef} src={voicePreview.previewUrl} className="hidden" onLoadedMetadata={(event) => setVoiceDuration(event.currentTarget.duration || 0)} onTimeUpdate={(event) => setVoiceProgress(event.currentTarget.currentTime)} onPlay={() => setVoicePlaying(true)} onPause={() => setVoicePlaying(false)} onEnded={() => { setVoicePlaying(false); setVoiceProgress(0); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = 0; }} /><button type="button" onClick={toggleVoicePlayback} aria-label={voicePlaying ? 'Pause voice message' : 'Play voice message'} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color,#0f2f57)] text-white">{voicePlaying ? <Pause size={18} /> : <Play size={18} />}</button><span className="w-10 shrink-0 text-xs tabular-nums text-slate-500">{clockLabel(voiceProgress)}</span><div className="relative flex h-10 min-w-0 flex-1 items-center"><RecordedAudioVisualizer waveform={voicePreview.waveform} progress={voiceDuration ? voiceProgress / voiceDuration : 0} /><input aria-label="Seek voice message" type="range" min={0} max={voiceDuration || 1} step={0.01} value={voiceProgress} onChange={(event) => { const value = Number(event.target.value); setVoiceProgress(value); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = value; }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></div><span className="w-10 shrink-0 text-right text-xs tabular-nums text-slate-500">{clockLabel(voiceDuration, true)}</span><button type="button" disabled={!selectedCanReply} onClick={() => void submitMessage()} aria-label="Send voice message" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color,#0f2f57)] text-white disabled:opacity-40"><Send size={18} /></button><button type="button" onClick={discardVoicePreview} aria-label="Delete voice message" className="rounded-xl p-2.5 text-slate-500 hover:bg-red-50 hover:text-red-600"><X size={19} /></button></div>}
+          {voicePreview && !recording && <div className="mx-auto flex w-full max-w-3xl items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-2"><audio ref={voiceAudioRef} src={voicePreview.previewUrl} className="hidden" onLoadedMetadata={(event) => setVoiceDuration(event.currentTarget.duration || 0)} onTimeUpdate={(event) => setVoiceProgress(event.currentTarget.currentTime)} onPlay={() => setVoicePlaying(true)} onPause={() => setVoicePlaying(false)} onEnded={() => { setVoicePlaying(false); setVoiceProgress(0); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = 0; }} /><button type="button" onClick={toggleVoicePlayback} aria-label={voicePlaying ? 'Pause voice message' : 'Play voice message'} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--primary-color,#0f2f57)] text-white">{voicePlaying ? <Pause size={18} /> : <Play size={18} />}</button><span className="w-10 shrink-0 text-xs tabular-nums text-slate-500">{clockLabel(voiceProgress)}</span><div className="relative flex h-10 min-w-0 flex-1 items-center"><RecordedAudioVisualizer waveform={voicePreview.waveform} progress={voiceDuration ? voiceProgress / voiceDuration : 0} /><input aria-label="Seek voice message" type="range" min={0} max={voiceDuration || 1} step={0.01} value={voiceProgress} onChange={(event) => { const value = Number(event.target.value); setVoiceProgress(value); if (voiceAudioRef.current) voiceAudioRef.current.currentTime = value; }} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" /></div><span className="w-10 shrink-0 text-right text-xs tabular-nums text-slate-500">{clockLabel(voiceDuration, true)}</span><button type="button" disabled={!selectedCanReply} onClick={() => void submitMessage()} aria-label="Send voice message" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color,#0f2f57)] text-white disabled:cursor-not-allowed disabled:opacity-40"><Send size={18} /></button><button type="button" onClick={discardVoicePreview} aria-label="Delete voice message" className="rounded-xl p-2.5 text-slate-500 hover:bg-red-50 hover:text-red-600"><X size={19} /></button></div>}
           {attachments.length > 0 && <div className="mx-auto mb-3 flex max-w-3xl flex-wrap gap-2">{attachments.map((item) => <div key={item.id} className="relative flex h-16 max-w-[200px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-2 pr-8">{item.file.type.startsWith('image/') ? <img src={item.previewUrl} alt="Attachment preview" className="h-12 w-12 rounded-lg object-cover" /> : <FileText size={20} className="shrink-0 text-[var(--primary-color,#0f2f57)]" />}<span className="max-w-24 truncate text-xs text-slate-600">{item.file.name}</span><button type="button" onClick={() => { URL.revokeObjectURL(item.previewUrl); setAttachments((current) => current.filter((attachment) => attachment.id !== item.id)); }} aria-label={`Remove ${item.file.name}`} className="absolute right-1 top-1 rounded p-1 text-slate-500 hover:bg-slate-200"><X size={14} /></button></div>)}</div>}
           {!recording && !voicePreview && <div className="mx-auto flex max-w-3xl items-center gap-2">
             <div className="flex min-w-0 flex-1 items-end gap-2">
               <div className={`flex h-10 shrink-0 flex-nowrap items-center overflow-hidden transition-all duration-200 ease-out ${composerExpanded ? 'w-0 opacity-0' : 'w-[132px] opacity-100'}`}>
-                <button type="button" disabled={!selectedCanReply} onClick={() => fileRef.current?.click()} aria-label="Upload image or attachment" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><Paperclip size={19} /></button>
-                <button type="button" disabled={!selectedCanReply} onClick={() => imageFileRef.current?.click()} aria-label="Select images from gallery" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><ImagePlus size={19} /></button>
-                <button type="button" disabled={!selectedCanReply} onClick={() => void startRecording()} aria-label="Record voice message" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:opacity-40"><AudioLines size={19} /></button>
+                <button type="button" disabled={!selectedCanReply} onClick={() => fileRef.current?.click()} aria-label="Upload image or attachment" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"><Paperclip size={19} /></button>
+                <button type="button" disabled={!selectedCanReply} onClick={() => imageFileRef.current?.click()} aria-label="Select images from gallery" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"><ImagePlus size={19} /></button>
+                <button type="button" disabled={!selectedCanReply} onClick={() => void startRecording()} aria-label="Record voice message" className="shrink-0 rounded-xl p-2.5 text-slate-500 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"><AudioLines size={19} /></button>
               </div>
               <div className="flex min-h-11 min-w-0 flex-1 items-end rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2 transition-all focus-within:border-[var(--primary-medium,#3c5a82)] focus-within:bg-white" ref={composerContainerRef}>
-                <textarea ref={composerInputRef} value={draft} onChange={(event) => { setDraft(event.target.value); resizeComposerInput(event.currentTarget); if (event.target.value.trim()) startOrRefreshTyping(); else stopTyping(); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submitMessage(); } }} disabled={!selectedCanReply} aria-label="Write a reply" rows={1} placeholder={!selectedCanReply ? 'Waiting for customer' : 'Write a reply...'} className="max-h-24 min-h-6 min-w-0 w-full shrink resize-none overflow-y-hidden bg-transparent text-sm leading-6 outline-none transition-[height] duration-200 disabled:cursor-not-allowed" />
+                <textarea ref={composerInputRef} value={draft} onChange={(event) => { setDraft(event.target.value); resizeComposerInput(event.currentTarget); if (event.target.value.trim()) startOrRefreshTyping(); else stopTyping(); }} onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void submitMessage(); } }} disabled={!selectedCanReply} aria-describedby={selected && !selectedCanReply ? 'composer-lock-hint' : undefined} aria-label="Write a reply" rows={1} placeholder={conversationResolved ? 'This conversation is resolved.' : !handoffActive ? 'Take over this conversation to reply.' : !channelCanReply ? 'Waiting for customer' : 'Write a reply...'} className="max-h-24 min-h-6 min-w-0 w-full shrink resize-none overflow-y-hidden bg-transparent text-sm leading-6 outline-none transition-[height] duration-200 disabled:cursor-not-allowed" />
               </div>
             </div>
             <button type="button" onClick={() => void submitMessage()} disabled={(!draft.trim() && attachments.length === 0) || !selectedCanReply} aria-label="Send reply" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--primary-color,#0f2f57)] text-white shadow-sm transition hover:bg-[var(--primary-dark,#0c203b)] disabled:cursor-not-allowed disabled:opacity-40"><Send size={18} /></button>

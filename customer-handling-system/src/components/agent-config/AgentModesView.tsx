@@ -123,10 +123,14 @@ export const AgentModesView: React.FC<AgentModesViewProps> = ({
               type="button"
               aria-pressed={isSelected}
               onClick={() => onChangeMode(mode.id)}
-              className={`w-full p-5 rounded-3xl border text-left cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 flex flex-col justify-between space-y-4 bg-white shadow-2xs ${
+              style={isSelected ? {
+                backgroundColor: 'color-mix(in srgb, var(--primary-color, var(--color-action-primary)) 14%, var(--color-surface-card))',
+                borderColor: 'var(--primary-color, var(--color-action-primary))',
+              } : undefined}
+              className={`w-full p-5 rounded-3xl border text-left cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 flex flex-col justify-between space-y-4 shadow-2xs ${
                 isSelected
-                  ? 'border-ui-action ring-2 ring-ui-action/20'
-                  : 'border-slate-200/90 hover:border-slate-300'
+                  ? 'border-2 border-ui-action bg-ui-card'
+                  : 'border-ui-border-strong bg-ui-card hover:bg-ui-sunken'
               }`}
             >
               <div className="space-y-3">
