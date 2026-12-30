@@ -52,7 +52,7 @@ final class OverviewController
 
         // ---- metric cards + chart
         $metrics = self::metrics($tenantId, $since, $period);
-        $chart = self::chart($tenantId, $since);
+        $chart = self::chart($tenantId, $since, $period);
 
         // ---- common questions (clustered keywords from customer messages)
         $questions = self::commonQuestions($tenantId, $since);
@@ -495,28 +495,48 @@ final class OverviewController
         return round(($cur - $prev) / $prev * 100, 1);
     }
 
-    private static function chart(string $tenantId, int $since): array
+    private static function chart(string $tenantId, int $since, string $period): array
     {
+        $hourly = $period === '24h';
+        $bucketExpression = $hourly
+            ? (Database::driver() === 'sqlite'
+                ? "strftime('%Y-%m-%d %H:00:00', m.created_at)"
+                : "DATE_FORMAT(m.created_at, '%Y-%m-%d %H:00:00')")
+            : 'DATE(m.created_at)';
+        $bucketFormat = $hourly ? 'Y-m-d H:00:00' : 'Y-m-d';
+        $interval = $hourly ? 3600 : 86400;
         $rows = Database::fetchAll(
-            "SELECT DATE(m.created_at) AS d,
-                    COUNT(*) AS total,
+            "SELECT $bucketExpression AS bucket,
                     SUM(CASE WHEN m.sender = 'ai' THEN 1 ELSE 0 END) AS ai,
-                    SUM(CASE WHEN m.sender = 'staff' THEN 1 ELSE 0 END) AS human,
-                    SUM(CASE WHEN c.channel = 'messenger' THEN 1 ELSE 0 END) AS msn,
-                    SUM(CASE WHEN c.channel = 'whatsapp' THEN 1 ELSE 0 END) AS wa
-             FROM messages m JOIN conversations c ON c.id = m.conversation_id
-             WHERE m.tenant_id = :t AND m.created_at >= :s AND m.sender != 'system'
-             GROUP BY DATE(m.created_at) ORDER BY d",
+                    SUM(CASE WHEN m.sender = 'staff' THEN 1 ELSE 0 END) AS agent
+             FROM messages m
+             WHERE m.tenant_id = :t AND m.created_at >= :s AND m.sender IN ('ai', 'staff')
+             GROUP BY bucket ORDER BY bucket",
             ['t' => $tenantId, 's' => date('Y-m-d H:i:s', $since)]);
-        $out = [];
+        $messagesByBucket = [];
         foreach ($rows as $r) {
+            $messagesByBucket[$r['bucket']] = [
+                'aiMessages' => (int) $r['ai'],
+                'agentMessages' => (int) $r['agent'],
+            ];
+        }
+
+        $start = $hourly
+            ? intdiv($since, $interval) * $interval
+            : strtotime(date('Y-m-d', $since));
+        $end = $hourly
+            ? intdiv(time(), $interval) * $interval
+            : strtotime(date('Y-m-d'));
+        $out = [];
+        for ($bucket = $start; $bucket <= $end; $bucket += $interval) {
+            $key = date($bucketFormat, $bucket);
+            $counts = $messagesByBucket[$key] ?? ['aiMessages' => 0, 'agentMessages' => 0];
             $out[] = [
-                'timeLabel' => date('M j', strtotime($r['d'])),
-                'totalConversations' => (int) $r['total'],
-                'aiHandled' => (int) $r['ai'],
-                'humanHandled' => (int) $r['human'],
-                'messengerMsgs' => (int) $r['msn'],
-                'whatsAppMsgs' => (int) $r['wa'],
+                'timeLabel' => date($hourly ? 'g A' : 'M j', $bucket),
+                'detailLabel' => date($hourly ? 'd/m/Y g A' : 'd/m/Y', $bucket),
+                'dayOfWeek' => date('l', $bucket),
+                'aiMessages' => $counts['aiMessages'],
+                'agentMessages' => $counts['agentMessages'],
             ];
         }
         return $out;

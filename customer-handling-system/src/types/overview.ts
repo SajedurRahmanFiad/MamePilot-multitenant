@@ -37,6 +37,14 @@ export interface ChartDataPoint {
   whatsAppMsgs: number;
 }
 
+export interface MessageChartDataPoint {
+  timeLabel: string;
+  detailLabel: string;
+  dayOfWeek: string;
+  aiMessages: number;
+  agentMessages: number;
+}
+
 export interface CustomerQuestionStat {
   id: string;
   question: string;

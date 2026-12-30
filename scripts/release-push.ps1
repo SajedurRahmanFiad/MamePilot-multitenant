@@ -57,15 +57,21 @@ function Invoke-VpsDockerProvisioning {
   }
 
   $remotePath = "/tmp/mamepilot-provision-docker-$PID.sh"
+  $localPath = Join-Path ([System.IO.Path]::GetTempPath()) "mamepilot-provision-docker-$PID.sh"
   Write-Host "Checking Docker Engine and Compose on the VPS; installing them from Docker's official Ubuntu repository if needed..."
-  $copyArguments = @('-i', $sshKeyPath, '-o', 'BatchMode=yes', $vpsDockerProvisionerPath, "${vpsRootTarget}:$remotePath")
-  & scp.exe @copyArguments
-  if ($LASTEXITCODE -ne 0) { throw "Could not upload the temporary VPS Docker provisioner (exit code $LASTEXITCODE)." }
+  $scriptContent = [System.IO.File]::ReadAllText($vpsDockerProvisionerPath)
+  $normalizedScript = $scriptContent.Replace("`r`n", "`n").Replace("`r", "`n")
+  Write-Utf8NoBom -Path $localPath -Value $normalizedScript
 
   try {
+    $copyArguments = @('-i', $sshKeyPath, '-o', 'BatchMode=yes', $localPath, "${vpsRootTarget}:$remotePath")
+    & scp.exe @copyArguments
+    if ($LASTEXITCODE -ne 0) { throw "Could not upload the temporary VPS Docker provisioner (exit code $LASTEXITCODE)." }
+
     $null = Invoke-VpsRootCommand "bash $remotePath fiad"
   }
   finally {
+    if (Test-Path -LiteralPath $localPath) { Remove-Item -LiteralPath $localPath -Force }
     & ssh.exe -i $sshKeyPath -o BatchMode=yes $vpsRootTarget "rm -f -- $remotePath"
   }
 }
