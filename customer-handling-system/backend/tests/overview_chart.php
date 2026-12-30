@@ -18,12 +18,14 @@ try {
             conversation_id TEXT,
             created_at TEXT,
             sender TEXT,
+            source_channel TEXT,
+            source_account_id TEXT,
+            source_account_name TEXT,
             sender_name TEXT,
             text TEXT,
             is_internal_note INTEGER NOT NULL DEFAULT 0
         )'
     );
-    Database::run('ALTER TABLE messages ADD COLUMN source_channel TEXT');
     Database::run(
         'CREATE INDEX idx_msg_tenant_sender_created_source
          ON messages(tenant_id, sender, created_at, source_channel)'
@@ -43,12 +45,14 @@ try {
         int $createdAt,
         string $sender,
         ?string $sourceChannel = null,
-        int $isInternalNote = 0
+        int $isInternalNote = 0,
+        ?string $sourceAccountId = null,
+        ?string $sourceAccountName = null
     ): void {
         Database::run(
             'INSERT INTO messages
-                (id, tenant_id, conversation_id, created_at, sender, sender_name, text, source_channel, is_internal_note)
-             VALUES (:id, :tenant, :conversation, :created, :sender, :sender_name, :text, :source_channel, :is_internal_note)',
+                (id, tenant_id, conversation_id, created_at, sender, sender_name, text, source_channel, source_account_id, source_account_name, is_internal_note)
+             VALUES (:id, :tenant, :conversation, :created, :sender, :sender_name, :text, :source_channel, :source_account_id, :source_account_name, :is_internal_note)',
             [
                 'id' => $id,
                 'tenant' => $tenantId,
@@ -58,6 +62,8 @@ try {
                 'sender_name' => $sender === 'customer' ? 'Customer' : 'Agent',
                 'text' => 'Test message',
                 'source_channel' => $sourceChannel,
+                'source_account_id' => $sourceAccountId,
+                'source_account_name' => $sourceAccountName,
                 'is_internal_note' => $isInternalNote,
             ]
         );
@@ -76,7 +82,8 @@ try {
         ['staff-now', 'tenant-a', 'wa-current', $now - 120, 'staff', null, 0],
         ['staff-internal', 'tenant-a', 'wa-current', $now - 130, 'staff', null, 1],
         ['customer-wa', 'tenant-a', 'wa-current', $now - 180, 'customer', 'whatsapp', 0],
-        ['customer-fb', 'tenant-a', 'fb-current', $now - 190, 'customer', 'facebook', 0],
+        ['customer-fb', 'tenant-a', 'fb-current', $now - 190, 'customer', 'facebook', 0, 'page-one', 'Store Page'],
+        ['customer-fb-second', 'tenant-a', 'fb-current', $now - 191, 'customer', 'facebook', 0, 'page-two', 'Support Page'],
         ['customer-ig', 'tenant-a', 'ig-current', $now - 200, 'customer', 'instagram', 0],
         ['customer-legacy-messenger', 'tenant-a', 'legacy-messenger', $now - 210, 'customer', null, 0],
         ['customer-legacy-whatsapp', 'tenant-a', 'legacy-whatsapp', $now - 220, 'customer', null, 0],
@@ -86,8 +93,9 @@ try {
         ['ai-yesterday', 'tenant-a', 'wa-current', $now - 86400, 'ai', null, 0],
         ['ai-older', 'tenant-a', 'wa-current', $now - 172800, 'ai', null, 0],
         ['ai-outside-period', 'tenant-a', 'wa-current', $now - 691200, 'ai', null, 0],
-    ] as [$id, $tenantId, $conversationId, $createdAt, $sender, $sourceChannel, $isInternalNote]) {
-        $insertMessage($id, $tenantId, $conversationId, $createdAt, $sender, $sourceChannel, $isInternalNote);
+    ] as $message) {
+        [$id, $tenantId, $conversationId, $createdAt, $sender, $sourceChannel, $isInternalNote] = $message;
+        $insertMessage($id, $tenantId, $conversationId, $createdAt, $sender, $sourceChannel, $isInternalNote, $message[7] ?? null, $message[8] ?? null);
     }
 
     $chartMethod = new ReflectionMethod(OverviewController::class, 'chart');
@@ -123,10 +131,18 @@ try {
         'channel'
     );
     ksort($counts);
-    $expectedCounts = ['whatsapp' => 3, 'facebook' => 1, 'instagram' => 1, 'unattributed' => 1];
+    $expectedCounts = ['whatsapp' => 3, 'facebook' => 2, 'instagram' => 1, 'unattributed' => 1];
     ksort($expectedCounts);
     if ($counts !== $expectedCounts) {
         throw new RuntimeException('Channel message totals did not preserve source attribution, legacy totals, and tenant isolation.');
+    }
+    $facebookChannel = array_values(array_filter(
+        $channelCountsMethod->invoke(null, 'tenant-a', $now - 604800),
+        static fn(array $item): bool => $item['channel'] === 'facebook'
+    ))[0] ?? null;
+    $accountCounts = array_column($facebookChannel['accounts'] ?? [], 'count', 'id');
+    if ($accountCounts !== ['page-one' => 1, 'page-two' => 1]) {
+        throw new RuntimeException('Messenger message totals were not separated by connected Page.');
     }
 
     echo "Overview chart and channel aggregation checks passed.\n";

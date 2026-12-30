@@ -328,12 +328,111 @@ abstract class BaseService
         $tenantId = (string) TenantContext::tenantId();
         $connection = $platform->fetchOne('SELECT id FROM meta_connections WHERE tenant_id = :tenant AND provider = :provider ORDER BY updated_at DESC LIMIT 1', [':tenant' => $tenantId, ':provider' => $provider]);
         $connectionId = is_array($connection) ? (string) $connection['id'] : bin2hex(random_bytes(16));
-        if (is_array($connection)) {
-            $platform->execute('UPDATE meta_connections SET status = :status, health_status = :health, updated_at = UTC_TIMESTAMP() WHERE id = :id', [':status' => $connected ? 'connected' : 'disconnected', ':health' => $connected ? 'ok' : 'unknown', ':id' => $connectionId]);
-        } else {
-            $platform->execute('INSERT INTO meta_connections (id, tenant_id, provider, status, health_status, created_at, updated_at) VALUES (:id, :tenant, :provider, :status, :health, UTC_TIMESTAMP(), UTC_TIMESTAMP())', [':id' => $connectionId, ':tenant' => $tenantId, ':provider' => $provider, ':status' => $connected ? 'connected' : 'disconnected', ':health' => $connected ? 'ok' : 'unknown']);
+        if (!is_array($connection)) {
+            $platform->execute('INSERT INTO meta_connections (id, tenant_id, provider, status, health_status, created_at, updated_at) VALUES (:id, :tenant, :provider, :status, :health, UTC_TIMESTAMP(), UTC_TIMESTAMP())', [':id' => $connectionId, ':tenant' => $tenantId, ':provider' => $provider, ':status' => 'disconnected', ':health' => 'unknown']);
         }
         $platform->execute('INSERT INTO meta_asset_mappings (id, connection_id, tenant_id, asset_type, asset_id, status, created_at) VALUES (:id, :connection, :tenant, :provider, :asset, :status, UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE connection_id = VALUES(connection_id), tenant_id = VALUES(tenant_id), status = VALUES(status)', [':id' => bin2hex(random_bytes(16)), ':connection' => $connectionId, ':tenant' => $tenantId, ':provider' => $provider, ':asset' => $assetId, ':status' => $connected ? 'active' : 'inactive']);
+        $hasActiveAssets = $platform->fetchOne(
+            'SELECT id FROM meta_asset_mappings WHERE connection_id = :connection AND status = :status LIMIT 1',
+            [':connection' => $connectionId, ':status' => 'active']
+        ) !== null;
+        $platform->execute(
+            'UPDATE meta_connections SET status = :status, health_status = :health, updated_at = UTC_TIMESTAMP() WHERE id = :id',
+            [':status' => $hasActiveAssets ? 'connected' : 'disconnected', ':health' => $hasActiveAssets ? 'ok' : 'unknown', ':id' => $connectionId]
+        );
+    }
+
+    protected function saveMetaChannelAccount(array $account): void
+    {
+        $channel = trim((string) ($account['channel'] ?? ''));
+        $externalId = trim((string) ($account['external_account_id'] ?? ''));
+        if (!in_array($channel, ['messenger', 'instagram', 'whatsapp'], true) || $externalId === '') {
+            throw new \RuntimeException('A supported channel and connected account ID are required.');
+        }
+
+        $id = $channel . ':' . $externalId;
+        $now = $this->database->nowUtc();
+        $this->database->execute(
+            'INSERT INTO meta_channel_accounts
+                (id, channel, external_account_id, business_account_id, access_token, display_name, username, picture_url,
+                 auth_type, token_expires_at, config_id, graph_version, subscribed, subscription_fields,
+                 connection_status, platform_type, is_on_biz_app, quality_rating, active, created_at, updated_at)
+             VALUES
+                (:id, :channel, :external_id, :business_id, :token, :display_name, :username, :picture_url,
+                 :auth_type, :expires_at, :config_id, :graph_version, :subscribed, :subscription_fields,
+                 :connection_status, :platform_type, :is_on_biz_app, :quality_rating, :active, :created_at, :updated_at)
+             ON DUPLICATE KEY UPDATE
+                business_account_id = VALUES(business_account_id), access_token = VALUES(access_token),
+                display_name = VALUES(display_name), username = VALUES(username), picture_url = VALUES(picture_url),
+                auth_type = VALUES(auth_type), token_expires_at = VALUES(token_expires_at),
+                config_id = VALUES(config_id), graph_version = VALUES(graph_version),
+                subscribed = VALUES(subscribed), subscription_fields = VALUES(subscription_fields),
+                connection_status = VALUES(connection_status), platform_type = VALUES(platform_type),
+                is_on_biz_app = VALUES(is_on_biz_app), quality_rating = VALUES(quality_rating),
+                active = VALUES(active), updated_at = VALUES(updated_at)',
+            [
+                ':id' => $id,
+                ':channel' => $channel,
+                ':external_id' => $externalId,
+                ':business_id' => $account['business_account_id'] ?? null,
+                ':token' => $account['access_token'] ?? null,
+                ':display_name' => $account['display_name'] ?? null,
+                ':username' => $account['username'] ?? null,
+                ':picture_url' => $account['picture_url'] ?? null,
+                ':auth_type' => $account['auth_type'] ?? null,
+                ':expires_at' => $account['token_expires_at'] ?? null,
+                ':config_id' => $account['config_id'] ?? null,
+                ':graph_version' => $account['graph_version'] ?? null,
+                ':subscribed' => !empty($account['subscribed']) ? 1 : 0,
+                ':subscription_fields' => $account['subscription_fields'] ?? null,
+                ':connection_status' => $account['connection_status'] ?? 'connected',
+                ':platform_type' => $account['platform_type'] ?? null,
+                ':is_on_biz_app' => isset($account['is_on_biz_app']) ? (int) (bool) $account['is_on_biz_app'] : null,
+                ':quality_rating' => $account['quality_rating'] ?? null,
+                ':active' => array_key_exists('active', $account) ? (int) (bool) $account['active'] : 1,
+                ':created_at' => $now,
+                ':updated_at' => $now,
+            ]
+        );
+    }
+
+    protected function metaChannelAccount(string $channel, string $externalId, bool $activeOnly = true): ?array
+    {
+        return $this->database->fetchOne(
+            'SELECT * FROM meta_channel_accounts
+             WHERE channel = :channel AND external_account_id = :external_id'
+                . ($activeOnly ? ' AND active = 1' : '')
+                . ' LIMIT 1',
+            [':channel' => $channel, ':external_id' => $externalId]
+        );
+    }
+
+    protected function metaChannelAccounts(string $channel, bool $activeOnly = true): array
+    {
+        $rows = $this->database->fetchAll(
+            'SELECT * FROM meta_channel_accounts WHERE channel = :channel'
+                . ($activeOnly ? ' AND active = 1' : '')
+                . ' ORDER BY display_name ASC, external_account_id ASC',
+            [':channel' => $channel]
+        );
+        return array_map(static function (array $row): array {
+            $expiresAt = trim((string) ($row['token_expires_at'] ?? ''));
+            $expiresTimestamp = $expiresAt !== '' ? strtotime($expiresAt . ' UTC') : false;
+            return [
+                'id' => (string) $row['external_account_id'],
+                'externalAccountId' => (string) $row['external_account_id'],
+                'channel' => (string) $row['channel'],
+                'name' => (string) ($row['display_name'] ?? ''),
+                'username' => (string) ($row['username'] ?? ''),
+                'pictureUrl' => (string) ($row['picture_url'] ?? ''),
+                'status' => (string) ($row['connection_status'] ?? 'connected'),
+                'subscribed' => !empty($row['subscribed']),
+                'needsReconnect' => $expiresTimestamp !== false && $expiresTimestamp <= time(),
+                'connectionMode' => !empty($row['is_on_biz_app']) && strtoupper((string) ($row['platform_type'] ?? '')) === 'CLOUD_API'
+                    ? 'coexistence'
+                    : ((string) $row['channel'] === 'whatsapp' ? 'cloud_api' : 'none'),
+            ];
+        }, $rows);
     }
 
     protected function paymentGatewaySettingsRow(): array

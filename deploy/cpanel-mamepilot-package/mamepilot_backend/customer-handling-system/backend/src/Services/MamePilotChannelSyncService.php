@@ -167,6 +167,7 @@ final class MamePilotChannelSyncService
                         m.message_text, m.message_type, m.attachment_url, m.attachments_json,
                         m.media_mime_type, m.file_name, m.message_at, m.reply_to_mid AS reply_to_id,
                         c.psid AS external_contact_id, c.name AS sender_name, c.channel AS contact_channel,
+                        c.channel_account_id AS source_account_id, c.channel_account_name AS source_account_name,
                         NULL AS customer_phone
                  FROM messenger_messages m
                  JOIN messenger_contacts c ON c.id = m.contact_id
@@ -183,7 +184,8 @@ final class MamePilotChannelSyncService
                         COALESCE(NULLIF(m.message_text, ''), m.caption) AS message_text,
                         m.message_type, m.media_url AS attachment_url, NULL AS attachments_json,
                         m.media_mime_type, m.file_name, m.message_at, m.reply_to_message_id AS reply_to_id,
-                        c.wa_id AS external_contact_id, c.name AS sender_name, c.phone_number AS customer_phone
+                        c.wa_id AS external_contact_id, c.name AS sender_name, c.phone_number AS customer_phone,
+                        c.phone_number_id AS source_account_id, c.channel_account_name AS source_account_name
                  FROM whatsapp_messages m
                  JOIN whatsapp_contacts c ON c.id = m.contact_id
                  WHERE m.direction = 'inbound' AND m.wa_message_id IS NOT NULL AND m.wa_message_id <> ''
@@ -466,6 +468,8 @@ final class MamePilotChannelSyncService
         return [
             'channel' => $channel,
             'sourceChannel' => $sourceChannel,
+            'sourceAccountId' => (string) ($message['source_account_id'] ?? ''),
+            'sourceAccountName' => trim((string) ($message['source_account_name'] ?? '')),
             'text' => $text,
             'channelContactId' => (string) $message['contact_id'],
             'externalMessageId' => self::externalMessageId($channel, (string) $message['source_message_id']),

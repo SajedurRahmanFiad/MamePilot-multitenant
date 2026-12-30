@@ -541,26 +541,71 @@ final class OverviewController
             ELSE 'unattributed'
         END";
         $rows = Database::fetchAll(
-            "SELECT $resolvedChannel AS source_channel, COUNT(*) AS total
+            "SELECT $resolvedChannel AS source_channel, m.source_account_id, m.source_account_name, COUNT(*) AS total
              FROM messages m
              JOIN conversations c ON c.id = m.conversation_id AND c.tenant_id = m.tenant_id
              WHERE m.tenant_id = :t AND m.created_at >= :s
                AND m.sender = 'customer' AND m.is_internal_note = 0
-             GROUP BY $resolvedChannel",
+             GROUP BY $resolvedChannel, m.source_account_id, m.source_account_name",
             ['t' => $tenantId, 's' => date('Y-m-d H:i:s', $since)]
         );
-        $counts = ['whatsapp' => 0, 'facebook' => 0, 'instagram' => 0, 'unattributed' => 0];
+        $channels = ['whatsapp', 'facebook', 'instagram'];
+        $counts = array_fill_keys(array_merge($channels, ['unattributed']), 0);
+        $accountCounts = [];
         foreach ($rows as $row) {
             $channel = (string) $row['source_channel'];
-            if (array_key_exists($channel, $counts)) $counts[$channel] = (int) $row['total'];
+            if (!array_key_exists($channel, $counts)) continue;
+            $count = (int) $row['total'];
+            $counts[$channel] += $count;
+            $accountId = trim((string) ($row['source_account_id'] ?? ''));
+            if ($channel === 'unattributed' || $accountId === '') continue;
+            $key = $channel . ':' . $accountId;
+            $accountCounts[$key] = [
+               'id' => $accountId,
+               'name' => trim((string) ($row['source_account_name'] ?? '')) ?: $accountId,
+               'count' => ($accountCounts[$key]['count'] ?? 0) + $count,
+            ];
+        }
+
+        $rootDatabase = $GLOBALS['mamepilot_database'] ?? null;
+        if (is_object($rootDatabase) && method_exists($rootDatabase, 'fetchAll')) {
+            $connectedAccounts = $rootDatabase->fetchAll(
+               'SELECT channel, external_account_id, display_name
+                FROM meta_channel_accounts
+                WHERE active = 1 AND channel IN (:messenger, :instagram, :whatsapp)',
+               ['messenger' => 'messenger', 'instagram' => 'instagram', 'whatsapp' => 'whatsapp']
+            );
+            foreach ($connectedAccounts as $account) {
+               $channel = (string) ($account['channel'] ?? '');
+               $channel = $channel === 'messenger' ? 'facebook' : $channel;
+               if (!in_array($channel, $channels, true)) continue;
+               $accountId = trim((string) ($account['external_account_id'] ?? ''));
+               if ($accountId === '') continue;
+               $key = $channel . ':' . $accountId;
+               if (!isset($accountCounts[$key])) {
+                   $accountCounts[$key] = [
+                       'id' => $accountId,
+                       'name' => trim((string) ($account['display_name'] ?? '')) ?: $accountId,
+                       'count' => 0,
+                   ];
+               } elseif ($accountCounts[$key]['name'] === $accountId && trim((string) ($account['display_name'] ?? '')) !== '') {
+                   $accountCounts[$key]['name'] = trim((string) $account['display_name']);
+               }
+            }
         }
 
         $result = [];
-        foreach (['whatsapp', 'facebook', 'instagram'] as $channel) {
-            $result[] = ['channel' => $channel, 'count' => $counts[$channel]];
+        foreach ($channels as $channel) {
+            $accounts = array_values(array_filter(
+               $accountCounts,
+               static fn(array $account, string $key): bool => str_starts_with($key, $channel . ':'),
+               ARRAY_FILTER_USE_BOTH
+            ));
+            usort($accounts, static fn(array $left, array $right): int => strcasecmp($left['name'], $right['name']));
+            $result[] = ['channel' => $channel, 'count' => $counts[$channel], 'accounts' => $accounts];
         }
         if ($counts['unattributed'] > 0) {
-            $result[] = ['channel' => 'unattributed', 'count' => $counts['unattributed']];
+            $result[] = ['channel' => 'unattributed', 'count' => $counts['unattributed'], 'accounts' => []];
         }
         return $result;
     }

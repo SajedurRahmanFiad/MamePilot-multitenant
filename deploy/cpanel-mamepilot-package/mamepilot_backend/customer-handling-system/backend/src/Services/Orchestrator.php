@@ -124,6 +124,8 @@ final class Orchestrator
             'conversation_id' => $conversation['id'],
             'sender' => 'customer',
             'source_channel' => $sourceChannel,
+            'source_account_id' => trim((string) ($payload['sourceAccountId'] ?? '')) ?: null,
+            'source_account_name' => trim((string) ($payload['sourceAccountName'] ?? '')) ?: null,
             'sender_name' => $customer['name'] !== 'Unknown Customer' ? $customer['name'] : ($senderName ?: 'Customer'),
             'text' => $text,
             'delivery_state' => 'delivered',
@@ -549,6 +551,8 @@ final class Orchestrator
                             'conversation_id' => $conversation['id'],
                             'sender' => 'customer',
                             'source_channel' => self::sourceChannel($entry, (string) ($conversation['channel'] ?? '')),
+                            'source_account_id' => trim((string) ($entry['sourceAccountId'] ?? '')) ?: null,
+                            'source_account_name' => trim((string) ($entry['sourceAccountName'] ?? '')) ?: null,
                             'sender_name' => $customer['name'] !== 'Unknown Customer'
                                 ? $customer['name']
                                 : (trim((string) ($entry['senderName'] ?? 'Customer')) ?: 'Customer'),

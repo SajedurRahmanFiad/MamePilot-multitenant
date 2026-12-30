@@ -48,6 +48,11 @@ export interface MessageChartDataPoint {
 export interface ChannelMessageCount {
   channel: 'whatsapp' | 'facebook' | 'instagram' | 'unattributed';
   count: number;
+  accounts?: Array<{
+    id: string;
+    name: string;
+    count: number;
+  }>;
 }
 
 export interface CustomerQuestionStat {

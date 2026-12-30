@@ -129,21 +129,21 @@ try {
     $numericMessage = $database->fetchOne('SELECT direction, message_text FROM whatsapp_messages WHERE wa_message_id = :message_id LIMIT 1', [':message_id' => 'wamid.numeric-id.' . $stamp]);
     whatsappCoexistenceAssert(($numericMessage['direction'] ?? '') === 'inbound' && ($numericMessage['message_text'] ?? '') === 'Hello from numeric user ID', 'Numeric user ID-only webhook message was not persisted.');
 
-    $disconnectPayload = ['entry' => [['changes' => [['field' => 'account_update', 'value' => ['event' => 'PARTNER_REMOVED']]]]]];
+    $disconnectPayload = ['entry' => [['id' => '8801700000001', 'changes' => [['field' => 'account_update', 'value' => ['event' => 'PARTNER_REMOVED']]]]]];
     $disconnectRaw = json_encode($disconnectPayload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     if (!is_string($disconnectRaw)) throw new RuntimeException('Could not encode WhatsApp disconnect payload.');
     $whatsapp->handleWebhook($disconnectRaw, 'sha256=' . hash_hmac('sha256', $disconnectRaw, 'coexistence-app-secret'));
     $disconnectedSettings = $whatsapp->fetchWhatsAppSettings();
     whatsappCoexistenceAssert(($disconnectedSettings['connectionStatus'] ?? '') === 'disconnected' && empty($disconnectedSettings['isOnBizApp']), 'WhatsApp Business app disconnect state was not persisted.');
 
-    $reconnectPayload = ['entry' => [['changes' => [['field' => 'account_update', 'value' => ['event' => 'ACCOUNT_RECONNECTED']]]]]];
+    $reconnectPayload = ['entry' => [['id' => '8801700000001', 'changes' => [['field' => 'account_update', 'value' => ['event' => 'ACCOUNT_RECONNECTED']]]]]];
     $reconnectRaw = json_encode($reconnectPayload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     if (!is_string($reconnectRaw)) throw new RuntimeException('Could not encode WhatsApp reconnect payload.');
     $whatsapp->handleWebhook($reconnectRaw, 'sha256=' . hash_hmac('sha256', $reconnectRaw, 'coexistence-app-secret'));
     $reconnectedSettings = $whatsapp->fetchWhatsAppSettings();
     whatsappCoexistenceAssert(($reconnectedSettings['connectionStatus'] ?? '') === 'connected' && !empty($reconnectedSettings['isOnBizApp']), 'WhatsApp Business app reconnect state was not persisted.');
 
-    $offboardPayload = ['entry' => [['changes' => [['field' => 'account_update', 'value' => ['event' => 'ACCOUNT_OFFBOARDED']]]]]];
+    $offboardPayload = ['entry' => [['id' => '8801700000001', 'changes' => [['field' => 'account_update', 'value' => ['event' => 'ACCOUNT_OFFBOARDED']]]]]];
     $offboardRaw = json_encode($offboardPayload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     if (!is_string($offboardRaw)) throw new RuntimeException('Could not encode WhatsApp offboard payload.');
     $whatsapp->handleWebhook($offboardRaw, 'sha256=' . hash_hmac('sha256', $offboardRaw, 'coexistence-app-secret'));

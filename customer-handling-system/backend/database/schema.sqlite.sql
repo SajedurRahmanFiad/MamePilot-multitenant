@@ -498,6 +498,8 @@ CREATE TABLE messages (
   conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
   sender TEXT NOT NULL,
   source_channel TEXT,
+  source_account_id TEXT,
+  source_account_name TEXT,
   sender_name TEXT NOT NULL,
   sender_user_id TEXT,
   text TEXT NOT NULL,

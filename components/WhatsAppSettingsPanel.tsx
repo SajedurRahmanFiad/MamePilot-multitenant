@@ -394,17 +394,29 @@ const WhatsAppSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connect
     catch { toast.error('Could not copy the message delivery address. Please try again.'); }
   };
 
+  const handleDisconnect = async (accountId: string) => {
+    const accountName = settings.connections?.find((account) => account.externalAccountId === accountId)?.name || 'WhatsApp account';
+    if (!window.confirm(`Disconnect ${accountName} from MamePilot?`)) return;
+    try {
+      const updated = await disconnectMutation.mutateAsync({ accountId });
+      setSettings({ ...EMPTY_SETTINGS, ...updated });
+      toast.success(`${accountName} disconnected.`);
+    } catch (disconnectError) {
+      toast.error(disconnectError instanceof Error ? disconnectError.message : `Could not disconnect ${accountName}.`);
+    }
+  };
+
   if (isPending) return <div className="py-16 text-center text-sm font-medium text-gray-500">Loading WhatsApp settings...</div>;
 
   const connectionVerified = settings.connectionStatus === 'connected' || settings.connectionStatus === 'cloud_api_only';
   const connectionNeedsSetup = settings.configured && !connectionVerified;
 
   if (connectionOnly) return <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-    <div className="flex items-start gap-4"><div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-emerald-600 text-white"><Smartphone size={21} /></div><div className="min-w-0 flex-1"><h3 className="text-base font-black text-slate-900">WhatsApp Business</h3><p className="mt-1 text-sm text-slate-500">Connect with Meta Embedded Signup. Your business selects and authorizes its own WhatsApp account.</p></div><span className={`rounded-full px-3 py-1 text-xs font-bold ${connectionVerified ? 'bg-emerald-50 text-emerald-700' : connectionNeedsSetup ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{connectionVerified ? 'Connected' : connectionNeedsSetup ? 'Setup incomplete' : 'Not connected'}</span></div>
-    {settings.configured && <p className={`mt-4 rounded-xl px-4 py-3 text-sm font-semibold ${connectionVerified ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}>{settings.verifiedName || settings.displayPhoneNumber || `Phone ${settings.phoneNumberId}`} · {connectionVerified ? settings.connectionMode === 'coexistence' ? 'Business app + Cloud API' : 'Cloud API' : 'Authorization saved; finish setup to receive messages.'}</p>}
+    <div className="flex items-start gap-4"><div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-emerald-600 text-white"><Smartphone size={21} /></div><div className="min-w-0 flex-1"><h3 className="text-base font-black text-slate-900">WhatsApp Business</h3><p className="mt-1 text-sm text-slate-500">Connect WhatsApp Business accounts with Meta Embedded Signup.</p></div><span className={`rounded-full px-3 py-1 text-xs font-bold ${settings.connections?.length ? 'bg-emerald-50 text-emerald-700' : connectionNeedsSetup ? 'bg-amber-50 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>{settings.connections?.length ? 'Connected' : connectionNeedsSetup ? 'Setup incomplete' : 'Not connected'}</span></div>
+    {settings.connections && settings.connections.length > 0 && <ul aria-label="Connected WhatsApp accounts" className="mt-4 space-y-2">{settings.connections.map((account) => <li key={account.externalAccountId} className="flex items-center gap-3 rounded-xl border border-slate-200 p-3"><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-slate-900">{account.name || account.externalAccountId}</span><span className="block text-xs text-slate-500">{account.username || account.externalAccountId} · {account.connectionMode === 'coexistence' ? 'Business app + Cloud API' : 'Cloud API'}</span></span><button type="button" onClick={() => void handleDisconnect(account.externalAccountId)} disabled={disconnectMutation.isPending} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">{disconnectMutation.isPending ? 'Disconnecting' : 'Disconnect'}</button></li>)}</ul>}
     {connectionFeedback.message && <p role="status" className={`mt-4 rounded-xl px-4 py-3 text-sm font-semibold ${connectionFeedback.type === 'error' ? 'bg-red-50 text-red-700' : 'bg-blue-50 text-blue-800'}`}>{connectionFeedback.message}</p>}
     {!settings.configured && !settings.embeddedSignupAvailable && <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">Platform setup is incomplete: {settings.embeddedSignupMissing?.join(', ') || 'Meta app configuration'}.</p>}
-    <div className="mt-4 flex flex-wrap gap-2">{settings.configured ? <>{connectionNeedsSetup && <Button type="button" variant="outline" onClick={test} loading={testMutation.isPending}>Finish connection setup</Button>}<button type="button" onClick={() => { if (window.confirm('Disconnect this WhatsApp account from MamePilot?')) disconnectMutation.mutate(); }} disabled={disconnectMutation.isPending} className="rounded-xl border border-red-200 px-4 py-2.5 text-sm font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">{disconnectMutation.isPending ? 'Disconnecting…' : 'Disconnect'}</button></> : <Button type="button" onClick={connect} loading={popupOpening || connectMutation.isPending || sdkLoading} disabled={!settings.embeddedSignupAvailable} icon={<LogIn size={17} />}>Connect WhatsApp</Button>}</div>
+    <div className="mt-4 flex flex-wrap gap-2">{connectionNeedsSetup && <Button type="button" variant="outline" onClick={test} loading={testMutation.isPending}>Finish connection setup</Button>}<Button type="button" onClick={connect} loading={popupOpening || connectMutation.isPending || sdkLoading} disabled={!settings.embeddedSignupAvailable} icon={<LogIn size={17} />}>{settings.connections?.length ? 'Connect another number' : 'Connect WhatsApp'}</Button></div>
   </section>;
   const coexistenceConnected = connectionVerified && settings.isOnBizApp && String(settings.platformType || '').toUpperCase() === 'CLOUD_API';
   const cloudApiOnly = connectionVerified && settings.configured && !coexistenceConnected;
@@ -428,6 +440,16 @@ const WhatsAppSettingsPanel: React.FC<{ connectionOnly?: boolean }> = ({ connect
       </div>
 
       {error && <div className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-medium text-red-700">WhatsApp settings could not be loaded. Please refresh the page.</div>}
+
+      {settings.connections && settings.connections.length > 0 && (
+        <section className="rounded-xl border border-gray-200 bg-white p-5">
+          <div className="flex items-start justify-between gap-4">
+            <div><h4 className="text-base font-black text-gray-900">Connected numbers</h4><p className="mt-1 text-sm text-gray-500">Disconnect each WhatsApp number independently.</p></div>
+            <Button type="button" onClick={connect} loading={popupOpening || connectMutation.isPending || sdkLoading} disabled={!settings.embeddedSignupAvailable} icon={<Plus size={17} />}>Connect another number</Button>
+          </div>
+          <ul className="mt-4 space-y-2">{settings.connections.map((account) => <li key={account.externalAccountId} className="flex items-center gap-3 rounded-xl border border-gray-200 p-3"><span className="min-w-0 flex-1"><span className="block truncate text-sm font-semibold text-gray-900">{account.name || account.externalAccountId}</span><span className="block text-xs text-gray-500">{account.username || account.externalAccountId}</span></span><button type="button" onClick={() => void handleDisconnect(account.externalAccountId)} disabled={disconnectMutation.isPending} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">{disconnectMutation.isPending ? 'Disconnecting' : 'Disconnect'}</button></li>)}</ul>
+        </section>
+      )}
 
       <div className={`rounded-xl border p-4 ${coexistenceConnected ? 'border-emerald-100 bg-emerald-50' : cloudApiOnly ? 'border-amber-100 bg-amber-50' : connectionInProgress ? 'border-blue-100 bg-blue-50' : 'border-gray-200 bg-gray-50'}`}>
         <div className="flex items-start gap-3">

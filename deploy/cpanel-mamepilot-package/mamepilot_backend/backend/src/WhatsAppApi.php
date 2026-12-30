@@ -37,8 +37,17 @@ final class WhatsAppApi extends BaseService
         $this->requireAdmin();
         $this->ensureTables();
         $existing = $this->settingsRow() ?? [];
-        $this->registerCentralMetaAsset('whatsapp', (string) ($existing['phone_number_id'] ?? ''), false);
-        $this->upsertSettings(['access_token' => null, 'phone_number_id' => null, 'business_account_id' => null, 'display_phone_number' => null, 'verified_name' => null, 'quality_rating' => null, 'platform_type' => null, 'is_on_biz_app' => 0, 'connection_status' => 'disconnected']);
+        $phoneId = trim((string) ($params['accountId'] ?? $params['phoneNumberId'] ?? $existing['phone_number_id'] ?? ''));
+        if ($phoneId !== '') {
+            $this->database->execute(
+                'UPDATE meta_channel_accounts
+                 SET active = 0, access_token = NULL, connection_status = :status, updated_at = :updated
+                 WHERE channel = :channel AND external_account_id = :external_id',
+                [':status' => 'disconnected', ':updated' => $this->database->nowUtc(), ':channel' => 'whatsapp', ':external_id' => $phoneId]
+            );
+            $this->registerCentralMetaAsset('whatsapp', $phoneId, false);
+        }
+        $this->syncLegacyWhatsAppAccount();
         return $this->settingsResponse($this->settingsRow());
     }
 
@@ -193,16 +202,6 @@ final class WhatsAppApi extends BaseService
             throw new RuntimeException('WhatsApp login could not be completed. Please open the login window again.');
         }
 
-        // The authorization code is single-use. Persist its exchanged token
-        // immediately so a later phone lookup or subscription failure cannot
-        // make a successful Meta authorization appear to have done nothing.
-        $this->upsertSettings([
-            'access_token' => $businessToken,
-            'business_account_id' => $wabaId,
-            'graph_version' => $graphVersion,
-            'connection_status' => 'connecting',
-        ]);
-
         $phone = null;
         if ($phoneNumberId !== '') {
             $phone = $this->graphRequestWithToken('GET', '/' . rawurlencode($phoneNumberId), null, $businessToken, $graphVersion, [
@@ -230,8 +229,22 @@ final class WhatsAppApi extends BaseService
             throw new RuntimeException('WhatsApp did not return a usable phone connection.');
         }
 
-        // Persist the selected phone metadata before subscription and final
-        // Coexistence verification so partial progress remains inspectable.
+        $account = [
+            'channel' => 'whatsapp',
+            'external_account_id' => $phoneNumberId,
+            'business_account_id' => $wabaId,
+            'access_token' => $businessToken,
+            'display_name' => $this->stringOrNull($phone['verified_name'] ?? null) ?: $this->stringOrNull($phone['display_phone_number'] ?? null),
+            'username' => $this->stringOrNull($phone['display_phone_number'] ?? null),
+            'graph_version' => $graphVersion,
+            'connection_status' => 'connecting',
+            'platform_type' => $this->stringOrNull($phone['platform_type'] ?? null),
+            'is_on_biz_app' => !empty($phone['is_on_biz_app']),
+            'quality_rating' => $this->stringOrNull($phone['quality_rating'] ?? null),
+            'active' => true,
+        ];
+        $this->saveMetaChannelAccount($account);
+
         $this->upsertSettings([
             'access_token' => $businessToken,
             'phone_number_id' => $phoneNumberId,
@@ -245,7 +258,7 @@ final class WhatsAppApi extends BaseService
             'connection_status' => 'connecting',
         ]);
 
-        $settings = $this->requireConfiguredSettings();
+        $settings = $this->settingsForWhatsAppAccount($this->metaChannelAccount('whatsapp', $phoneNumberId) ?? []);
         $this->graphRequest('POST', '/' . rawurlencode($wabaId) . '/subscribed_apps', [
             'override_callback_uri' => $webhookUrl,
             'verify_token' => $verifyToken,
@@ -256,13 +269,21 @@ final class WhatsAppApi extends BaseService
         ]);
         $isOnBusinessApp = !empty($verifiedPhone['is_on_biz_app']);
         $platformType = strtoupper(trim((string) ($verifiedPhone['platform_type'] ?? '')));
+        $connectionStatus = ($isOnBusinessApp && $platformType === 'CLOUD_API') ? 'connected' : 'verification_failed';
+        $account['display_name'] = $this->stringOrNull($verifiedPhone['verified_name'] ?? null) ?: $this->stringOrNull($verifiedPhone['display_phone_number'] ?? null);
+        $account['username'] = $this->stringOrNull($verifiedPhone['display_phone_number'] ?? null);
+        $account['quality_rating'] = $this->stringOrNull($verifiedPhone['quality_rating'] ?? null);
+        $account['platform_type'] = $this->stringOrNull($platformType);
+        $account['is_on_biz_app'] = $isOnBusinessApp;
+        $account['connection_status'] = $connectionStatus;
+        $this->saveMetaChannelAccount($account);
         $this->upsertSettings([
             'display_phone_number' => $this->stringOrNull($verifiedPhone['display_phone_number'] ?? null),
             'verified_name' => $this->stringOrNull($verifiedPhone['verified_name'] ?? null),
             'quality_rating' => $this->stringOrNull($verifiedPhone['quality_rating'] ?? null),
             'platform_type' => $this->stringOrNull($platformType),
             'is_on_biz_app' => $isOnBusinessApp ? 1 : 0,
-            'connection_status' => ($isOnBusinessApp && $platformType === 'CLOUD_API') ? 'connected' : 'verification_failed',
+            'connection_status' => $connectionStatus,
         ]);
         if (!$isOnBusinessApp || $platformType !== 'CLOUD_API') {
             throw new RuntimeException('This number connected to Cloud API, but Meta did not confirm WhatsApp Business app coexistence. Please confirm that you chose the existing Business app option.');
@@ -602,7 +623,11 @@ final class WhatsAppApi extends BaseService
             "SELECT wa_message_id FROM whatsapp_messages WHERE contact_id = :contact_id AND direction = 'inbound' AND status <> 'read' AND wa_message_id IS NOT NULL ORDER BY message_at ASC LIMIT 50",
             [':contact_id' => $contactId]
         );
-        $settings = $this->settingsRow();
+        $phoneNumberId = trim((string) ($contact['phone_number_id'] ?? ''));
+        $account = $phoneNumberId !== '' ? $this->metaChannelAccount('whatsapp', $phoneNumberId, false) : null;
+        $settings = $phoneNumberId === ''
+            ? $this->settingsRow()
+            : ($account !== null && !empty($account['active']) ? $this->settingsForWhatsAppAccount($account) : []);
         foreach ($unread as $row) {
             try {
                 if ($this->isConfigured($settings)) {
@@ -629,8 +654,7 @@ final class WhatsAppApi extends BaseService
         $this->currentUser();
         $this->ensureTables();
         $contact = $this->resolveContact($params);
-        $settings = $this->settingsRow();
-        if (!$this->isConfigured($settings)) throw new RuntimeException('WhatsApp is not configured.');
+        $settings = $this->requireConfiguredSettingsForContact($contact);
         $latest = $this->database->fetchOne(
             "SELECT wa_message_id FROM whatsapp_messages WHERE contact_id = :contact_id AND direction = 'inbound' AND wa_message_id IS NOT NULL ORDER BY message_at DESC LIMIT 1",
             [':contact_id' => $contact['id']]
@@ -659,7 +683,7 @@ final class WhatsAppApi extends BaseService
             throw new RuntimeException('WhatsApp text messages are limited to 4,096 characters.');
         }
         $replyToMessageId = $this->validatedReplyMessageId($contact, $params['replyToMessageId'] ?? null);
-        $settings = $this->requireConfiguredSettings();
+        $settings = $this->requireConfiguredSettingsForContact($contact);
         $body = [
             'messaging_product' => 'whatsapp',
             'recipient_type' => 'individual',
@@ -698,7 +722,7 @@ final class WhatsAppApi extends BaseService
         }
         $messageType = $asDocument ? 'document' : $this->mediaMessageType($mime);
         $replyToMessageId = $this->validatedReplyMessageId($contact, $params['replyToMessageId'] ?? null);
-        $settings = $this->requireConfiguredSettings();
+        $settings = $this->requireConfiguredSettingsForContact($contact);
         $mediaId = $this->uploadMedia($bytes, $mime, $fileName, $settings);
         $body = [
             'messaging_product' => 'whatsapp',
@@ -736,7 +760,7 @@ final class WhatsAppApi extends BaseService
         }
         $reaction = trim((string) ($params['reaction'] ?? ''));
         if ($reaction !== '' && mb_strlen($reaction) > 16) throw new RuntimeException('Choose a single emoji reaction.');
-        $settings = $this->requireConfiguredSettings();
+        $settings = $this->requireConfiguredSettingsForContact($contact);
         $this->graphRequest('POST', '/' . rawurlencode((string) $settings['phone_number_id']) . '/messages', [
             'messaging_product' => 'whatsapp',
             'recipient_type' => 'individual',
@@ -782,7 +806,7 @@ final class WhatsAppApi extends BaseService
         if ($name === '') {
             throw new RuntimeException('Choose an approved WhatsApp template.');
         }
-        $settings = $this->requireConfiguredSettings();
+        $settings = $this->requireConfiguredSettingsForContact($contact);
         $components = is_array($params['components'] ?? null) ? $params['components'] : [];
         $response = $this->graphRequest('POST', '/' . rawurlencode((string) $settings['phone_number_id']) . '/messages', [
             'messaging_product' => 'whatsapp', 'recipient_type' => 'individual', 'to' => $this->whatsAppRecipient($contact),
@@ -825,25 +849,60 @@ final class WhatsAppApi extends BaseService
                 if (!is_array($change)) continue;
                 $field = trim((string) ($change['field'] ?? ''));
                 $value = is_array($change['value'] ?? null) ? $change['value'] : [];
+                $entryWabaId = trim((string) ($entry['id'] ?? ''));
                 if ($field === 'account_update') {
                     $event = strtoupper(trim((string) ($value['event'] ?? $value['status'] ?? '')));
                     $now = $this->database->nowUtc();
                     if (str_contains($event, 'PARTNER_REMOVED') || str_contains($event, 'DISCONNECT') || $event === 'ACCOUNT_OFFBOARDED') {
-                        $this->database->execute('UPDATE whatsapp_settings SET connection_status = \'disconnected\', is_on_biz_app = 0, last_webhook_at = :webhook_at, updated_at = :updated_at WHERE id = :id', [':webhook_at' => $now, ':updated_at' => $now, ':id' => self::SETTINGS_ID]);
+                        if ($entryWabaId !== '') {
+                            $this->database->execute(
+                                'UPDATE meta_channel_accounts SET connection_status = :status, is_on_biz_app = 0, active = 0, access_token = NULL, updated_at = :updated
+                                 WHERE channel = :channel AND business_account_id = :business_id',
+                                [':status' => 'disconnected', ':updated' => $now, ':channel' => 'whatsapp', ':business_id' => $entryWabaId]
+                            );
+                        }
+                        if ((string) ($settings['business_account_id'] ?? '') === $entryWabaId) {
+                            $this->database->execute('UPDATE whatsapp_settings SET connection_status = \'disconnected\', is_on_biz_app = 0, last_webhook_at = :webhook_at, updated_at = :updated_at WHERE id = :id', [':webhook_at' => $now, ':updated_at' => $now, ':id' => self::SETTINGS_ID]);
+                        }
                     } elseif ($event === 'ACCOUNT_RECONNECTED') {
-                        $this->database->execute('UPDATE whatsapp_settings SET connection_status = \'connected\', is_on_biz_app = 1, last_webhook_at = :webhook_at, updated_at = :updated_at WHERE id = :id', [':webhook_at' => $now, ':updated_at' => $now, ':id' => self::SETTINGS_ID]);
+                        if ($entryWabaId !== '') {
+                            $this->database->execute(
+                                'UPDATE meta_channel_accounts SET connection_status = :status, is_on_biz_app = 1, active = 1, updated_at = :updated
+                                 WHERE channel = :channel AND business_account_id = :business_id',
+                                [':status' => 'connected', ':updated' => $now, ':channel' => 'whatsapp', ':business_id' => $entryWabaId]
+                            );
+                        }
+                        if ((string) ($settings['business_account_id'] ?? '') === $entryWabaId) {
+                            $this->database->execute('UPDATE whatsapp_settings SET connection_status = \'connected\', is_on_biz_app = 1, last_webhook_at = :webhook_at, updated_at = :updated_at WHERE id = :id', [':webhook_at' => $now, ':updated_at' => $now, ':id' => self::SETTINGS_ID]);
+                        }
                     } else {
-                        $this->database->execute('UPDATE whatsapp_settings SET last_webhook_at = :webhook_at, updated_at = :updated_at WHERE id = :id', [':webhook_at' => $now, ':updated_at' => $now, ':id' => self::SETTINGS_ID]);
+                        if ((string) ($settings['business_account_id'] ?? '') === $entryWabaId) {
+                            $this->database->execute('UPDATE whatsapp_settings SET last_webhook_at = :webhook_at, updated_at = :updated_at WHERE id = :id', [':webhook_at' => $now, ':updated_at' => $now, ':id' => self::SETTINGS_ID]);
+                        }
                     }
                     continue;
                 }
                 if (!in_array($field, ['messages', 'history', 'smb_message_echoes', 'message_echoes', 'smb_app_state_sync'], true)) continue;
                 $now = $this->database->nowUtc();
-                $this->database->execute('UPDATE whatsapp_settings SET last_webhook_at = :webhook_at, updated_at = :updated_at WHERE id = :id', [':webhook_at' => $now, ':updated_at' => $now, ':id' => self::SETTINGS_ID]);
+                $phoneNumberId = trim((string) ($value['metadata']['phone_number_id'] ?? ''));
+                $account = $phoneNumberId !== '' ? $this->metaChannelAccount('whatsapp', $phoneNumberId) : null;
+                $entrySettings = $account !== null
+                    ? $this->settingsForWhatsAppAccount($account)
+                    : (($phoneNumberId === '' || $phoneNumberId === (string) ($settings['phone_number_id'] ?? '')) ? $settings : null);
+                if ($entrySettings === null) continue;
+                if ($phoneNumberId === (string) ($settings['phone_number_id'] ?? '')) {
+                    $this->database->execute('UPDATE whatsapp_settings SET last_webhook_at = :webhook_at, updated_at = :updated_at WHERE id = :id', [':webhook_at' => $now, ':updated_at' => $now, ':id' => self::SETTINGS_ID]);
+                }
 
                 $profiles = $this->extractWebhookProfiles($value);
                 foreach ($profiles['contacts'] as $waId => $profile) {
-                    $this->upsertInboundContact((string) $waId, $profile['name'], $profile['phoneNumber']);
+                    $this->upsertInboundContact(
+                        (string) $waId,
+                        $profile['name'],
+                        $profile['phoneNumber'],
+                        $phoneNumberId,
+                        (string) ($entrySettings['channel_account_name'] ?? '')
+                    );
                 }
                 if ($field === 'smb_app_state_sync') continue;
 
@@ -853,7 +912,7 @@ final class WhatsAppApi extends BaseService
                 $messages = $this->extractWebhookMessages($value);
                 foreach ($messages as $message) {
                     $isEcho = in_array($field, ['smb_message_echoes', 'message_echoes'], true);
-                    $direction = $isEcho ? 'outbound' : ($field === 'history' ? $this->historyMessageDirection($message, $settings) : 'inbound');
+                    $direction = $isEcho ? 'outbound' : ($field === 'history' ? $this->historyMessageDirection($message, $entrySettings) : 'inbound');
                     $peerFields = $direction === 'outbound'
                         ? ['to', 'to_user_id', 'to_parent_user_id', 'recipient_id', 'recipient_user_id', 'recipient_parent_user_id']
                         : ['from', 'from_user_id', 'from_parent_user_id'];
@@ -862,7 +921,7 @@ final class WhatsAppApi extends BaseService
                     foreach ($peerFields as $peerField) {
                         $rawPeer = (string) ($message[$peerField] ?? '');
                         $candidate = $this->normalizeWhatsAppUserId($rawPeer);
-                        if ($candidate !== '' && $candidate !== (string) ($settings['phone_number_id'] ?? '')) {
+                        if ($candidate !== '' && $candidate !== (string) ($entrySettings['phone_number_id'] ?? '')) {
                             $contactWaId = $candidate;
                             if (in_array($peerField, ['from', 'to', 'recipient_id'], true)) {
                                 $contactPhoneNumber = $this->normalizeWhatsAppPhoneNumber($rawPeer) ?: null;
@@ -874,7 +933,7 @@ final class WhatsAppApi extends BaseService
                         foreach (['from', 'from_user_id', 'from_parent_user_id', 'to', 'to_user_id', 'to_parent_user_id', 'recipient_id', 'recipient_user_id', 'recipient_parent_user_id'] as $peerField) {
                             $rawPeer = (string) ($message[$peerField] ?? '');
                             $candidate = $this->normalizeWhatsAppUserId($rawPeer);
-                            if ($candidate !== '' && $candidate !== (string) ($settings['phone_number_id'] ?? '')) {
+                            if ($candidate !== '' && $candidate !== (string) ($entrySettings['phone_number_id'] ?? '')) {
                                 $contactWaId = $candidate;
                                 if (in_array($peerField, ['from', 'to', 'recipient_id'], true)) {
                                     $contactPhoneNumber = $this->normalizeWhatsAppPhoneNumber($rawPeer) ?: null;
@@ -888,7 +947,7 @@ final class WhatsAppApi extends BaseService
                     $contactWaId = $profiles['canonicalIds'][$peerId] ?? $peerId;
                     $contactPhoneNumber = $profiles['phoneNumbers'][$contactWaId] ?? $contactPhoneNumber;
                     $profileName = $profiles['names'][$peerId] ?? $profiles['names'][$contactWaId] ?? null;
-                    $this->handleWebhookMessage($message, $contactWaId, $profileName, $settings, $direction, $field === 'messages', $contactPhoneNumber);
+                    $this->handleWebhookMessage($message, $contactWaId, $profileName, $entrySettings, $direction, $field === 'messages', $contactPhoneNumber);
                     $processed++;
                 }
             }
@@ -968,6 +1027,7 @@ final class WhatsAppApi extends BaseService
             'accessToken' => '',
             'phoneNumberId' => (string) ($row['phone_number_id'] ?? ''),
             'businessAccountId' => (string) ($row['business_account_id'] ?? ''),
+            'connections' => $this->metaChannelAccounts('whatsapp'),
             'verifyToken' => '',
             'appSecret' => '',
             'hasAccessToken' => trim((string) ($row['access_token'] ?? '')) !== '',
@@ -1067,6 +1127,57 @@ final class WhatsAppApi extends BaseService
             throw new RuntimeException('WhatsApp is not ready yet. Ask an administrator to finish the setup in Settings.');
         }
         return $settings;
+    }
+
+    private function settingsForWhatsAppAccount(array $account): array
+    {
+        $settings = $this->settingsRow() ?? [];
+        $settings['channel_account_id'] = (string) ($account['external_account_id'] ?? '');
+        $settings['channel_account_name'] = (string) ($account['display_name'] ?? '');
+        $settings['access_token'] = (string) ($account['access_token'] ?? '');
+        $settings['phone_number_id'] = (string) ($account['external_account_id'] ?? '');
+        $settings['business_account_id'] = (string) ($account['business_account_id'] ?? '');
+        $settings['display_phone_number'] = (string) ($account['username'] ?? '');
+        $settings['verified_name'] = (string) ($account['display_name'] ?? '');
+        $settings['graph_version'] = $account['graph_version'] ?? $settings['graph_version'] ?? self::DEFAULT_GRAPH_VERSION;
+        $settings['connection_status'] = (string) ($account['connection_status'] ?? 'connected');
+        $settings['platform_type'] = $account['platform_type'] ?? null;
+        $settings['is_on_biz_app'] = $account['is_on_biz_app'] ?? 0;
+        $settings['quality_rating'] = $account['quality_rating'] ?? null;
+        return $settings;
+    }
+
+    private function requireConfiguredSettingsForContact(array $contact): array
+    {
+        $phoneId = trim((string) ($contact['phone_number_id'] ?? ''));
+        if ($phoneId === '') return $this->requireConfiguredSettings();
+        $account = $this->metaChannelAccount('whatsapp', $phoneId, false);
+        if ($account === null || empty($account['active'])) {
+            throw new RuntimeException('This WhatsApp account is disconnected. Reconnect it in Settings before replying.');
+        }
+        $settings = $this->settingsForWhatsAppAccount($account);
+        if (!$this->isConfigured($settings)) throw new RuntimeException('This WhatsApp account is not ready to send messages.');
+        return $settings;
+    }
+
+    private function syncLegacyWhatsAppAccount(): void
+    {
+        $account = $this->database->fetchOne(
+            'SELECT * FROM meta_channel_accounts WHERE channel = :channel AND active = 1
+             ORDER BY updated_at DESC, external_account_id ASC LIMIT 1',
+            [':channel' => 'whatsapp']
+        );
+        $this->upsertSettings([
+            'access_token' => $account['access_token'] ?? null,
+            'phone_number_id' => $account['external_account_id'] ?? null,
+            'business_account_id' => $account['business_account_id'] ?? null,
+            'display_phone_number' => $account['username'] ?? null,
+            'verified_name' => $account['display_name'] ?? null,
+            'quality_rating' => $account['quality_rating'] ?? null,
+            'platform_type' => $account['platform_type'] ?? null,
+            'is_on_biz_app' => !empty($account['is_on_biz_app']) ? 1 : 0,
+            'connection_status' => $account['connection_status'] ?? 'disconnected',
+        ]);
     }
 
     /** @return array<string, mixed> */
@@ -1413,13 +1524,19 @@ final class WhatsAppApi extends BaseService
             return;
         }
         if ($this->database->fetchOne('SELECT id FROM whatsapp_messages WHERE wa_message_id = :id LIMIT 1', [':id' => $messageId]) !== null) return;
-        $contact = $this->upsertInboundContact($contactWaId, $profileName, $contactPhoneNumber);
+        $contact = $this->upsertInboundContact(
+            $contactWaId,
+            $profileName,
+            $contactPhoneNumber,
+            (string) ($settings['phone_number_id'] ?? ''),
+            (string) ($settings['channel_account_name'] ?? '')
+        );
         $text = null; $caption = null; $mediaId = null; $mime = null; $fileName = null; $localUrl = null;
         if ($type === 'text') $text = (string) ($message['text']['body'] ?? $message['body'] ?? '');
         elseif (in_array($type, ['image', 'video', 'audio', 'document', 'sticker'], true)) {
             $media = is_array($message[$type] ?? null) ? $message[$type] : [];
             $mediaId = $this->stringOrNull($media['id'] ?? null); $mime = $this->stringOrNull($media['mime_type'] ?? null); $caption = $this->stringOrNull($media['caption'] ?? null); $fileName = $this->stringOrNull($media['filename'] ?? null);
-            if ($isLiveInbound && $mediaId !== null) $localUrl = $this->downloadMedia($mediaId, $mime ?? 'application/octet-stream', $fileName ?? ($type . '-' . $messageId));
+            if ($isLiveInbound && $mediaId !== null) $localUrl = $this->downloadMedia($mediaId, $mime ?? 'application/octet-stream', $fileName ?? ($type . '-' . $messageId), $settings);
             $text = $caption;
         } elseif ($type === 'interactive') {
             $interactive = is_array($message['interactive'] ?? null) ? $message['interactive'] : [];
@@ -1503,19 +1620,28 @@ final class WhatsAppApi extends BaseService
         }
     }
 
-    private function upsertInboundContact(string $waId, ?string $profileName, ?string $phoneNumber = null): array
+    private function upsertInboundContact(string $waId, ?string $profileName, ?string $phoneNumber = null, string $phoneNumberId = '', string $accountName = ''): array
     {
         $waId = $this->normalizeWhatsAppUserId($waId);
         if ($waId === '') throw new RuntimeException('WhatsApp contact identifier is invalid.');
         $phoneNumber = $phoneNumber !== null ? $this->normalizeWhatsAppPhoneNumber($phoneNumber) : null;
-        $existing = $this->database->fetchOne('SELECT * FROM whatsapp_contacts WHERE wa_id = :wa_id LIMIT 1', [':wa_id' => $waId]);
+        $phoneNumberId = trim($phoneNumberId);
+        $existing = $phoneNumberId !== ''
+            ? $this->database->fetchOne('SELECT * FROM whatsapp_contacts WHERE wa_id = :wa_id AND phone_number_id = :phone_id LIMIT 1', [':wa_id' => $waId, ':phone_id' => $phoneNumberId])
+            : $this->database->fetchOne('SELECT * FROM whatsapp_contacts WHERE wa_id = :wa_id AND phone_number_id IS NULL LIMIT 1', [':wa_id' => $waId]);
         if ($existing !== null) {
             $existingPhoneNumber = trim((string) ($existing['phone_number'] ?? ''));
             $nextPhoneNumber = $phoneNumber ?? ($existingPhoneNumber === $waId ? '' : $existingPhoneNumber);
             $profileName = trim((string) ($profileName ?? ''));
             if ($nextPhoneNumber !== $existingPhoneNumber || $profileName !== '') {
-                $sets = ['phone_number = :phone', 'updated_at = :updated'];
-                $bindings = [':phone' => $nextPhoneNumber, ':updated' => $this->database->nowUtc(), ':id' => $existing['id']];
+                $sets = ['phone_number = :phone', 'phone_number_id = :phone_id', 'channel_account_name = :account_name', 'updated_at = :updated'];
+                $bindings = [
+                    ':phone' => $nextPhoneNumber,
+                    ':phone_id' => $phoneNumberId !== '' ? $phoneNumberId : ($existing['phone_number_id'] ?? null),
+                    ':account_name' => $accountName !== '' ? $accountName : ($existing['channel_account_name'] ?? null),
+                    ':updated' => $this->database->nowUtc(),
+                    ':id' => $existing['id'],
+                ];
                 if ($profileName !== '') {
                     $sets[] = 'profile_name = :profile';
                     $sets[] = 'name = IF(name IS NULL OR name = \'\', :name, name)';
@@ -1529,14 +1655,24 @@ final class WhatsAppApi extends BaseService
         }
         $now = $this->database->nowUtc(); $id = $this->uuid4();
         $storedPhoneNumber = $phoneNumber ?? '';
-        $this->database->execute('INSERT INTO whatsapp_contacts (id, wa_id, phone_number, name, profile_name, created_at, updated_at) VALUES (:id, :wa_id, :phone, :name, :profile, :created, :updated)', [':id' => $id, ':wa_id' => $waId, ':phone' => $storedPhoneNumber, ':name' => $profileName, ':profile' => $profileName, ':created' => $now, ':updated' => $now]);
-        return $this->database->fetchOne('SELECT * FROM whatsapp_contacts WHERE id = :id LIMIT 1', [':id' => $id]) ?: ['id' => $id, 'wa_id' => $waId, 'phone_number' => $storedPhoneNumber, 'name' => $profileName];
+        $this->database->execute(
+            'INSERT INTO whatsapp_contacts (id, wa_id, phone_number_id, channel_account_name, phone_number, name, profile_name, created_at, updated_at)
+             VALUES (:id, :wa_id, :phone_id, :account_name, :phone, :name, :profile, :created, :updated)',
+            [
+                ':id' => $id, ':wa_id' => $waId, ':phone_id' => $phoneNumberId !== '' ? $phoneNumberId : null,
+                ':account_name' => $accountName !== '' ? $accountName : null, ':phone' => $storedPhoneNumber,
+                ':name' => $profileName, ':profile' => $profileName, ':created' => $now, ':updated' => $now,
+            ]
+        );
+        return $this->database->fetchOne('SELECT * FROM whatsapp_contacts WHERE id = :id LIMIT 1', [':id' => $id]) ?: [
+            'id' => $id, 'wa_id' => $waId, 'phone_number_id' => $phoneNumberId, 'phone_number' => $storedPhoneNumber, 'name' => $profileName,
+        ];
     }
 
-    private function downloadMedia(string $mediaId, string $mime, string $fileName): ?string
+    private function downloadMedia(string $mediaId, string $mime, string $fileName, ?array $settings = null): ?string
     {
         try {
-            $settings = $this->requireConfiguredSettings();
+            $settings ??= $this->requireConfiguredSettings();
             $metadata = $this->graphRequest('GET', '/' . rawurlencode($mediaId), null, $settings);
             $url = trim((string) ($metadata['url'] ?? ''));
             if ($url === '' || !function_exists('curl_init')) {

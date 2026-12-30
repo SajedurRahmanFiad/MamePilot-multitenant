@@ -568,6 +568,8 @@ CREATE TABLE messages (
   conversation_id    VARCHAR(36) NOT NULL,
   sender             ENUM('customer','ai','staff','system') NOT NULL,
   source_channel     VARCHAR(16) NULL,
+  source_account_id  VARCHAR(191) NULL,
+  source_account_name VARCHAR(191) NULL,
   sender_name        VARCHAR(120) NOT NULL,
   sender_user_id     VARCHAR(64) NULL,
   text               MEDIUMTEXT NOT NULL,

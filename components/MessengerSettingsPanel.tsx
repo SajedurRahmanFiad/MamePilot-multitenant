@@ -227,30 +227,70 @@ const MessengerSettingsPanel: React.FC<{ connectionOnly?: boolean; channel?: 'me
     } catch (err) { setLoginError(err instanceof Error ? err.message : 'Could not start Meta login.'); }
   };
 
+  const handleDisconnect = async (accountId: string) => {
+    const accountName = (channel === 'instagram' ? settings.instagramConnections : settings.messengerConnections)
+      ?.find((account) => account.externalAccountId === accountId)?.name || 'account';
+    const channelName = channel === 'instagram' ? 'Instagram account' : 'Messenger Page';
+    if (!window.confirm(`Disconnect ${accountName} from MamePilot?`)) return;
+    try {
+      const updated = await disconnectAccount.mutateAsync({ channel, accountId });
+      setSettings(updated);
+      toast.success(`${channelName} disconnected.`);
+    } catch (disconnectError) {
+      toast.error(disconnectError instanceof Error ? disconnectError.message : `Could not disconnect the ${channelName.toLowerCase()}.`);
+    }
+  };
+
   if (isPending) return <div className="py-16 text-center text-sm font-medium text-gray-500">Loading Messenger settings...</div>;
   if (error) return <div className="rounded-2xl border border-red-100 bg-red-50 p-5 text-sm font-semibold text-red-700">{error.message}</div>;
 
   if (connectionOnly) {
     const instagramMode = channel === 'instagram';
-    const connected = instagramMode ? Boolean(settings.instagramLinked) : settings.configured;
+    const accounts = instagramMode ? settings.instagramConnections ?? [] : settings.messengerConnections ?? [];
+    const connected = accounts.length > 0 || (instagramMode ? Boolean(settings.instagramLinked) : settings.configured);
     const needsInstagramReconnect = instagramMode && Boolean(settings.instagramNeedsReconnect);
-    return <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-    <div className="flex items-start gap-4"><div className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-white ${instagramMode ? 'bg-gradient-to-br from-fuchsia-500 to-orange-400' : 'bg-blue-600'}`}>{instagramMode ? <img src="/channel-icons/instagram.png" alt="" className="h-7 w-7 rounded-lg object-cover" /> : <Facebook size={21} />}</div><div className="min-w-0 flex-1"><h3 className="text-base font-black text-slate-900">{instagramMode ? 'Instagram messages' : 'Facebook Messenger'}</h3><p className="mt-1 text-sm text-slate-500">{instagramMode ? 'Connect your Business or Creator account through Meta. A Facebook Page is not required.' : 'Connect a Facebook Page to the shared Messenger inbox.'}</p></div><span className={`rounded-full px-3 py-1 text-xs font-bold ${needsInstagramReconnect ? 'bg-amber-50 text-amber-800' : connected ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{needsInstagramReconnect ? 'Reconnect needed' : connected ? 'Connected' : 'Not connected'}</span></div>
-    {instagramMode && settings.instagramLinked && <div className="mt-4 rounded-xl bg-fuchsia-50 px-4 py-3 text-sm font-semibold text-fuchsia-800">Instagram{settings.instagramUsername ? ` @${settings.instagramUsername}` : ''} · {needsInstagramReconnect ? 'Authorization expired' : settings.instagramSubscribed ? 'Messages active' : 'Delivery setup incomplete'}</div>}
-    {!instagramMode && settings.configured && <div className="mt-4 rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800"><p>{settings.pageName || `Page ${settings.pageId}`} · {settings.subscribed ? 'Messenger active' : 'Messenger delivery setup incomplete'}</p></div>}
-    {instagramMode && needsInstagramReconnect && <p role="status" className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">Meta says this Instagram authorization has expired. Reconnect the account to restore message delivery.</p>}
-    {instagramMode && !settings.instagramUnifiedConfigured && <p role="status" className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">Instagram is not ready to connect. Ask the platform administrator to add the shared Meta app details and Instagram Unified Login configuration ID.</p>}
-    {loginError && <p role="alert" className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{loginError}</p>}
-    {connectionWarning && <p role="status" className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">{connectionWarning}</p>}
-    <div className="mt-4 flex flex-wrap gap-3">
-      {connected && !needsInstagramReconnect && (instagramMode ? !settings.instagramSubscribed : !settings.subscribed) && <Button type="button" onClick={handleSubscribe} loading={subscribePage.isPending}>Retry message setup</Button>}
-      {connected && needsInstagramReconnect
-        ? <Button type="button" onClick={() => void connectWithMeta()} loading={completeBusinessLogin.isPending || instagramLoginPending} disabled={!settings.instagramUnifiedConfigured}>Reconnect Instagram</Button>
-        : connected
-        ? <button type="button" onClick={() => { const name = instagramMode ? 'Instagram account' : 'Facebook Page'; if (window.confirm(`Disconnect this ${name} from MamePilot?`)) disconnectAccount.mutate({ channel }); }} disabled={disconnectAccount.isPending} className="rounded-xl border border-red-200 px-4 py-2.5 text-sm font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">{disconnectAccount.isPending ? 'Disconnecting…' : 'Disconnect'}</button>
-        : <Button type="button" onClick={() => void connectWithMeta()} loading={completeBusinessLogin.isPending || instagramLoginPending} disabled={instagramMode ? !settings.instagramUnifiedConfigured : !settings.loginAppId || !settings.loginConfigId}>{instagramMode ? 'Connect Instagram' : 'Connect Messenger'}</Button>}
-    </div>
-  </section>;
+    return (
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="flex items-start gap-4">
+          <div className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl text-white ${instagramMode ? 'bg-gradient-to-br from-fuchsia-500 to-orange-400' : 'bg-blue-600'}`}>
+            {instagramMode ? <img src="/channel-icons/instagram.png" alt="" className="h-7 w-7 rounded-lg object-cover" /> : <Facebook size={21} />}
+          </div>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-base font-black text-slate-900">{instagramMode ? 'Instagram messages' : 'Facebook Messenger'}</h3>
+            <p className="mt-1 text-sm text-slate-500">{instagramMode ? 'Connect Business or Creator accounts through Meta. A Facebook Page is not required.' : 'Connect Facebook Pages to the shared Messenger inbox.'}</p>
+          </div>
+          <span className={`rounded-full px-3 py-1 text-xs font-bold ${needsInstagramReconnect ? 'bg-amber-50 text-amber-800' : connected ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+            {needsInstagramReconnect ? 'Reconnect needed' : connected ? 'Connected' : 'Not connected'}
+          </span>
+        </div>
+        {accounts.length > 0 && (
+          <ul aria-label={instagramMode ? 'Connected Instagram accounts' : 'Connected Messenger Pages'} className="mt-4 space-y-2">
+            {accounts.map((account) => (
+              <li key={account.externalAccountId} className="flex items-center gap-3 rounded-xl border border-slate-200 p-3">
+                {account.pictureUrl && <img src={account.pictureUrl} alt="" className="h-9 w-9 shrink-0 rounded-full object-cover" />}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold text-slate-900">{account.name || account.externalAccountId}</span>
+                  {account.username && <span className="block truncate text-xs text-slate-500">@{account.username}</span>}
+                  <span className="block text-xs text-slate-500">{account.subscribed ? 'Message delivery active' : 'Message delivery needs setup'}</span>
+                </span>
+                <button type="button" onClick={() => void handleDisconnect(account.externalAccountId)} disabled={disconnectAccount.isPending} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-bold text-red-700 hover:bg-red-50 disabled:opacity-50">
+                  {disconnectAccount.isPending ? 'Disconnecting' : 'Disconnect'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {instagramMode && !settings.instagramUnifiedConfigured && <p role="status" className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">Instagram is not ready to connect. Ask the platform administrator to add the shared Meta app details and Instagram Unified Login configuration ID.</p>}
+        {loginError && <p role="alert" className="mt-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{loginError}</p>}
+        {connectionWarning && <p role="status" className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800">{connectionWarning}</p>}
+        <div className="mt-4 flex flex-wrap gap-3">
+          {connected && !needsInstagramReconnect && (instagramMode ? !settings.instagramSubscribed : !settings.subscribed) && <Button type="button" onClick={handleSubscribe} loading={subscribePage.isPending}>Retry message setup</Button>}
+          <Button type="button" onClick={() => void connectWithMeta()} loading={completeBusinessLogin.isPending || instagramLoginPending} disabled={instagramMode ? !settings.instagramUnifiedConfigured : !settings.loginAppId || !settings.loginConfigId}>
+            {connected ? (instagramMode ? 'Connect another Instagram account' : 'Connect another Page') : (instagramMode ? 'Connect Instagram' : 'Connect Messenger')}
+          </Button>
+        </div>
+      </section>
+    );
   }
 
   return (

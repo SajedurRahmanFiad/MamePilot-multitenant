@@ -1,5 +1,5 @@
 import React from 'react';
-import { Facebook, Instagram, MessageCircle } from 'lucide-react';
+import { Instagram, MessageCircle, MessagesSquare } from 'lucide-react';
 import { ChannelMessageCount } from '../../types/overview';
 
 interface LeadsWidgetProps {
@@ -10,7 +10,7 @@ interface LeadsWidgetProps {
 
 const channels = [
   { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
-  { id: 'facebook', label: 'Facebook', icon: Facebook },
+  { id: 'facebook', label: 'Messenger', icon: MessagesSquare },
   { id: 'instagram', label: 'Instagram', icon: Instagram },
 ] as const;
 
@@ -46,18 +46,35 @@ export const LeadsWidget: React.FC<LeadsWidgetProps> = ({
           Could not load channel activity: {error}
         </p>
       ) : (
-        <ul aria-label="Inbound messages by channel" className="mt-5 space-y-3">
-          {channels.map(({ id, label, icon: Icon }) => (
-            <li key={id} className="flex items-center justify-between gap-3">
-              <span className="inline-flex min-w-0 items-center gap-2.5">
-                <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-ui-secondary" />
-                <span className="truncate text-sm font-medium">{label}</span>
-              </span>
-              <span className="shrink-0 font-mono text-sm font-semibold tabular-nums">
-                {formatNumber(countByChannel.get(id) ?? 0)}
-              </span>
-            </li>
-          ))}
+        <ul aria-label="Inbound messages by channel" className="mt-5 space-y-4">
+          {channels.map(({ id, label, icon: Icon }) => {
+            const channel = channelCounts.find((item) => item.channel === id);
+            return (
+              <li key={id}>
+                <div className="flex items-center justify-between gap-3">
+                  <span className="inline-flex min-w-0 items-center gap-2.5">
+                    <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-ui-secondary" />
+                    <span className="truncate text-sm font-medium">{label}</span>
+                  </span>
+                  <span className="shrink-0 font-mono text-sm font-semibold tabular-nums">
+                    {formatNumber(channel?.count ?? 0)}
+                  </span>
+                </div>
+                {channel?.accounts && channel.accounts.length > 0 && (
+                  <ul aria-label={`${label} accounts`} className="ml-6 mt-2 space-y-2 border-l border-ui-border-default pl-3">
+                    {channel.accounts.map((account) => (
+                      <li key={account.id} className="flex items-center justify-between gap-3">
+                        <span className="min-w-0 truncate text-xs text-ui-secondary">{account.name}</span>
+                        <span className="shrink-0 font-mono text-xs font-medium tabular-nums text-ui-secondary">
+                          {formatNumber(account.count)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
           {unattributedCount > 0 && (
             <li className="flex items-center justify-between gap-3 border-t border-ui-border-default pt-3">
               <span className="min-w-0">

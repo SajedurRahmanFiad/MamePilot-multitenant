@@ -2018,6 +2018,19 @@ export interface FraudCheckResult {
   reports: FraudCheckReport[];
 }
 
+export interface MetaChannelAccount {
+  id: string;
+  externalAccountId: string;
+  channel: 'messenger' | 'instagram' | 'whatsapp';
+  name: string;
+  username: string;
+  pictureUrl: string;
+  status: string;
+  subscribed: boolean;
+  needsReconnect: boolean;
+  connectionMode: 'none' | 'cloud_api' | 'coexistence';
+}
+
 export interface WhatsAppSettings {
   accessToken: string;
   phoneNumberId: string;
@@ -2034,6 +2047,7 @@ export interface WhatsAppSettings {
   platformType?: string;
   isOnBizApp?: boolean;
   connectionStatus?: string;
+  connections?: MetaChannelAccount[];
   embeddedSignupAvailable?: boolean;
   embeddedSignupMissing?: string[];
   embeddedSignupAppId?: string;
@@ -2117,6 +2131,8 @@ export interface MessengerSettings {
   pageName: string;
   pageUsername: string;
   pagePictureUrl: string;
+  messengerConnections?: MetaChannelAccount[];
+  instagramConnections?: MetaChannelAccount[];
   humanAgentEnabled: boolean;
   webhookUrl: string;
   configured: boolean;
