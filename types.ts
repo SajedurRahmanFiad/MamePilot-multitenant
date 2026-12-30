@@ -2108,6 +2108,7 @@ export interface MessengerSettings {
   instagramUnifiedConfigured?: boolean;
   instagramUnifiedConfigId?: string;
   loginConfigId?: string;
+  instagramLoginConfigId?: string;
   instagramBusinessAccountId?: string;
   instagramUsername?: string;
   instagramLinked?: boolean;

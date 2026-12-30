@@ -15,6 +15,13 @@ final class Orchestrator
     private const MAX_BUFFERED_ATTACHMENTS = 10;
     private const CHANNEL_TYPING_REFRESH_SECONDS = 15;
 
+    private static function sourceChannel(array $payload, string $channel): string
+    {
+        $sourceChannel = (string) ($payload['sourceChannel'] ?? '');
+        if (in_array($sourceChannel, ['whatsapp', 'facebook', 'instagram'], true)) return $sourceChannel;
+        return in_array($channel, ['whatsapp', 'instagram'], true) ? $channel : 'facebook';
+    }
+
     /** Entry: ingest payload (API or webhook-normalized). */
     public static function processInbound(string $tenantId, array $payload): array
     {
@@ -26,6 +33,7 @@ final class Orchestrator
 
         $requestedChannel = (string) ($payload['channel'] ?? 'whatsapp');
         $channel = in_array($requestedChannel, ['messenger', 'instagram', 'whatsapp'], true) ? $requestedChannel : 'whatsapp';
+        $sourceChannel = self::sourceChannel($payload, $channel);
         $text = trim((string) ($payload['text'] ?? $payload['message'] ?? ''));
         $externalId = (string) ($payload['externalMessageId'] ?? '');
         $senderName = trim((string) ($payload['senderName'] ?? 'Customer'));
@@ -115,6 +123,7 @@ final class Orchestrator
             'tenant_id' => $tenantId,
             'conversation_id' => $conversation['id'],
             'sender' => 'customer',
+            'source_channel' => $sourceChannel,
             'sender_name' => $customer['name'] !== 'Unknown Customer' ? $customer['name'] : ($senderName ?: 'Customer'),
             'text' => $text,
             'delivery_state' => 'delivered',
@@ -539,6 +548,7 @@ final class Orchestrator
                             'tenant_id' => $tenantId,
                             'conversation_id' => $conversation['id'],
                             'sender' => 'customer',
+                            'source_channel' => self::sourceChannel($entry, (string) ($conversation['channel'] ?? '')),
                             'sender_name' => $customer['name'] !== 'Unknown Customer'
                                 ? $customer['name']
                                 : (trim((string) ($entry['senderName'] ?? 'Customer')) ?: 'Customer'),

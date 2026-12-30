@@ -52,7 +52,8 @@ final class OverviewController
 
         // ---- metric cards + chart
         $metrics = self::metrics($tenantId, $since, $period);
-        $chart = self::chart($tenantId, $since, $period);
+        $chart = self::chart($tenantId, $since);
+        $channelCounts = self::channelCounts($tenantId, $since);
 
         // ---- common questions (clustered keywords from customer messages)
         $questions = self::commonQuestions($tenantId, $since);
@@ -64,6 +65,7 @@ final class OverviewController
             'status' => $topStatus,
             'metrics' => $metrics,
             'chart' => $chart,
+            'channelCounts' => $channelCounts,
             'commonQuestions' => $questions,
             'handoverReasons' => $handoverReasons,
             'failedOrUnresolved' => $failedCases,
@@ -495,22 +497,15 @@ final class OverviewController
         return round(($cur - $prev) / $prev * 100, 1);
     }
 
-    private static function chart(string $tenantId, int $since, string $period): array
+    private static function chart(string $tenantId, int $since): array
     {
-        $hourly = $period === '24h';
-        $bucketExpression = $hourly
-            ? (Database::driver() === 'sqlite'
-                ? "strftime('%Y-%m-%d %H:00:00', m.created_at)"
-                : "DATE_FORMAT(m.created_at, '%Y-%m-%d %H:00:00')")
-            : 'DATE(m.created_at)';
-        $bucketFormat = $hourly ? 'Y-m-d H:00:00' : 'Y-m-d';
-        $interval = $hourly ? 3600 : 86400;
         $rows = Database::fetchAll(
-            "SELECT $bucketExpression AS bucket,
+            "SELECT DATE(m.created_at) AS bucket,
                     SUM(CASE WHEN m.sender = 'ai' THEN 1 ELSE 0 END) AS ai,
                     SUM(CASE WHEN m.sender = 'staff' THEN 1 ELSE 0 END) AS agent
              FROM messages m
-             WHERE m.tenant_id = :t AND m.created_at >= :s AND m.sender IN ('ai', 'staff')
+             WHERE m.tenant_id = :t AND m.created_at >= :s AND m.is_internal_note = 0
+               AND m.sender IN ('ai', 'staff')
              GROUP BY bucket ORDER BY bucket",
             ['t' => $tenantId, 's' => date('Y-m-d H:i:s', $since)]);
         $messagesByBucket = [];
@@ -521,25 +516,53 @@ final class OverviewController
             ];
         }
 
-        $start = $hourly
-            ? intdiv($since, $interval) * $interval
-            : strtotime(date('Y-m-d', $since));
-        $end = $hourly
-            ? intdiv(time(), $interval) * $interval
-            : strtotime(date('Y-m-d'));
+        $start = strtotime(date('Y-m-d', $since));
+        $end = strtotime(date('Y-m-d'));
         $out = [];
-        for ($bucket = $start; $bucket <= $end; $bucket += $interval) {
-            $key = date($bucketFormat, $bucket);
+        for ($bucket = $start; $bucket <= $end; $bucket = strtotime('+1 day', $bucket)) {
+            $key = date('Y-m-d', $bucket);
             $counts = $messagesByBucket[$key] ?? ['aiMessages' => 0, 'agentMessages' => 0];
             $out[] = [
-                'timeLabel' => date($hourly ? 'g A' : 'M j', $bucket),
-                'detailLabel' => date($hourly ? 'd/m/Y g A' : 'd/m/Y', $bucket),
+                'timeLabel' => date('M j', $bucket),
+                'detailLabel' => date('d/m/Y', $bucket),
                 'dayOfWeek' => date('l', $bucket),
                 'aiMessages' => $counts['aiMessages'],
                 'agentMessages' => $counts['agentMessages'],
             ];
         }
         return $out;
+    }
+
+    private static function channelCounts(string $tenantId, int $since): array
+    {
+        $resolvedChannel = "CASE
+            WHEN m.source_channel IN ('whatsapp', 'facebook', 'instagram') THEN m.source_channel
+            WHEN c.channel = 'whatsapp' THEN 'whatsapp'
+            ELSE 'unattributed'
+        END";
+        $rows = Database::fetchAll(
+            "SELECT $resolvedChannel AS source_channel, COUNT(*) AS total
+             FROM messages m
+             JOIN conversations c ON c.id = m.conversation_id AND c.tenant_id = m.tenant_id
+             WHERE m.tenant_id = :t AND m.created_at >= :s
+               AND m.sender = 'customer' AND m.is_internal_note = 0
+             GROUP BY $resolvedChannel",
+            ['t' => $tenantId, 's' => date('Y-m-d H:i:s', $since)]
+        );
+        $counts = ['whatsapp' => 0, 'facebook' => 0, 'instagram' => 0, 'unattributed' => 0];
+        foreach ($rows as $row) {
+            $channel = (string) $row['source_channel'];
+            if (array_key_exists($channel, $counts)) $counts[$channel] = (int) $row['total'];
+        }
+
+        $result = [];
+        foreach (['whatsapp', 'facebook', 'instagram'] as $channel) {
+            $result[] = ['channel' => $channel, 'count' => $counts[$channel]];
+        }
+        if ($counts['unattributed'] > 0) {
+            $result[] = ['channel' => 'unattributed', 'count' => $counts['unattributed']];
+        }
+        return $result;
     }
 
     private static function commonQuestions(string $tenantId, int $since): array

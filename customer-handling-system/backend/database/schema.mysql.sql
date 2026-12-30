@@ -567,6 +567,7 @@ CREATE TABLE messages (
   tenant_id          VARCHAR(36) NOT NULL,
   conversation_id    VARCHAR(36) NOT NULL,
   sender             ENUM('customer','ai','staff','system') NOT NULL,
+  source_channel     VARCHAR(16) NULL,
   sender_name        VARCHAR(120) NOT NULL,
   sender_user_id     VARCHAR(36) NULL,
   text               MEDIUMTEXT NOT NULL,
@@ -582,6 +583,7 @@ CREATE TABLE messages (
   UNIQUE KEY uq_msg_external (external_message_id),
   INDEX idx_msg_conv_created (conversation_id, created_at),
   INDEX idx_msg_tenant_created (tenant_id, created_at),
+  INDEX idx_msg_tenant_sender_created_source (tenant_id, sender, created_at, source_channel),
   CONSTRAINT fk_msg_conv FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
   CONSTRAINT fk_msg_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

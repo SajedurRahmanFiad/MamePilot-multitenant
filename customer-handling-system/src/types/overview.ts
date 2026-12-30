@@ -45,6 +45,11 @@ export interface MessageChartDataPoint {
   agentMessages: number;
 }
 
+export interface ChannelMessageCount {
+  channel: 'whatsapp' | 'facebook' | 'instagram' | 'unattributed';
+  count: number;
+}
+
 export interface CustomerQuestionStat {
   id: string;
   question: string;

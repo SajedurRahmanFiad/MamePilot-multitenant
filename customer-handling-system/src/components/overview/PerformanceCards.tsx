@@ -56,7 +56,11 @@ export const PerformanceCards: React.FC<PerformanceCardsProps> = ({
         </div>
 
         {/* Period Selector Tabs */}
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl self-start sm:self-auto">
+        <div
+          role="group"
+          aria-label="Reporting period"
+          className="flex max-w-full flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 self-start sm:self-auto"
+        >
           {(
             [
               { id: '24h', label: 'Last 24 Hours' },
@@ -67,8 +71,9 @@ export const PerformanceCards: React.FC<PerformanceCardsProps> = ({
             <button
               key={tab.id}
               type="button"
+              aria-pressed={selectedPeriod === tab.id}
               onClick={() => onSelectPeriod(tab.id)}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-border-focus whitespace-nowrap ${
                 selectedPeriod === tab.id
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-500 hover:text-slate-900'
@@ -80,7 +85,7 @@ export const PerformanceCards: React.FC<PerformanceCardsProps> = ({
         </div>
       </div>
 
-      {/* 8 Metric Cards Grid */}
+      {/* Metric cards grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {metrics.map((card) => {
           const Icon = METRIC_ICONS[card.id] || MessageSquare;

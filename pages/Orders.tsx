@@ -1106,7 +1106,7 @@ const Orders: React.FC<{ mode?: 'orders' | 'pos' }> = ({ mode = 'orders' }) => {
         </div>
         {canCreateOrders && (
           <Button
-            onClick={() => navigate(isPosMode ? '/pos' : '/orders/new')}
+            onClick={() => navigate(isPosMode ? '/pos' : '/orders/new', isPosMode ? undefined : { state: buildHistoryBackState(location) })}
             variant="primary"
             size="md"
             icon={isPosMode ? ICONS.Pos : ICONS.Plus}
@@ -1351,7 +1351,7 @@ const Orders: React.FC<{ mode?: 'orders' | 'pos' }> = ({ mode = 'orders' }) => {
             className="sm:hidden"
             entityName="order"
             entityPlural="orders"
-            onCreate={canCreateOrders ? () => navigate(isPosMode ? '/pos' : '/orders/new') : undefined}
+            onCreate={canCreateOrders ? () => navigate(isPosMode ? '/pos' : '/orders/new', isPosMode ? undefined : { state: buildHistoryBackState(location) }) : undefined}
           />
         )}
         <div className={`${!showOrdersTableLoading && displayedOrders.length === 0 ? 'hidden sm:block' : ''} overflow-x-auto`}>
@@ -1545,7 +1545,7 @@ const Orders: React.FC<{ mode?: 'orders' | 'pos' }> = ({ mode = 'orders' }) => {
                           <PortalMenu anchorEl={anchorEl} open={openActionsMenu === order.id} onClose={() => { setOpenActionsMenu(null); setAnchorEl(null); }}>
                             <>
                               {canEditSelectedOrder && (
-                                <button onClick={() => { navigate(`/orders/edit/${order.id}`); setOpenActionsMenu(null); setAnchorEl(null); }} className="w-full text-left px-4 py-2.5 text-sm hover:bg-gray-50 flex items-center gap-2 font-bold text-gray-700">{ICONS.Edit} Edit</button>
+                                <button onClick={() => { navigate(`/orders/edit/${order.id}`, { state: buildHistoryBackState(location) }); setOpenActionsMenu(null); setAnchorEl(null); }} className="w-full text-left px-4 py-2.5 text-sm hover:bg-gray-50 flex items-center gap-2 font-bold text-gray-700">{ICONS.Edit} Edit</button>
                               )}
                               {canFinalizeSelectedOrder && (
                                 <button onClick={() => { openCompletionModal(order); setOpenActionsMenu(null); setAnchorEl(null); }} className="w-full text-left px-4 py-2.5 text-sm hover:bg-gray-50 flex items-center gap-2 font-bold text-gray-700">{ICONS.Check} Complete Order</button>
@@ -1596,7 +1596,7 @@ const Orders: React.FC<{ mode?: 'orders' | 'pos' }> = ({ mode = 'orders' }) => {
                       <td className="absolute right-6 top-1/2 -translate-y-1/2 z-10 animate-in fade-in slide-in-from-right-2 duration-200 hidden sm:table-cell" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center gap-1.5 bg-white p-1.5 rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.15)] border border-[#ebf4ff]">
                           {canEditSelectedOrder && (
-                            <button onClick={() => navigate(`/orders/edit/${order.id}`)} className="p-2.5 text-gray-400 hover:text-[#0f2f57] hover:bg-[#ebf4ff] rounded-xl transition-all" title="Edit">{ICONS.Edit}</button>
+                            <button onClick={() => navigate(`/orders/edit/${order.id}`, { state: buildHistoryBackState(location) })} className="p-2.5 text-gray-400 hover:text-[#0f2f57] hover:bg-[#ebf4ff] rounded-xl transition-all" title="Edit">{ICONS.Edit}</button>
                           )}
                               {canFinalizeSelectedOrder && (
                                 <button onClick={() => openCompletionModal(order)} className="p-2.5 text-gray-400 hover:text-[#0f2f57] hover:bg-[#ebf4ff] rounded-xl transition-all" title="Complete Order">{ICONS.Check}</button>

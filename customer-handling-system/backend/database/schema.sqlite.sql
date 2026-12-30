@@ -497,6 +497,7 @@ CREATE TABLE messages (
   tenant_id TEXT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
   conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
   sender TEXT NOT NULL,
+  source_channel TEXT,
   sender_name TEXT NOT NULL,
   sender_user_id TEXT,
   text TEXT NOT NULL,
@@ -512,6 +513,7 @@ CREATE TABLE messages (
 );
 CREATE INDEX idx_msg_conv_created ON messages(conversation_id, created_at);
 CREATE INDEX idx_msg_tenant_created ON messages(tenant_id, created_at);
+CREATE INDEX idx_msg_tenant_sender_created_source ON messages(tenant_id, sender, created_at, source_channel);
 
 CREATE TABLE message_attachments (
   id TEXT PRIMARY KEY,

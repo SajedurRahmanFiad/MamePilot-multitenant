@@ -20,7 +20,7 @@ import { useRolePermissions } from '../src/hooks/useRolePermissions';
 import { formatDateTimeParts, getTodayDate, sanitizePhoneInput } from '../utils';
 import { buildOrderPageSnapshot, getGlobalCompanyPage, normalizeCompanyPage, normalizeCompanySettings } from '../src/utils/companyPages';
 import { saveOrderFormDraft, restoreOrderFormDraft } from '../src/utils/formDraft';
-import { buildHistoryBackState } from '../src/utils/navigation';
+import { buildHistoryBackState, getPreservedRouteState } from '../src/utils/navigation';
 
 type CustomerSearchOption = Pick<Customer, 'id' | 'name'> & Partial<Customer>;
 type SofaCoverItemType = NonNullable<OrderItem['sofaCoverType']>;
@@ -204,6 +204,11 @@ const OrderForm: React.FC = () => {
       </div>
     );
   }
+
+  // Route used when leaving this form; keeps the caller's URL (including list filters).
+  const location = useLocation();
+  const preservedRouteState = getPreservedRouteState(location.state);
+  const returnTo = preservedRouteState.from || '/orders';
 
   // Query data
   const queryClient = useQueryClient();
@@ -467,7 +472,7 @@ const OrderForm: React.FC = () => {
             toast.warning(isSofaCover
               ? 'Delivered, returned, cancelled, partially delivered, or exchanged orders cannot be edited.'
               : 'Orders can only be edited while Draft, On Hold, or Processing, while an exchange is processing, or by an admin after an ordinary pickup.');
-            navigate('/orders');
+            navigate(returnTo);
             return;
           }
 
@@ -479,7 +484,7 @@ const OrderForm: React.FC = () => {
 
           if (!canEditExistingOrder) {
             toast.warning('You do not have permission to edit this order.');
-            navigate('/orders');
+            navigate(returnTo);
             return;
           }
       }
@@ -547,7 +552,6 @@ const OrderForm: React.FC = () => {
   }, [companyPages.length, companySettingsLoading, existingOrderData, isEdit, normalizedCompanySettings, pageId]);
 
   // If redirected back from creating a new customer, pre-select it (read query param first, then fallback to location.state)
-  const location = useLocation();
   React.useEffect(() => {
     try {
       const params = new URLSearchParams(location.search);
@@ -1048,13 +1052,14 @@ const OrderForm: React.FC = () => {
         await updateMutation.mutateAsync({ id: id!, updates: orderData });
         toast.success('Order updated successfully');
         queryClient.invalidateQueries({ queryKey: ['orders'], exact: false });
-        navigate('/orders');
+        // Land on the edited order's details page; replacing the form keeps Back pointing at the caller (filters intact).
+        navigate(`/orders/${id}`, { replace: true, state: { from: returnTo, backMode: 'route', refreshOrdersOnBack: true } });
       } else {
         const createdOrder = await createMutation.mutateAsync(orderData as any);
         toast.success('Order created successfully');
         // Ensure orders cache is fresh before navigating
         queryClient.invalidateQueries({ queryKey: ['orders'], exact: false });
-        navigate(`/orders/${createdOrder.id}`, { state: { from: '/orders', refreshOrdersOnBack: true } });
+        navigate(`/orders/${createdOrder.id}`, { replace: true, state: { from: returnTo, backMode: 'route', refreshOrdersOnBack: true } });
       }
     } catch (err) {
       console.error('Failed to save order:', err);
@@ -1119,7 +1124,7 @@ const OrderForm: React.FC = () => {
       setDuplicateOrder(null);
       // Ensure orders cache is fresh before navigating
       queryClient.invalidateQueries({ queryKey: ['orders'], exact: false });
-      navigate(`/orders/${createdOrder.id}`, { state: { from: '/orders', refreshOrdersOnBack: true } });
+      navigate(`/orders/${createdOrder.id}`, { replace: true, state: { from: returnTo, backMode: 'route', refreshOrdersOnBack: true } });
     } catch (err) {
       console.error('Failed to save order:', err);
       const errorMsg = getErrorMessage(err);
@@ -1216,7 +1221,7 @@ const OrderForm: React.FC = () => {
       <div className="p-8 text-center">
         <h2 className="text-2xl font-bold text-gray-900 mb-4">Order Unavailable</h2>
         <p className="text-gray-500 mb-6">This order could not be found or is no longer available.</p>
-        <Button onClick={() => navigate('/orders')} variant="primary">Back to Orders</Button>
+        <Button onClick={() => navigate(returnTo)} variant="primary">Back to Orders</Button>
       </div>
     );
   }
@@ -1225,7 +1230,15 @@ const OrderForm: React.FC = () => {
     <div className="max-w-4xl mx-auto space-y-6 pb-20">
       <div className="flex items-center justify-between">
         <h2 className="text-2xl font-bold text-gray-900">{isEdit ? 'Edit Order' : 'New Order'}</h2>
-        <button onClick={() => navigate('/orders')} className="text-gray-500 hover:text-gray-700 font-medium text-sm px-4 py-2 border border-gray-200 rounded-lg bg-white transition-all">
+        <button onClick={() => {
+          // Step back to the page the form was opened from (keeps its filters);
+          // fall back to the orders list when the form was opened directly.
+          if (preservedRouteState.from && window.history.length > 1) {
+            navigate(-1);
+          } else {
+            navigate(returnTo);
+          }
+        }} className="text-gray-500 hover:text-gray-700 font-medium text-sm px-4 py-2 border border-gray-200 rounded-lg bg-white transition-all">
           Cancel
         </button>
       </div>

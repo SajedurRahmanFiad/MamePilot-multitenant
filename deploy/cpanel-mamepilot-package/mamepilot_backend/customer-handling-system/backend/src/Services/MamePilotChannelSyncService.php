@@ -166,7 +166,8 @@ final class MamePilotChannelSyncService
                 "SELECT m.id AS source_row_id, m.mid AS source_message_id, m.contact_id,
                         m.message_text, m.message_type, m.attachment_url, m.attachments_json,
                         m.media_mime_type, m.file_name, m.message_at, m.reply_to_mid AS reply_to_id,
-                        c.psid AS external_contact_id, c.name AS sender_name, NULL AS customer_phone
+                        c.psid AS external_contact_id, c.name AS sender_name, c.channel AS contact_channel,
+                        NULL AS customer_phone
                  FROM messenger_messages m
                  JOIN messenger_contacts c ON c.id = m.contact_id
                  WHERE m.direction = 'inbound' AND m.mid IS NOT NULL AND m.mid <> ''
@@ -234,7 +235,8 @@ final class MamePilotChannelSyncService
                 "SELECT m.id AS source_row_id, m.mid AS source_message_id, m.contact_id,
                         m.message_text, m.message_type, m.attachment_url, m.attachments_json,
                         m.media_mime_type, m.file_name, m.message_at, m.reply_to_mid AS reply_to_id,
-                        c.psid AS external_contact_id, c.name AS sender_name, NULL AS customer_phone
+                        c.psid AS external_contact_id, c.name AS sender_name, c.channel AS contact_channel,
+                        NULL AS customer_phone
                  FROM messenger_messages m
                  JOIN messenger_contacts c ON c.id = m.contact_id
                  WHERE m.direction = 'inbound' AND m.mid IS NOT NULL AND m.mid <> ''
@@ -452,16 +454,25 @@ final class MamePilotChannelSyncService
         $text = $rawText !== '' ? $rawText : '[Customer sent a ' . ($attachments[0]['type'] ?? 'message') . ' attachment]';
         $replyToId = trim((string) ($message['reply_to_id'] ?? ''));
         $quoted = self::quotedMessage($channel, $replyToId);
+        $sourceChannel = $channel === 'whatsapp'
+            ? 'whatsapp'
+            : (($message['contact_channel'] ?? 'messenger') === 'instagram' ? 'instagram' : 'facebook');
+        $customerPrefix = match ($sourceChannel) {
+            'instagram' => 'ig_',
+            'whatsapp' => 'wa_',
+            default => 'fb_',
+        };
 
         return [
             'channel' => $channel,
+            'sourceChannel' => $sourceChannel,
             'text' => $text,
             'channelContactId' => (string) $message['contact_id'],
             'externalMessageId' => self::externalMessageId($channel, (string) $message['source_message_id']),
             'replyToMessageId' => $replyToId !== '' ? $replyToId : null,
             'quotedText' => $quoted['text'] ?? null,
             'quotedSenderName' => $quoted['senderName'] ?? null,
-            'customerExternalId' => ($channel === 'messenger' ? 'fb_' : ($channel === 'instagram' ? 'ig_' : 'wa_')) . (string) $message['external_contact_id'],
+            'customerExternalId' => $customerPrefix . (string) $message['external_contact_id'],
             'customerPhone' => (string) ($message['customer_phone'] ?? ''),
             'senderName' => trim((string) ($message['sender_name'] ?? '')) ?: 'Customer',
             'attachments' => $attachments,

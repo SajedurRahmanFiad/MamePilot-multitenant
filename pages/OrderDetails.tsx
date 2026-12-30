@@ -231,7 +231,7 @@ const OrderDetails: React.FC = () => {
     try {
       await deleteOrderMutation.mutateAsync(order.id);
       toast.success('Order moved to the recycle bin');
-      navigate('/orders', { state: { refreshOrders: true } });
+      navigate(getPreservedRouteState(location.state).from || '/orders', { state: { refreshOrders: true } });
     } catch (err) {
       console.error('Failed to delete order:', err);
       toast.error(err instanceof Error ? err.message : 'Could not delete the order. Please try again.');
@@ -699,7 +699,7 @@ const OrderDetails: React.FC = () => {
 
     const history: Partial<Order['history']> = order.history || {};
     const defaultCreated = order.createdAt
-      ? `Created by ${createdByUser?.name || order.createdBy} on ${formatHistoryMoment(order.createdAt)}`
+      ? `Created by ${order.creatorName || createdByUser?.name || order.createdBy} on ${formatHistoryMoment(order.createdAt)}`
       : '';
 
     // Build timeline entries, expanding multi-line payment history into separate events
@@ -2222,7 +2222,7 @@ const OrderDetails: React.FC = () => {
         history: { created: `${user.name} created this order as duplicate on ${formatHistoryMoment(new Date())}` }
       };
       await createOrderMutation.mutateAsync(duplicateOrder as any);
-      navigate('/orders');
+      navigate(getPreservedRouteState(location.state).from || '/orders', { state: { refreshOrders: true } });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not duplicate the order. Please try again.');
     }
@@ -2434,7 +2434,7 @@ const OrderDetails: React.FC = () => {
                     )}
                     <div className="md:hidden border-t my-1"></div>
                     {canEditCurrentOrder && (
-                      <button onClick={() => navigate(`/orders/edit/${order.id}`)} className="w-full text-left px-4 py-2.5 text-sm hover:bg-gray-50 flex items-center gap-2 font-bold text-gray-700">
+                      <button onClick={() => navigate(`/orders/edit/${order.id}`, { replace: true, state: getPreservedRouteState(location.state) })} className="w-full text-left px-4 py-2.5 text-sm hover:bg-gray-50 flex items-center gap-2 font-bold text-gray-700">
                         {ICONS.Edit} Edit Order
                       </button>
                     )}

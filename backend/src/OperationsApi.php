@@ -1909,7 +1909,17 @@ final class OperationsApi extends BaseService
     private function fetchOrderRowById(string $id): ?array
     {
         return $this->database->fetchOne(
-            'SELECT o.*, c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address, u.name AS creator_name
+            'SELECT o.*, c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address,
+                    CASE WHEN u.id = \'woocommerce-system\' THEN COALESCE(
+                        (SELECT CONCAT(\'WooCommerce (\', wcs.store_name, \')\')
+                         FROM woocommerce_order_links wcl
+                         JOIN woocommerce_stores wcs ON wcs.id = wcl.store_id
+                         WHERE wcl.order_id = o.id
+                           AND TRIM(COALESCE(wcs.store_name, \'\')) <> \'\'
+                         ORDER BY wcl.created_at ASC
+                         LIMIT 1),
+                        u.name
+                    ) ELSE u.name END AS creator_name
              FROM orders o
              LEFT JOIN customers c ON c.id = o.customer_id
              LEFT JOIN users u ON u.id = o.created_by
@@ -6418,7 +6428,17 @@ final class OperationsApi extends BaseService
     public function fetchPosPendingSales(array $params = []): array
     {
         $rows = $this->database->fetchAll(
-            'SELECT o.*, c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address, u.name AS creator_name
+            'SELECT o.*, c.name AS customer_name, c.phone AS customer_phone, c.address AS customer_address,
+                    CASE WHEN u.id = \'woocommerce-system\' THEN COALESCE(
+                        (SELECT CONCAT(\'WooCommerce (\', wcs.store_name, \')\')
+                         FROM woocommerce_order_links wcl
+                         JOIN woocommerce_stores wcs ON wcs.id = wcl.store_id
+                         WHERE wcl.order_id = o.id
+                           AND TRIM(COALESCE(wcs.store_name, \'\')) <> \'\'
+                         ORDER BY wcl.created_at ASC
+                         LIMIT 1),
+                        u.name
+                    ) ELSE u.name END AS creator_name
              FROM orders o
              LEFT JOIN customers c ON c.id = o.customer_id
              LEFT JOIN users u ON u.id = o.created_by

@@ -166,10 +166,29 @@ try {
         wooCheck((string) $order['page_id'] === 'company-online', 'Company page mapping was not saved.');
         wooCheck(is_array($snapshot) && ($snapshot['name'] ?? '') === 'Online Company', 'Invoice company snapshot is incorrect.');
         wooCheck((string) $order['source_ad'] === 'WooCommerce', 'WooCommerce order source was not recorded.');
-        wooCheck((string) $order['status'] === 'On Hold', 'Imported order did not enter the local On Hold workflow.');
+        wooCheck((string) $order['status'] === 'Draft', 'Imported order did not enter the local Draft workflow.');
     }
     wooCheck(abs((float) $orders[0]['paid_amount']) < 0.01, 'Imported order touched the payment amount.');
     wooCheck(abs((float) $orders[1]['paid_amount']) < 0.01, 'Imported order touched the payment amount.');
+
+    $viewOrders = $database->fetchAll(
+        'SELECT creatorName FROM orders_with_customer_creator ORDER BY orderNumber ASC'
+    );
+    wooCheck(count($viewOrders) === 2, 'Orders view did not return the imported orders.');
+    foreach ($viewOrders as $viewOrder) {
+        wooCheck(
+            (string) $viewOrder['creatorName'] === 'WooCommerce (Test Woo Shop)',
+            'Created by does not include the WooCommerce website name.'
+        );
+    }
+
+    $fetchOrderRowById = new ReflectionMethod(OperationsApi::class, 'fetchOrderRowById');
+    $fetchOrderRowById->setAccessible(true);
+    $detailRow = $fetchOrderRowById->invoke(new OperationsApi($database, $auth, $config), $orders[0]['id']);
+    wooCheck(
+        (string) ($detailRow['creator_name'] ?? '') === 'WooCommerce (Test Woo Shop)',
+        'Order detail created by does not include the WooCommerce website name.'
+    );
     $placeholderProduct = $database->fetchOne(
         'SELECT p.stock FROM products p JOIN woocommerce_product_links l ON l.product_id = p.id WHERE l.store_id = :store_id AND l.wc_product_id = :wc_product_id LIMIT 1',
         [':store_id' => 'woo-store-1', ':wc_product_id' => 501]
@@ -192,7 +211,7 @@ try {
 
     echo json_encode([
         'success' => true, 'signatureValidation' => 'passed', 'customerUpsert' => 'passed',
-        'companyBranding' => 'passed', 'createdBy' => 'WooCommerce',
+        'companyBranding' => 'passed', 'createdBy' => 'WooCommerce (Test Woo Shop)',
         'duplicateReplay' => 'passed', 'placeholderStock' => 'passed',
         'systemUserExclusion' => 'passed', 'counts' => $counts,
     ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . PHP_EOL;

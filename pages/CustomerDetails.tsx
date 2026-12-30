@@ -325,7 +325,7 @@ const CustomerDetails: React.FC = () => {
                               <td className="absolute inset-y-0 right-0 flex items-center pr-6 bg-gradient-to-l from-emerald-50 via-emerald-50 to-transparent">
                                 <div className="flex items-center gap-1 bg-white p-1 rounded-lg shadow-lg border border-[#c7dff5] animate-in fade-in slide-in-from-right-2 duration-200" onClick={e => e.stopPropagation()}>
                                   {canEditOrder && (
-                                    <button title="Edit" onClick={() => navigate(`/orders/edit/${order.id}`)} className="p-2 text-gray-500 hover:text-[#0f2f57] hover:bg-[#ebf4ff] rounded-md transition-colors">
+                                    <button title="Edit" onClick={() => navigate(`/orders/edit/${order.id}`, { state: buildHistoryBackState(location) })} className="p-2 text-gray-500 hover:text-[#0f2f57] hover:bg-[#ebf4ff] rounded-md transition-colors">
                                       {ICONS.Edit}
                                     </button>
                                   )}
