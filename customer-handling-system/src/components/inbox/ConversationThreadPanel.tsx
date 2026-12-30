@@ -9,7 +9,6 @@ import {
   Bookmark,
   Lock,
   MessageSquare,
-  Bot,
   UserCheck,
   CheckCircle2,
   AlertCircle,
@@ -24,6 +23,7 @@ import {
   RefreshCw,
   Image as ImageIcon,
   User,
+  X,
 } from 'lucide-react';
 import { useApiData } from '../../hooks/useApiData';
 import { api, apiAssetUrl } from '../../lib/api';
@@ -33,8 +33,8 @@ interface ConversationThreadPanelProps {
   messages: Message[];
   onSendMessage: (text: string, isInternalNote: boolean, attachment?: any) => void;
   onTakeoverFromAi: () => void;
-  onReturnControlToAi: () => void;
-  isAiControlPending?: boolean;
+  onResolveConversation: () => void;
+  isConversationActionPending?: boolean;
   onOpenCorrectionModal: (message: Message) => void;
   onOpenTransferModal: () => void;
   onBackToList?: () => void;
@@ -47,8 +47,8 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
   messages,
   onSendMessage,
   onTakeoverFromAi,
-  onReturnControlToAi,
-  isAiControlPending = false,
+  onResolveConversation,
+  isConversationActionPending = false,
   onOpenCorrectionModal,
   onOpenTransferModal,
   onBackToList,
@@ -83,14 +83,14 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
   }, [inputText]);
 
   const handleSend = () => {
-    if (!inputText.trim() && !pendingAttachment) return;
+    if (!isHumanControlled || (!inputText.trim() && !pendingAttachment)) return;
     onSendMessage(inputText, isInternalNote, pendingAttachment ?? undefined);
     setInputText('');
     setPendingAttachment(null);
   };
 
   const handleAttachment = async (file?: File) => {
-    if (!file) return;
+    if (!isHumanControlled || !file) return;
     try {
       const { url } = await api.upload<{ url: string }>('/inbox/upload', file);
       setPendingAttachment({ type: file.type.startsWith('image/') ? 'image' : file.type.startsWith('audio/') ? 'audio' : 'file', url, name: file.name, size: `${Math.max(1, Math.round(file.size / 1024))} KB` });
@@ -100,12 +100,24 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
   };
 
   const handleSelectCanned = (text: string) => {
+    if (!isHumanControlled) return;
     setInputText(text);
     setIsCannedDropdownOpen(false);
   };
 
   const isWhatsApp = conversation.channel === 'whatsapp';
   const isInstagram = conversation.channel === 'instagram';
+  const isResolved = conversation.status === 'resolved';
+  const isHumanControlled = !isResolved
+    && (conversation.aiStatus === 'human_controlled' || conversation.handoff);
+
+  useEffect(() => {
+    if (isHumanControlled) return;
+    setInputText('');
+    setPendingAttachment(null);
+    setIsInternalNote(false);
+    setIsCannedDropdownOpen(false);
+  }, [isHumanControlled]);
 
   return (
     <div className="flex-1 flex flex-col h-full bg-slate-50/50 overflow-hidden relative">
@@ -144,28 +156,30 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={conversation.handoff ? onReturnControlToAi : onTakeoverFromAi}
-            className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-wait ${
-              conversation.handoff
+            onClick={isHumanControlled ? onResolveConversation : onTakeoverFromAi}
+            className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed ${
+              isHumanControlled
                 ? 'border border-ui-border-strong bg-ui-card text-ui-primary hover:bg-ui-sunken active:bg-ui-sunken'
-                : 'bg-ui-action text-ui-on-action hover:bg-ui-action-hover active:bg-[var(--color-action-primary-active)]'
+                : isResolved
+                  ? 'border border-ui-border-default bg-ui-sunken text-ui-secondary'
+                  : 'bg-ui-action text-ui-on-action hover:bg-ui-action-hover active:bg-ui-action-active'
             }`}
-            title={conversation.handoff ? 'Release conversation to AI' : 'Take over conversation from AI'}
-            aria-label={isAiControlPending
-              ? conversation.handoff ? 'Releasing conversation to AI' : 'Taking over conversation'
-              : conversation.handoff ? 'Release conversation to AI' : 'Take over conversation from AI'}
-            aria-busy={isAiControlPending}
-            disabled={isAiControlPending}
+            title={isResolved ? 'Conversation is resolved' : isHumanControlled ? 'Mark this conversation as resolved' : 'Take over conversation from AI'}
+            aria-label={isConversationActionPending
+              ? isHumanControlled ? 'Resolving conversation' : 'Taking over conversation'
+              : isResolved ? 'Conversation resolved' : isHumanControlled ? 'Mark conversation as resolved' : 'Take over conversation from AI'}
+            aria-busy={isConversationActionPending}
+            disabled={isConversationActionPending || isResolved}
           >
-            {isAiControlPending
+            {isConversationActionPending
               ? <RefreshCw className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden="true" />
-              : conversation.handoff
-                ? <Bot className="h-3.5 w-3.5" aria-hidden="true" />
+              : isHumanControlled || isResolved
+                ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                 : <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />}
             <span className="hidden sm:inline">
-              {isAiControlPending
-                ? conversation.handoff ? 'Releasing...' : 'Taking over...'
-                : conversation.handoff ? 'Release to AI' : 'Take Over'}
+              {isConversationActionPending
+                ? isHumanControlled ? 'Resolving...' : 'Taking over...'
+                : isHumanControlled || isResolved ? 'Resolved' : 'Take Over'}
             </span>
           </button>
 
@@ -434,9 +448,10 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
             <button
               type="button"
               onClick={() => setSelectedSourceToView(null)}
-              className="text-slate-400 hover:text-white text-xs"
+              aria-label="Close source preview"
+              className="inline-flex min-h-6 min-w-6 items-center justify-center rounded text-slate-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
             >
-              ✕
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>
           <p className="text-xs text-slate-300 leading-relaxed font-sans">
@@ -447,13 +462,20 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
 
       {/* Composer Section */}
       <div className="p-3 sm:p-4 bg-white border-t border-slate-200/90 shrink-0 space-y-2">
+        {!isHumanControlled && (
+          <p id="composer-lock-hint" className="text-xs text-ui-secondary">
+            {isResolved ? 'This conversation is resolved.' : 'Take over this conversation to reply to the customer.'}
+          </p>
+        )}
         {/* Composer Mode Switcher: Customer Reply vs Internal Staff Note */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-lg text-xs font-semibold">
             <button
               type="button"
               onClick={() => setIsInternalNote(false)}
-              className={`px-3 py-1 rounded-md transition-colors flex items-center gap-1.5 ${
+              disabled={!isHumanControlled}
+              aria-pressed={!isInternalNote}
+              className={`px-3 py-1 rounded-md transition-colors flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
                 !isInternalNote
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-500 hover:text-slate-900'
@@ -466,7 +488,9 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
             <button
               type="button"
               onClick={() => setIsInternalNote(true)}
-              className={`px-3 py-1 rounded-md transition-colors flex items-center gap-1.5 ${
+              disabled={!isHumanControlled}
+              aria-pressed={isInternalNote}
+              className={`px-3 py-1 rounded-md transition-colors flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${
                 isInternalNote
                   ? 'bg-amber-100 text-amber-900 shadow-xs'
                   : 'text-slate-500 hover:text-slate-900'
@@ -483,7 +507,9 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
             <button
               type="button"
               onClick={() => setIsCannedDropdownOpen(!isCannedDropdownOpen)}
-              className="px-2.5 py-1 text-xs font-semibold rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 flex items-center gap-1.5 transition-colors"
+              disabled={!isHumanControlled}
+              aria-expanded={isCannedDropdownOpen}
+              className="px-2.5 py-1 text-xs font-semibold rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 border border-slate-200 flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Bookmark className="w-3.5 h-3.5" />
               <span className="sm:hidden">Saved</span>
@@ -500,7 +526,8 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
                     key={can.id}
                     type="button"
                     onClick={() => handleSelectCanned(can.text)}
-                    className="w-full text-left p-2 rounded-xl hover:bg-slate-50 text-xs transition-colors space-y-0.5"
+                    disabled={!isHumanControlled}
+                    className="w-full text-left p-2 rounded-xl hover:bg-slate-50 text-xs transition-colors space-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     <div className="font-semibold text-slate-900 flex items-center justify-between">
                       <span>{can.title}</span>
@@ -526,6 +553,7 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
           <textarea
             ref={textareaRef}
             rows={2}
+            disabled={!isHumanControlled}
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
             onKeyDown={(e) => {
@@ -534,23 +562,27 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
                 handleSend();
               }
             }}
+            aria-describedby={!isHumanControlled ? 'composer-lock-hint' : undefined}
             placeholder={
-              isInternalNote
-                ? 'Add an internal note for staff colleagues (never shown to customer)...'
-                : 'Type a message to customer (Enter to send, Shift+Enter for newline)...'
+              !isHumanControlled
+                ? isResolved ? 'This conversation has been resolved.' : 'Take over this conversation to send a reply.'
+                : isInternalNote
+                  ? 'Add an internal note for staff colleagues (never shown to customer)...'
+                  : 'Type a message to customer (Enter to send, Shift+Enter for newline)...'
             }
-            className="w-full p-3 text-xs bg-transparent border-none outline-none resize-none text-slate-900 placeholder:text-slate-400"
+            className="w-full p-3 text-xs bg-transparent border-none outline-none resize-none text-slate-900 placeholder:text-slate-400 focus-visible:ring-2 focus-visible:ring-ui-border-focus disabled:cursor-not-allowed disabled:opacity-60"
           />
-          {pendingAttachment && <div className="px-3 py-1 text-[11px] text-slate-600">Attached: {pendingAttachment.name} <button type="button" className="ml-2 text-rose-600" onClick={() => setPendingAttachment(null)}>Remove</button></div>}
+          {pendingAttachment && <div className="px-3 py-1 text-[11px] text-slate-600">Attached: {pendingAttachment.name} <button type="button" disabled={!isHumanControlled} className="ml-2 inline-flex min-h-6 items-center rounded px-1 text-rose-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed" onClick={() => setPendingAttachment(null)}>Remove</button></div>}
 
           {/* Composer Footer Actions */}
           <div className="p-2 flex items-center justify-between">
             <div className="flex items-center gap-2 text-slate-400">
-              <input ref={attachmentInputRef} type="file" className="hidden" onChange={(e) => { void handleAttachment(e.target.files?.[0]); e.currentTarget.value = ''; }} />
+              <input ref={attachmentInputRef} type="file" disabled={!isHumanControlled} className="hidden" onChange={(e) => { void handleAttachment(e.target.files?.[0]); e.currentTarget.value = ''; }} />
               <button
                 type="button"
                 onClick={() => attachmentInputRef.current?.click()}
-                className="p-1 hover:text-slate-700 rounded-lg hover:bg-slate-200/60 transition-colors"
+                disabled={!isHumanControlled}
+                className="p-1 hover:text-slate-700 rounded-lg hover:bg-slate-200/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
                 title="Attach file / image"
               >
                 <Paperclip className="w-4 h-4" />
@@ -560,12 +592,12 @@ export const ConversationThreadPanel: React.FC<ConversationThreadPanelProps> = (
             <button
               type="button"
               onClick={handleSend}
-              disabled={!inputText.trim() && !pendingAttachment}
-              className={`px-4 py-2 text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 ${
+              disabled={!isHumanControlled || (!inputText.trim() && !pendingAttachment)}
+              className={`px-4 py-2 text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 ${
                 isInternalNote
                   ? 'bg-amber-800 text-white hover:bg-amber-900 disabled:opacity-50'
-                  : 'bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50'
-              }`}
+                  : 'bg-ui-action text-ui-on-action hover:bg-ui-action-hover active:bg-ui-action-active disabled:opacity-50'
+              } disabled:cursor-not-allowed`}
             >
               <span>{isInternalNote ? 'Save Note' : 'Send'}</span>
               <Send className="w-3.5 h-3.5" />

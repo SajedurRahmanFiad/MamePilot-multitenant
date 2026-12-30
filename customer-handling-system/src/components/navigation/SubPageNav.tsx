@@ -42,7 +42,7 @@ export function SubPageNav<T extends string>({
         <span
           className={`text-[10px] px-1.5 py-0.5 rounded-md font-mono font-medium transition-colors ${
             isActive
-              ? 'bg-slate-800 text-slate-100'
+              ? 'bg-ui-action-active text-ui-on-action'
               : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200'
           }`}
         >
@@ -53,7 +53,7 @@ export function SubPageNav<T extends string>({
 
     if (tab.badge) {
       let colorClass = isActive
-        ? 'bg-slate-800 text-slate-100'
+        ? 'bg-ui-action-active text-ui-on-action'
         : 'bg-slate-100 text-slate-700';
 
       if (tab.badgeVariant === 'success' || tab.badge === 'Auto Active' || tab.badge === 'Active') {
@@ -114,9 +114,9 @@ export function SubPageNav<T extends string>({
                   onClick={() => onChangeTab(tab.id)}
                   className={`group shrink-0 flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all duration-150 cursor-pointer ${
                     isActive
-                      ? 'bg-slate-900 text-white shadow-xs'
+                      ? 'bg-ui-action text-ui-on-action shadow-xs'
                       : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 active:bg-slate-200'
-                  }`}
+                  } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2`}
                 >
                   {Icon && (
                     <Icon
@@ -158,9 +158,9 @@ export function SubPageNav<T extends string>({
                         onClick={() => onChangeTab(tab.id)}
                         className={`group w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium text-left transition-all duration-150 cursor-pointer ${
                           isActive
-                            ? 'bg-slate-900 text-white font-semibold shadow-xs'
+                            ? 'bg-ui-action text-ui-on-action font-semibold shadow-xs'
                             : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
-                        }`}
+                        } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0 pr-1">
                           {Icon && (
@@ -194,9 +194,9 @@ export function SubPageNav<T extends string>({
                     onClick={() => onChangeTab(tab.id)}
                     className={`group w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium text-left transition-all duration-150 cursor-pointer ${
                       isActive
-                        ? 'bg-slate-900 text-white font-semibold shadow-xs'
+                        ? 'bg-ui-action text-ui-on-action font-semibold shadow-xs'
                         : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100/80'
-                    }`}
+                    } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0 pr-1">
                       {Icon && (

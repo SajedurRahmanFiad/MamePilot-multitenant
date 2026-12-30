@@ -131,8 +131,8 @@ export const KnowledgePage: React.FC = () => {
     <div className="space-y-6">
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white text-xs font-medium px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2 border border-slate-700 animate-in fade-in slide-in-from-bottom-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+        <div role="status" className="fixed bottom-6 right-6 z-50 bg-ui-card text-ui-primary text-xs font-medium px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2 border border-ui-border-default animate-in fade-in slide-in-from-bottom-2">
+          <CheckCircle2 className="w-4 h-4 text-[var(--color-feedback-success-icon)] shrink-0" />
           <span>{toastMessage}</span>
         </div>
       )}
@@ -149,7 +149,7 @@ export const KnowledgePage: React.FC = () => {
               <button
                 type="button"
                 onClick={handleTriggerFullReindex}
-                className="w-full px-3 py-2 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white flex items-center justify-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+                className="w-full px-3 py-2 rounded-xl text-xs font-semibold bg-ui-action hover:bg-ui-action-hover active:bg-ui-action-active text-ui-on-action flex items-center justify-center gap-1.5 transition-colors shadow-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
               >
                 <Cpu className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Re-index Workspace</span>

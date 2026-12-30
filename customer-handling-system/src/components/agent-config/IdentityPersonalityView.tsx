@@ -79,7 +79,7 @@ export const IdentityPersonalityView: React.FC<IdentityPersonalityViewProps> = (
       <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 shadow-xs space-y-5">
         <div>
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <User className="w-4 h-4 text-indigo-600 shrink-0" />
+            <User className="w-4 h-4 text-ui-action shrink-0" />
             <span>Agent Identity & Brand Baseline</span>
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -129,7 +129,7 @@ export const IdentityPersonalityView: React.FC<IdentityPersonalityViewProps> = (
                     onClick={() => handleLanguageToggle(lang)}
                     className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex items-start gap-3 ${
                       isChecked
-                        ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                        ? 'bg-ui-action text-ui-on-action border-ui-action shadow-xs'
                         : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                     }`}
                   >
@@ -137,7 +137,7 @@ export const IdentityPersonalityView: React.FC<IdentityPersonalityViewProps> = (
                       type="checkbox"
                       checked={isChecked}
                       onChange={() => {}}
-                      className="mt-0.5 rounded text-slate-900 focus:ring-0"
+                      className="mt-0.5 rounded accent-ui-action focus:ring-0"
                     />
                     <div>
                       <div className="text-xs font-bold">{lang}</div>
@@ -166,7 +166,7 @@ export const IdentityPersonalityView: React.FC<IdentityPersonalityViewProps> = (
                   type="button"
                   aria-pressed={config.primaryLanguage === language}
                   onClick={() => handleTextChange('primaryLanguage', language)}
-                  className={`rounded-xl border px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 ${config.primaryLanguage === language ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'}`}
+                  className={`rounded-xl border px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 ${config.primaryLanguage === language ? 'border-ui-action bg-ui-action text-ui-on-action' : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'}`}
                 >
                   {language}
                 </button>
@@ -198,7 +198,7 @@ export const IdentityPersonalityView: React.FC<IdentityPersonalityViewProps> = (
                 onClick={() => handleTextChange('tone', t.id)}
                 className={`p-4 rounded-2xl border cursor-pointer transition-all ${
                   isSelected
-                    ? 'border-indigo-600 bg-indigo-50/40 ring-1 ring-indigo-600'
+                    ? 'border-ui-action bg-ui-card ring-1 ring-ui-action'
                     : 'border-slate-200 bg-slate-50 hover:bg-slate-100/80'
                 }`}
               >
@@ -206,7 +206,7 @@ export const IdentityPersonalityView: React.FC<IdentityPersonalityViewProps> = (
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-slate-900">{t.label}</span>
                     {isSelected && (
-                      <span className="w-2 h-2 rounded-full bg-indigo-600" />
+                      <span className="w-2 h-2 rounded-full bg-ui-action" />
                     )}
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1">{t.desc}</p>
@@ -230,7 +230,7 @@ export const IdentityPersonalityView: React.FC<IdentityPersonalityViewProps> = (
                   onClick={() => handleTextChange('emojiUsage', eOpt.id)}
                   className={`p-2.5 rounded-xl border flex items-center justify-between cursor-pointer transition-colors ${
                     config.emojiUsage === eOpt.id
-                      ? 'bg-slate-900 text-white border-slate-900'
+                      ? 'bg-ui-action text-ui-on-action border-ui-action'
                       : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
@@ -240,7 +240,7 @@ export const IdentityPersonalityView: React.FC<IdentityPersonalityViewProps> = (
                       name="emojiUsage"
                       checked={config.emojiUsage === eOpt.id}
                       onChange={() => {}}
-                      className="text-slate-900 focus:ring-0"
+                      className="accent-ui-action focus:ring-0"
                     />
                     <span className="text-xs font-semibold">{eOpt.label}</span>
                   </div>
@@ -265,7 +265,7 @@ export const IdentityPersonalityView: React.FC<IdentityPersonalityViewProps> = (
                   onClick={() => handleTextChange('messageLength', mOpt.id)}
                   className={`p-2.5 rounded-xl border flex items-center justify-between cursor-pointer transition-colors ${
                     config.messageLength === mOpt.id
-                      ? 'bg-slate-900 text-white border-slate-900'
+                      ? 'bg-ui-action text-ui-on-action border-ui-action'
                       : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
@@ -275,7 +275,7 @@ export const IdentityPersonalityView: React.FC<IdentityPersonalityViewProps> = (
                       name="messageLength"
                       checked={config.messageLength === mOpt.id}
                       onChange={() => {}}
-                      className="text-slate-900 focus:ring-0"
+                      className="accent-ui-action focus:ring-0"
                     />
                     <div>
                       <span className="text-xs font-semibold block">{mOpt.label}</span>
@@ -317,7 +317,7 @@ export const IdentityPersonalityView: React.FC<IdentityPersonalityViewProps> = (
               type="button"
               aria-pressed={config.banglishReplyStyle === value}
               onClick={() => handleTextChange('banglishReplyStyle', value)}
-              className={`w-full rounded-xl border px-3 py-2 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 ${config.banglishReplyStyle === value ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'}`}
+              className={`w-full rounded-xl border px-3 py-2 text-left text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 ${config.banglishReplyStyle === value ? 'border-ui-action bg-ui-action text-ui-on-action' : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'}`}
             >
               {label}
             </button>

@@ -132,7 +132,7 @@ export const TotalMessagesChart: React.FC<TotalMessagesChartProps> = ({
   return (
     <section
       aria-labelledby="total-messages-title"
-      className="rounded-3xl border border-ui-border-default bg-ui-card p-5 text-ui-primary shadow-xs sm:p-7 lg:col-span-2"
+      className="rounded-2xl border border-ui-border-default bg-ui-card p-5 text-ui-primary shadow-xs sm:p-7 lg:col-span-2"
     >
       <header className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
         <div>

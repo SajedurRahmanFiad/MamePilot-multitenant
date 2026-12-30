@@ -50,7 +50,7 @@ export const InboxPage: React.FC = () => {
   const [correctingMessage, setCorrectingMessage] = useState<Message | null>(null);
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [pendingAiControlConversationId, setPendingAiControlConversationId] = useState<string | null>(null);
+  const [pendingConversationActionId, setPendingConversationActionId] = useState<string | null>(null);
   const listQ = useApiData<{ conversations: Array<Record<string, any>> }>('/inbox/conversations?limit=200');
   const handoffQ = useApiData<{ conversations: Array<Record<string, any>> }>(
     activeFilter === 'handoff' ? '/inbox/conversations?status=handoff&limit=500' : null,
@@ -225,6 +225,7 @@ export const InboxPage: React.FC = () => {
     }).then(({ message }) => {
       setMessagesMap((prev) => ({ ...prev, [selectedConvId]: [...(prev[selectedConvId] || []), message] }));
       listQ.reload();
+      if (!isInternalNote) window.dispatchEvent(new Event('mamepilot:inbox-message-sent'));
       showToast(isInternalNote ? 'Internal note saved' : 'Reply recorded');
     }).catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not send message'));
   };
@@ -306,23 +307,22 @@ export const InboxPage: React.FC = () => {
   }, [selectedConvId]);
   const handleTakeoverFromAi = () => {
     const conversationId = selectedConvId;
-    if (!conversationId || pendingAiControlConversationId) return;
-    setPendingAiControlConversationId(conversationId);
+    if (!conversationId || pendingConversationActionId) return;
+    setPendingConversationActionId(conversationId);
     api.post(`/inbox/conversations/${conversationId}/ai-control`, { action: 'takeover' })
       .then(() => { refreshThread(); showToast('Conversation taken over'); })
       .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not take over'))
-      .finally(() => setPendingAiControlConversationId(null));
+      .finally(() => setPendingConversationActionId(null));
   };
 
-  // 3. Return Control to AI
-  const handleReturnControlToAi = () => {
+  const handleResolveConversation = () => {
     const conversationId = selectedConvId;
-    if (!conversationId || pendingAiControlConversationId) return;
-    setPendingAiControlConversationId(conversationId);
-    api.post(`/inbox/conversations/${conversationId}/ai-control`, { action: 'release' })
-      .then(() => { refreshThread(); showToast('Conversation released to AI'); })
-      .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not return control'))
-      .finally(() => setPendingAiControlConversationId(null));
+    if (!conversationId || pendingConversationActionId) return;
+    setPendingConversationActionId(conversationId);
+    api.post(`/inbox/conversations/${conversationId}/status`, { status: 'resolved' })
+      .then(() => { refreshThread(); showToast('Conversation resolved'); })
+      .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not resolve conversation'))
+      .finally(() => setPendingConversationActionId(null));
   };
 
   const handleHistoryCleared = (conversationId: string) => {
@@ -443,8 +443,8 @@ export const InboxPage: React.FC = () => {
             messages={currentMessages}
             onSendMessage={handleSendMessage}
             onTakeoverFromAi={handleTakeoverFromAi}
-            onReturnControlToAi={handleReturnControlToAi}
-            isAiControlPending={pendingAiControlConversationId === currentConversation.id}
+            onResolveConversation={handleResolveConversation}
+            isConversationActionPending={pendingConversationActionId === currentConversation.id}
             onOpenCorrectionModal={setCorrectingMessage}
             onOpenTransferModal={() => setIsTransferModalOpen(true)}
             onBackToList={() => setMobileScreen('list')}

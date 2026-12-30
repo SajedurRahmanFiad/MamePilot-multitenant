@@ -428,7 +428,7 @@ export const MultiLayerPipelineView: React.FC<MultiLayerPipelineViewProps> = ({
               type="button"
               onClick={handleRunSimulation}
               disabled={isSimulating || !simulationPrompt.trim()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 bg-ui-action hover:bg-ui-action-hover active:bg-ui-action-active disabled:opacity-50 text-ui-on-action rounded-xl text-xs font-semibold shadow-xs transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 disabled:cursor-not-allowed"
             >
               {isSimulating ? (
                 <>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { PageId } from '../types/navigation';
 import { ChannelMessageCount, MessageChartDataPoint, MetricCardData, TimePeriod } from '../types/overview';
 import { useApiData } from '../hooks/useApiData';
@@ -18,6 +18,13 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({ onNavigate }) => {
     chart: MessageChartDataPoint[];
     channelCounts: ChannelMessageCount[];
   }>(`/overview?period=${selectedPeriod}`, [selectedPeriod]);
+
+  useEffect(() => {
+    const reloadAfterInboxMessage = () => overviewQ.reload();
+    window.addEventListener('mamepilot:inbox-message-sent', reloadAfterInboxMessage);
+    return () => window.removeEventListener('mamepilot:inbox-message-sent', reloadAfterInboxMessage);
+  }, [overviewQ.reload]);
+
   const currentMetrics = overviewQ.data?.metrics ?? [];
   const currentChartData = overviewQ.data?.chart ?? [];
   const currentChannelCounts = overviewQ.data?.channelCounts ?? [];

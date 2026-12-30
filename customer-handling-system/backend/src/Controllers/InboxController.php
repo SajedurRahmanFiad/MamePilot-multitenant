@@ -685,19 +685,21 @@ final class InboxController
             'release' => $ctx->user['name'] . ' handed the conversation back to AI.',
         };
         $msgId = Util::id('msg');
-        Database::insert('messages', [
-            'id' => $msgId, 'tenant_id' => $tenantId, 'conversation_id' => $conv['id'],
-            'sender' => 'system', 'sender_name' => 'System', 'text' => $noteText,
-            'system_event_type' => $sysEvent,
-        ]);
-        Database::update('conversations', [
-            'ai_status' => $valid[$action],
-            'status' => $action === 'takeover' ? 'needs_human' : ($action === 'release' ? 'ai_handling' : $conv['status']),
-            'assigned_staff_id' => $action === 'takeover' ? $ctx->userId() : ($action === 'release' ? null : $conv['assigned_staff_id']),
-            'handoff' => $action === 'takeover' ? 1 : ($action === 'release' ? 0 : (int) ($conv['handoff'] ?? 0)),
-            'handover_reason' => $action === 'takeover' ? 'Staff takeover' : ($action === 'release' ? null : $conv['handover_reason']),
-            'last_message_at' => Database::now(),
-        ], 'id = :id', ['id' => $conv['id']]);
+        Database::transaction(static function () use ($msgId, $tenantId, $conv, $ctx, $action, $valid, $sysEvent, $noteText): void {
+            Database::insert('messages', [
+                'id' => $msgId, 'tenant_id' => $tenantId, 'conversation_id' => $conv['id'],
+                'sender' => 'system', 'sender_name' => 'System', 'text' => $noteText,
+                'system_event_type' => $sysEvent,
+            ]);
+            Database::update('conversations', [
+                'ai_status' => $valid[$action],
+                'status' => $action === 'takeover' ? 'needs_human' : ($action === 'release' ? 'ai_handling' : $conv['status']),
+                'assigned_staff_id' => $action === 'takeover' ? $ctx->userId() : ($action === 'release' ? null : $conv['assigned_staff_id']),
+                'handoff' => $action === 'takeover' ? 1 : ($action === 'release' ? 0 : (int) ($conv['handoff'] ?? 0)),
+                'handover_reason' => $action === 'takeover' ? 'Staff takeover' : ($action === 'release' ? null : $conv['handover_reason']),
+                'last_message_at' => Database::now(),
+            ], 'id = :id', ['id' => $conv['id']]);
+        });
 
         AuditService::log($tenantId, 'agent_takeover', ucfirst($action) . ' AI', $noteText, 'success', ['target' => $conv['id']], $ctx->userId(), $req);
         AuditService::activity($tenantId, 'staff_takeover', ucfirst($action) . ' AI', $noteText, $ctx->user['name']);
@@ -774,6 +776,7 @@ final class InboxController
     public static function status(Request $req): void
     {
         $ctx = $req->auth;
+        $ctx->require('send_messages');
         $tenantId = $ctx->requireTenantId($req);
         $conv = self::findConversation($tenantId, $req->params['id']);
         $status = (string) $req->input('status', '');
@@ -784,6 +787,8 @@ final class InboxController
             'status' => $status,
             'resolved_at' => $status === 'resolved' ? Database::now() : null,
             'ai_status' => $status === 'resolved' ? 'active' : $conv['ai_status'],
+            'handoff' => $status === 'resolved' ? 0 : (int) ($conv['handoff'] ?? 0),
+            'handover_reason' => $status === 'resolved' ? null : $conv['handover_reason'],
         ], 'id = :id', ['id' => $conv['id']]);
         AuditService::log($tenantId, 'agent_takeover', 'Status changed', "Status set to $status", 'success', ['target' => $conv['id']], $ctx->userId(), $req);
         $row = self::findConversation($tenantId, $conv['id']);

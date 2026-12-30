@@ -153,7 +153,7 @@ export const KnowledgeSourcesView: React.FC<KnowledgeSourcesViewProps> = ({
         <button
           type="button"
           onClick={() => setIsAddModalOpen(true)}
-          className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 shadow-xs"
+          className="px-4 py-2 bg-ui-action hover:bg-ui-action-hover active:bg-ui-action-active text-ui-on-action rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>Add Knowledge Source</span>
@@ -341,7 +341,7 @@ export const KnowledgeSourcesView: React.FC<KnowledgeSourcesViewProps> = ({
                         }}
                         className={`p-2.5 rounded-xl border text-left flex items-center gap-2 text-xs transition-colors ${
                           isSelected
-                            ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                            ? 'bg-ui-action text-ui-on-action border-ui-action shadow-xs'
                             : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                         }`}
                       >
@@ -477,7 +477,7 @@ export const KnowledgeSourcesView: React.FC<KnowledgeSourcesViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 bg-slate-900 text-white rounded-xl text-xs font-semibold hover:bg-slate-800 shadow-xs"
+                  className="px-5 py-2.5 bg-ui-action text-ui-on-action rounded-xl text-xs font-semibold hover:bg-ui-action-hover active:bg-ui-action-active shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
                 >
                   Index & Save Source
                 </button>
@@ -537,7 +537,7 @@ export const KnowledgeSourcesView: React.FC<KnowledgeSourcesViewProps> = ({
               <button
                 type="button"
                 onClick={() => setViewingSource(null)}
-                className="px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold"
+                className="px-4 py-2 bg-ui-action text-ui-on-action rounded-xl text-xs font-semibold hover:bg-ui-action-hover active:bg-ui-action-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
               >
                 Close
               </button>

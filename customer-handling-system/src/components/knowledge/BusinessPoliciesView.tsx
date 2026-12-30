@@ -218,7 +218,7 @@ export const BusinessPoliciesView: React.FC<BusinessPoliciesViewProps> = ({
         <button
           type="button"
           onClick={openCreateModal}
-          className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 shadow-xs"
+          className="px-4 py-2 bg-ui-action hover:bg-ui-action-hover active:bg-ui-action-active text-ui-on-action rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0 shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
         >
           <Plus className="w-3.5 h-3.5" />
           <span>Create Policy Rule</span>
@@ -467,7 +467,7 @@ export const BusinessPoliciesView: React.FC<BusinessPoliciesViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 bg-slate-900 text-white rounded-xl text-xs font-semibold hover:bg-slate-800 shadow-xs"
+                  className="px-5 py-2.5 bg-ui-action text-ui-on-action rounded-xl text-xs font-semibold hover:bg-ui-action-hover active:bg-ui-action-active shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2"
                 >
                   {editingPolicy ? 'Update Policy' : 'Publish Policy'}
                 </button>

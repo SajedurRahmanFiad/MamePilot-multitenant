@@ -57,7 +57,7 @@ export const ConversationBehaviorView: React.FC<ConversationBehaviorViewProps> =
       <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 shadow-xs space-y-5">
         <div>
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <MessageSquare className="w-4 h-4 text-indigo-600 shrink-0" />
+            <MessageSquare className="w-4 h-4 text-ui-action shrink-0" />
             <span>Greeting Pacing & Conversational Initiation</span>
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -79,7 +79,7 @@ export const ConversationBehaviorView: React.FC<ConversationBehaviorViewProps> =
               type="button"
               onClick={() => handleToggle('immediateGreeting')}
               className={`w-12 h-6 rounded-full transition-colors relative shrink-0 ${
-                config.immediateGreeting ? 'bg-slate-900' : 'bg-slate-300'
+                config.immediateGreeting ? 'bg-ui-action' : 'bg-slate-300'
               }`}
             >
               <span
@@ -156,7 +156,7 @@ export const ConversationBehaviorView: React.FC<ConversationBehaviorViewProps> =
               type="button"
               onClick={() => handleToggle('proactivelySuggestProducts')}
               className={`w-12 h-6 rounded-full transition-colors relative shrink-0 ${
-                config.proactivelySuggestProducts ? 'bg-slate-900' : 'bg-slate-300'
+                config.proactivelySuggestProducts ? 'bg-ui-action' : 'bg-slate-300'
               }`}
             >
               <span
@@ -195,7 +195,7 @@ export const ConversationBehaviorView: React.FC<ConversationBehaviorViewProps> =
                     onClick={() => handleFieldChange('productSuggestionTrigger', sOpt.id)}
                     className={`p-3.5 rounded-2xl border cursor-pointer transition-all flex flex-col justify-between ${
                       config.productSuggestionTrigger === sOpt.id
-                        ? 'bg-slate-900 text-white border-slate-900'
+                        ? 'bg-ui-action text-ui-on-action border-ui-action'
                         : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                     }`}
                   >
@@ -203,7 +203,7 @@ export const ConversationBehaviorView: React.FC<ConversationBehaviorViewProps> =
                     <div
                       className={`text-[11px] mt-1 ${
                         config.productSuggestionTrigger === sOpt.id
-                          ? 'text-slate-300'
+                          ? 'text-ui-on-action'
                           : 'text-slate-400'
                       }`}
                     >
@@ -221,7 +221,7 @@ export const ConversationBehaviorView: React.FC<ConversationBehaviorViewProps> =
       <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 shadow-xs space-y-5">
         <div>
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <UserCheck className="w-4 h-4 text-indigo-600 shrink-0" />
+            <UserCheck className="w-4 h-4 text-ui-action shrink-0" />
             <span>Lead Capture & Contact Acquisition</span>
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -243,7 +243,7 @@ export const ConversationBehaviorView: React.FC<ConversationBehaviorViewProps> =
               type="button"
               onClick={() => handleToggle('collectContactDetails')}
               className={`w-12 h-6 rounded-full transition-colors relative shrink-0 ${
-                config.collectContactDetails ? 'bg-slate-900' : 'bg-slate-300'
+                config.collectContactDetails ? 'bg-ui-action' : 'bg-slate-300'
               }`}
             >
               <span
@@ -273,7 +273,7 @@ export const ConversationBehaviorView: React.FC<ConversationBehaviorViewProps> =
                       onClick={() => handleContactFieldToggle(item.id)}
                       className={`p-3 rounded-xl border cursor-pointer text-xs font-semibold flex items-center gap-2 transition-colors ${
                         isChecked
-                          ? 'bg-slate-900 text-white border-slate-900'
+                          ? 'bg-ui-action text-ui-on-action border-ui-action'
                           : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                       }`}
                     >
@@ -281,7 +281,7 @@ export const ConversationBehaviorView: React.FC<ConversationBehaviorViewProps> =
                         type="checkbox"
                         checked={isChecked}
                         onChange={() => {}}
-                        className="rounded text-slate-900 focus:ring-0"
+                        className="rounded accent-ui-action focus:ring-0"
                       />
                       <span>{item.label}</span>
                     </label>
@@ -334,7 +334,7 @@ export const ConversationBehaviorView: React.FC<ConversationBehaviorViewProps> =
               disabled
               onClick={() => handleToggle('autoFollowUpAfterUnanswered')}
               className={`w-12 h-6 rounded-full transition-colors relative shrink-0 opacity-50 cursor-not-allowed ${
-                config.autoFollowUpAfterUnanswered ? 'bg-slate-900' : 'bg-slate-300'
+                config.autoFollowUpAfterUnanswered ? 'bg-ui-action' : 'bg-slate-300'
               }`}
             >
               <span
@@ -421,7 +421,7 @@ export const ConversationBehaviorView: React.FC<ConversationBehaviorViewProps> =
       <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 shadow-xs space-y-4">
         <div>
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <FileText className="w-4 h-4 text-indigo-600 shrink-0" />
+            <FileText className="w-4 h-4 text-ui-action shrink-0" />
             <span>Handover Summaries & Complaint Detection</span>
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -443,7 +443,7 @@ export const ConversationBehaviorView: React.FC<ConversationBehaviorViewProps> =
               type="button"
               onClick={() => handleToggle('summarizeBeforeHandover')}
               className={`w-12 h-6 rounded-full transition-colors relative shrink-0 ${
-                config.summarizeBeforeHandover ? 'bg-slate-900' : 'bg-slate-300'
+                config.summarizeBeforeHandover ? 'bg-ui-action' : 'bg-slate-300'
               }`}
             >
               <span
@@ -467,7 +467,7 @@ export const ConversationBehaviorView: React.FC<ConversationBehaviorViewProps> =
               type="button"
               onClick={() => handleToggle('detectComplaints')}
               className={`w-12 h-6 rounded-full transition-colors relative shrink-0 ${
-                config.detectComplaints ? 'bg-slate-900' : 'bg-slate-300'
+                config.detectComplaints ? 'bg-ui-action' : 'bg-slate-300'
               }`}
             >
               <span

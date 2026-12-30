@@ -28,7 +28,7 @@ export const LeadsWidget: React.FC<LeadsWidgetProps> = ({
   return (
     <section
       aria-labelledby="leads-title"
-      className="flex flex-col rounded-3xl border border-ui-border-default bg-ui-card p-5 text-ui-primary shadow-xs sm:p-7"
+      className="flex flex-col rounded-2xl border border-ui-border-default bg-ui-card p-5 text-ui-primary shadow-xs sm:p-7"
     >
       <header>
         <h2 id="leads-title" className="text-sm font-medium text-ui-secondary">

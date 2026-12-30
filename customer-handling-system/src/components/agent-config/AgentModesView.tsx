@@ -95,7 +95,7 @@ export const AgentModesView: React.FC<AgentModesViewProps> = ({
       <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <Zap className="w-4 h-4 text-indigo-600 shrink-0" />
+            <Zap className="w-4 h-4 text-ui-action shrink-0" />
             <span>Autonomous Operational Modes</span>
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -105,7 +105,7 @@ export const AgentModesView: React.FC<AgentModesViewProps> = ({
 
         <div className="flex items-center gap-2">
           <span className="text-xs text-slate-400">Current Mode:</span>
-          <span className="text-xs font-bold px-3 py-1 rounded-xl bg-slate-900 text-white capitalize">
+          <span className="text-xs font-bold px-3 py-1 rounded-xl bg-ui-action text-ui-on-action capitalize">
             {currentMode.replace('_', ' ')}
           </span>
         </div>
@@ -123,9 +123,9 @@ export const AgentModesView: React.FC<AgentModesViewProps> = ({
               type="button"
               aria-pressed={isSelected}
               onClick={() => onChangeMode(mode.id)}
-              className={`w-full p-5 rounded-3xl border text-left cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 flex flex-col justify-between space-y-4 bg-white shadow-2xs ${
+              className={`w-full p-5 rounded-3xl border text-left cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 flex flex-col justify-between space-y-4 bg-white shadow-2xs ${
                 isSelected
-                  ? 'border-indigo-600 ring-2 ring-indigo-600/20'
+                  ? 'border-ui-action ring-2 ring-ui-action/20'
                   : 'border-slate-200/90 hover:border-slate-300'
               }`}
             >
@@ -135,7 +135,7 @@ export const AgentModesView: React.FC<AgentModesViewProps> = ({
                     <div
                       className={`w-9 h-9 rounded-2xl flex items-center justify-center shrink-0 ${
                         isSelected
-                          ? 'bg-indigo-600 text-white'
+                          ? 'bg-ui-action text-ui-on-action'
                           : 'bg-slate-100 text-slate-700'
                       }`}
                     >
@@ -156,7 +156,7 @@ export const AgentModesView: React.FC<AgentModesViewProps> = ({
                   <div
                     className={`w-5 h-5 rounded-full border flex items-center justify-center ${
                       isSelected
-                        ? 'border-indigo-600 bg-indigo-600 text-white'
+                        ? 'border-ui-action bg-ui-action text-ui-on-action'
                         : 'border-slate-300 bg-white'
                     }`}
                   >
@@ -195,10 +195,10 @@ export const AgentModesView: React.FC<AgentModesViewProps> = ({
 
       {/* Conditional Configuration for Restricted Automatic Mode */}
       {currentMode === 'restricted_automatic' && (
-        <div className="bg-white rounded-3xl border border-indigo-200 p-5 sm:p-6 shadow-xs space-y-4">
+        <div className="bg-white rounded-3xl border border-ui-border-default p-5 sm:p-6 shadow-xs space-y-4">
           <div>
             <h4 className="text-xs font-bold text-slate-900 flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-indigo-600" />
+              <ShieldCheck className="w-4 h-4 text-ui-action" />
               <span>Restricted Mode Permissions</span>
             </h4>
             <p className="text-[11px] text-slate-500 mt-0.5">

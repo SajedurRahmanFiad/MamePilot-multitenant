@@ -5352,6 +5352,11 @@ CALL sp_add_col('ch_messages', 'source_channel', 'VARCHAR(16) NULL AFTER sender'
 
 CALL sp_create_idx('ch_messages', 'idx_ch_messages_tenant_sender_created_source', 'tenant_id, sender, created_at, source_channel');
 
+-- Migration: 2026-12-30_customer_handling_user_id_columns.sql
+CALL sp_modify_col('ch_conversations', 'assigned_staff_id', 'VARCHAR(64) NULL');
+
+CALL sp_modify_col('ch_messages', 'sender_user_id', 'VARCHAR(64) NULL');
+
 -- Migration: 2026-12-30_instagram_ai_inbox.sql
 CALL sp_modify_col('ch_customers', 'channel', 'ENUM(''whatsapp'',''messenger'',''instagram'') NOT NULL DEFAULT ''whatsapp''');
 

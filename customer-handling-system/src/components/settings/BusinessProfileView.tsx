@@ -62,7 +62,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
         <button
           type="button"
           onClick={handleSaveAll}
-          className="inline-flex items-center gap-2 px-4 py-2 bg-slate-900 text-white rounded-xl text-xs font-semibold hover:bg-slate-800 transition-colors shadow-xs"
+          className="inline-flex items-center gap-2 px-4 py-2 bg-ui-action text-ui-on-action rounded-xl text-xs font-semibold hover:bg-ui-action-hover active:bg-ui-action-active focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-focus focus-visible:ring-offset-2 transition-colors shadow-xs"
         >
           <Save className="w-3.5 h-3.5" />
           Save Changes
@@ -194,7 +194,7 @@ export const BusinessProfileView: React.FC<BusinessProfileViewProps> = ({
                 >
                   {currencies.map((curr) => (
                     <option key={curr.code} value={curr.code}>
-                      {curr.code} ({curr.symbol}) — {curr.name} (1 USD = {curr.exchangeRateFromUSD} {curr.code})
+                      {curr.code} ({curr.symbol}), {curr.name} (1 USD = {curr.exchangeRateFromUSD} {curr.code})
                     </option>
                   ))}
                 </select>
